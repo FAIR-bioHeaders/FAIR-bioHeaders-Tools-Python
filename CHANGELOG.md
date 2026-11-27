@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Opt-in Rust engine backend (Project 14 Phase 1; carried from
+  FAIR-bioHeaders-Tools#217, specs/006-rust-core-read-verify there):
+  `bioheaders/_engine.py` routes the Phase 1 read/validate/verify paths through
+  the separate `fair-bioheaders-tools` engine distribution when it is selected
+  with `BIOHEADERS_ENGINE=rust` or `bioheaders.set_engine("rust")`. The default
+  stays the pure-Python reader and no public name changes. The engine is built
+  in FAIR-bioHeaders-Tools and is not yet published, so this repository's CI
+  runs the default mode only; the engine-mode tests skip with a NOT_RUN reason
+  when the engine is not installed. No schema change.
+
 ## 0.14.0 (2026-11-26)
 
 - Relocation release. The Python toolkit (the `fair-bioheaders` and `fhr`

@@ -82,6 +82,19 @@ it as current authority.
 
 The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` stays in FAIR-bioHeaders-Tools, the source of truth for tooling integration (maintainer decision 29, FAIR-bioHeaders-Tools#206), with tools-iuc as the published copy. Its `@TOOL_VERSION@` is therefore no longer a release holder here (`scripts/check_release_versions.py` checks seven holders). After every `fair-bioheaders` release, open a FAIR-bioHeaders-Tools PR that bumps `@TOOL_VERSION@` (and resets `@VERSION_SUFFIX@` to 0), coordinated with Adam, then the tools-iuc PR; keep the wrappers' options in step with the CLI.
 
+## Opt-in Rust engine backend (Project 14)
+
+`bioheaders/_engine.py` is the opt-in adapter to the `fair-bioheaders-tools` engine (the Rust
+read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
+The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
+`bioheaders.set_engine("rust")` selects the engine and raises `ImportError` when it is missing or
+has another ABI (no silent fallback). The engine is not on PyPI yet, so CI here runs the default
+mode only and the engine-mode tests in `tests/engine_backend_test.py` skip with a NOT_RUN reason.
+To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
+(`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`), install it,
+then run `BIOHEADERS_ENGINE=rust poetry run pytest`. Engine changes go to FAIR-bioHeaders-Tools;
+adapter changes go here.
+
 ## Using FAIR-bioHeaders in another project
 
 For assistants and people adding FAIR-bioHeaders headers to data in another project:
