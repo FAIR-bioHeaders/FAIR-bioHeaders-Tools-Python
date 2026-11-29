@@ -121,14 +121,19 @@ def load_profile(check_fixtures=False):
             f"expected {expected}, got {actual}"
         )
     profile = yaml.safe_load(raw.decode("utf-8"))
-    # status must be PRESENT in the provenance and match: prov.get/profile.get
-    # alone passed when BOTH were missing (None == None) - review P3, 2026-11-29.
+    # status must be PRESENT, a non-blank STRING, and match. Presence alone
+    # was insufficient (review F1): "", [], 0 or True/1 cross-type pairs would
+    # pass an is-None check on both sides. Type+narrowed equality close that;
+    # the sha-pinned provenance makes a defective status self-inflicted, but
+    # the guard should not depend on that. - carry review 2026-11-29.
     recorded_status = prov.get("status")
     if (
         profile.get("profile_version") != prov["profile_version"]
         or profile.get("official") is not False
-        or recorded_status is None
+        or not isinstance(recorded_status, str)
+        or not recorded_status.strip()
         or profile.get("status") != recorded_status
+        or not isinstance(profile.get("status"), str)
     ):
         raise ProfileDriftError(
             "vendored crosswalk status fields disagree with the recorded provenance "
@@ -304,12 +309,15 @@ def build_fragment(
     if "name" in taxon:
         lines.append(f"<kwd>{escape(taxon['name'])}</kwd>")
     if link_ok(taxon.get("uri", "")):
-        # JATS 1.4 allows no specific-use on kwd (spec #308/#309, 0.1.1): the
-        # emitter writes the taxon URI as kwd text ONLY. The "already-listed
-        # ext-link route" in the profile's correction note (#310, mirroring
-        # #309's wording) names the profile's general relatedLink[]->ext-link
-        # mapping - a permitted carrier if a curator lists the URI there -
-        # NOT an ext-link emitted for the taxon (review P3, 2026-11-29).
+        # JATS 1.4 allows no specific-use on kwd (spec #308/#309, 0.1.1).
+        # The accepted choice is #308's own words: the taxon URI rides as
+        # kwd TEXT (chosen - minimal). The profile line's second clause
+        # ("ext-link xref in data-availability") names the GENERAL
+        # data-availability xref route (the accession-URL link this module
+        # already renders there) - it is NOT a taxon-specific ext-link and
+        # the goldens correctly contain none (correction of an earlier
+        # comment in this file, carry review 2026-11-29; wording-only:
+        # no emitter, golden or mapping change is authorized here).
         lines.append(f"<kwd>{escape(taxon['uri'])}</kwd>")
     lines.append("</kwd-group>")
     year, month, day = (source["dateCreated"].split("-") + ["", ""])[:3]

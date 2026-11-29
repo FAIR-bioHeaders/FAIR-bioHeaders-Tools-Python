@@ -3,12 +3,14 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Offline JATS 1.4 Archiving validation of the accepted NPP fragment (spec #308).
 
-Reproduces scripts/check_jats_1_4.py end-to-end: vendored XSD closure (see NOTICE.md for per-group provenance)
-closure (manifest-hashed), wrapped-context positives, misuse negatives, and
-corrected-copy controls. The draft.2 accepted-golden defects (kwd/@specific-use
-and <date> child order) were corrected in specification #309 and reconciled to
-0.1.1 (#310); the defect allowances are retired and every context case now PASSes.
-Passing wrapped fragments validates the
+Reproduces scripts/check_jats_1_4.py end-to-end: the manifest-hashed vendored
+XSD closure (see NOTICE.md for per-group provenance), wrapped-context positives,
+misuse negatives, and corrected-copy controls. The draft.2 accepted-golden
+defects (kwd/@specific-use and <date> child order) were corrected in
+specification #309 and reconciled to profile 0.1.1 (#310); this consumer was
+re-pinned to the corrected bytes (PR #9) and the defect allowances are
+retired - every context case now PASSes. NOTICE-guard logic here is the
+cumulative Tools #223/#225/#227 (v13 + v14-v17 nesting-closed) carry. Passing wrapped fragments validates the
 ELEMENTS against the pinned Archiving 1.4 target only: it is not full-article
 validity, not validity against other JATS packages or versions, and not
 production venue/Janeway compatibility (Q3b).
@@ -55,6 +57,29 @@ def test_full_validation_table_offline():
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "OK: JATS 1.4 Archiving offline validation" in done.stdout
+
+
+# Byte-pins for the cross-repo-identical protected documents (carry of the
+# Tools #225/#227 guard, 2026-11-29). Values MEASURED from the committed bytes
+# at carry time (shasum -a 256), never transcribed from memory. The XSD
+# closure itself is pinned file-by-file by schema-manifest.json via
+# test_schema_closure_manifest_hashes; NOTICE.md is additionally pinned
+# STRUCTURALLY by test_notice_is_the_regenerated_artifact (template + live
+# source slices). A legitimate future re-vendor updates these constants in
+# its own reviewed owning PR.
+_PROTECTED_SHA256 = {
+    "NOTICE.md": "48bd5183b315718e96cbca8d90db4605affa05400bb9b9d002e9e168a6a58915",
+    "NOTICE.template.md": "989fe55ea7757762cd4eb71fd7fc20bc0b1b85c0b51a9cf328240ad225f35549",
+    "schema-manifest.json": "72d5b72bcc318c997626bdcac0c6742f4f4cabbb37a56d4e09bf1e599a298d9c",
+}
+
+
+def test_protected_document_bytes_pinned():
+    import hashlib
+
+    for name, expected in _PROTECTED_SHA256.items():
+        actual = hashlib.sha256((DATA / name).read_bytes()).hexdigest()
+        assert actual == expected, f"protected document {name} bytes changed"
 
 
 def test_notice_present():
@@ -184,72 +209,110 @@ def _lead_columns(line: bytes) -> int:
     return col
 
 
-# Deliberately restricted template grammar (review #223 v13): prose lines
-# must MATCH ONE OF THESE SHAPES, per line, no context needed. The v12
-# heuristic measured indentation of the first content byte and was defeated
-# by container markers ('>     EXTRA', '-     EXTRA'): a renderer sees a
-# code block inside the container while a line-leading check sees '>' or
-# '-' at column 0. Enumerating ALLOWED shapes instead of banned ones makes
-# that whole class undecidable-by-accident: anything not on the list is an
-# error, including forms CommonMark would happily render as ordinary prose
-# (e.g. 3-space paragraph indents). That strictness is the point - it is
-# per-line decidable, so no container/nesting state can hide a block.
-# In re.X mode literal spaces are IGNORED, so every required space below is
-# an explicit [ ] class - the v13 first draft lost them all and rejected the
-# real template (caught by the baseline test failing, not by inspection).
-_ALLOWED_LINE_RE = re.compile(
+# Deliberately restricted template grammar (v14, review #223).
+#
+# v12 taught us byte/column HEURISTICS can never see what a renderer does;
+# v13's flat whitelist then failed the NEXT way the reviewer showed:
+# containers nest AT RENDER TIME within one line ('>>     EXTRA',
+# '> >     EXTRA', '> -     EXTRA', '- >     EXTRA', '  >     EXTRA',
+# '  +     EXTRA' each produced a fourth visible code block); Pandoc strips
+# a leading BOM exposing four spaces beneath; a footnote definition
+# ('[^x]:     EXTRA') CONSUMES the following quotation in pandoc markdown
+# mode; and '::: {hidden="hidden"}' keeps exactly three <pre> blocks while
+# hiding ALL THREE in an invisible div - counting fences is not counting
+# VISIBLE quotations. The grammar below is therefore CLOSED UNDER NESTING:
+# every allowed shape's CONTENT must itself not begin with any block-level
+# construct, and a quotation can only be hidden by markup this rule bans
+# from prose (raw HTML, fenced divs, raw TeX, footnote definitions) or
+# swallowed by indentation it rejects.
+
+_BOM = b"\xef\xbb\xbf"
+_NESTED_BLOCK_START = re.compile(
     rb"""^(?:
-          (?P<blank>)
-        | (?P<atx>\#{1,6}[ ]\S.*)     # ATX heading at column 0
-        | (?P<bullet>[-*][ ]\S.*)      # bullet item, one space
-        | (?P<quote>>[ ]\S.*)          # blockquote line, one space
-        | (?P<cont>[ ][ ][^ ].*)        # exactly-two-space continuation
-        | (?P<para>\S.*)               # paragraph text at column 0
-    )$""",
+          [ \t>]                        # indent, tab, blockquote re-entry
+        | \+                            # plus bullet
+        | [-*][ \t+*>-]                 # bullet-ish nested starts ('- ', '-*'...)
+        | \(?\@?(?:[0-9]+|[a-zA-Z]+|[#])?[.)](?:[ \t]|$)
+                                        # Pandoc fancy_lists AND example_lists
+                                        # (v16): decimal/alpha/Roman/'#' plus
+                                        # '@' and '(@label)' forms, bare or
+                                        # parenthesized, '.' or ')' terminated
+                                        # - v15 missed that example_lists is a
+                                        # SEPARATE default-on extension, hit
+                                        # with '(@)     EXTRA' and '(@demo)'
+                                        # by the reviewer
+        | \(?[0-9]*@                    # v17 (review #225): ANY prefix of
+                                        # '(', digits, then '@' is rejected
+                                        # outright: pandoc's example_lists
+                                        # label grammar after '@' is open
+                                        # ('demo-1', '12@demo', underscore,
+                                        # Unicode letters, dotted terminators
+                                        # - all per pandoc's Lists.hs), so the
+                                        # prefix, not an enumeration, is the
+                                        # decidable ban
+        | @                             # bare '@' example-list marker
+        | [:~][ \t]                     # Pandoc definition-list body marker:
+                                        # ':       EXTRA' turns the PREVIOUS
+                                        # paragraph into the term and this
+                                        # line into a code block - one edit
+                                        # exploiting existing content
+        | :::                            # pandoc fenced div (can hide blocks)
+        | \\[A-Za-z]                   # raw TeX (\begin{verbatim}, \iffalse)
+    )""",
     re.X,
 )
 
 
+def _line_shape_allowed(line: bytes) -> bool:
+    """Per-line decidable whitelist, closed under container nesting."""
+    if line == b"":
+        return True
+    if line.startswith(_BOM):
+        return False  # Pandoc strips the BOM; the bytes beneath then indent
+    if re.match(rb"^#{1,6} [^ \t]", line):
+        return True  # ATX heading: content is inline-only, cannot nest blocks
+    if re.match(rb"^[-*][ ]", line) or line.startswith(b"> "):
+        return not _NESTED_BLOCK_START.match(line[2:])
+    if re.match(rb"^  [^ ]", line):
+        return not _NESTED_BLOCK_START.match(line[2:])  # 2-space continuation
+    if line.startswith((b" ", b"\t")):
+        return False  # any other leading whitespace: off-whitelist
+    return not _NESTED_BLOCK_START.match(line)  # column-0 paragraph
+
+
 def _check_prose(outside: bytes, where: str) -> None:
-    """Prose rules shared by the template and rendered-notice gates: text
-    must be valid UTF-8 without NUL/CR; no CommonMark HTML-block openers
-    (letter tags, </, <?, <! - any can start a raw-HTML block that swallows
-    following lines, the reviewer's <?hidden?> attack); no fence runs; and
-    every line must match the restricted whitelist grammar above (which
-    subsumes the old byte- and column-based indent rules and closes the
-    container-marker bypass: '>     EXTRA' and '-     EXTRA' match NOTHING
-    allowed)."""
+    """Prose rules shared by the template and rendered-notice gates: valid
+    UTF-8; no NUL/CR/BOM; no CommonMark HTML-block openers (<!--, <?, <!,
+    </, <letter - any starts a raw block that swallows following lines, the
+    <?hidden?> attack); no fence runs; every line passes
+    _line_shape_allowed."""
     outside.decode("utf-8")
     assert b"\x00" not in outside, f"NUL byte in {where}"
     assert b"\r" not in outside, "CR in prose (parser line-ending games)"
+    assert _BOM not in outside, f"BOM in {where} (Pandoc strips it, revealing indents)"
     assert not re.search(rb"<[A-Za-z/!?]", outside), f"raw HTML-block syntax in {where}"
+    # Pandoc header/span/div attribute blocks ('## Hidden {hidden="hidden"}'
+    # with --section-divs hid two whole quotations) can make content
+    # INVISIBLE; the template has no legitimate braces in prose, so prose
+    # bans them entirely (v15).
+    assert (
+        b"{" not in outside and b"}" not in outside
+    ), f"curly-brace attribute syntax in {where} (Pandoc visibility attrs)"
+    # v16: reference-definition labels defeat bracket-shape regexes at the
+    # grammar's edges (the reviewer escaped/nested: '[x\]]:', '[x[y]]:').
+    # Link/footnote/reference definitions are the ONLY prose use of square
+    # brackets and the shipped template+notice contain none (verified), so
+    # brackets are banned outright, exactly like the brace attribute class.
+    assert (
+        b"[" not in outside and b"]" not in outside
+    ), f"square-bracket syntax in {where} (reference-definition class)"
     for pat in _FENCE_MARKERS:
         assert pat not in outside, f"fence-like sequence {pat!r} in {where}"
-    # 'starts like a container' lines get NO para catch-all: '>', '-', '*',
-    # '+' and '1.'/'1)' followed by space, tab, or end-of-line must match
-    # one of the ALLOWED container shapes above, or fail. Without this the
-    # broad paragraph rule re-admitted exactly '>     EXTRA' and
-    # '1.     EXTRA' - the reviewer's v12 bypasses wearing a paragraph hat.
-    container_start = re.compile(rb"^(?:>|[-*+]|\d{1,9}[.)])(?:[ 	]|$)")
-    allowed_container = re.compile(rb"^(?:[-*][ ]\S|>[ ]\S)")
     for line in outside.split(b"\n"):
-        if container_start.match(line):
-            assert allowed_container.match(line), (
-                f"container-ish prose line not in an allowed shape in {where}: "
-                f"{line[:60]!r}"
-            )
-        m = _ALLOWED_LINE_RE.match(line)
-        assert m, (
-            f"template/rendered prose line outside the whitelist grammar in "
-            f"{where}: {line[:60]!r} - allowed shapes: blank, '#..' heading, "
-            "'- '/' * ' bullet, '> ' quote, exactly-two-space continuation, "
-            "or text at column 0"
+        assert _line_shape_allowed(line), (
+            f"prose line outside the nesting-closed whitelist in {where}: "
+            f"{line[:70]!r}"
         )
-        if m.lastgroup == "cont":
-            # 2-space lead + tab is not caught by '[^ ]' alone: ' \t...'
-            # reaches column 4 (code block). '  ' + non-space byte covers
-            # it because \t != b' '[0]; double-check columns for safety:
-            assert _lead_columns(line) < 4, f"tab-after-2-space lead in {where}"
 
 
 def check_rendered_notice(notice: bytes) -> None:
@@ -431,6 +494,59 @@ def test_container_marker_code_blocks_rejected():
     # column arithmetic unit facts
     assert _lead_columns(b"  \tEXTRA") == 4
     assert _lead_columns(b">     EXTRA") == 0  # WHY the old rule was fooled
+
+
+def _insert_before_first_slot(template: bytes, line: bytes) -> bytes:
+    slot = b"\n{{MATHML_COPYRIGHT}}\n"
+    assert template.count(slot) == 1
+    return template.replace(slot, b"\n" + line + b"\n" + slot, 1)
+
+
+def test_nested_and_invisible_edit_classes_rejected():
+    """Review #223 v13-verification table reproduced end-to-end: each line,
+    inserted immediately before the first quotation slot (the reviewer's
+    position) AND appended at EOF, must be rejected."""
+    template = (DATA / "NOTICE.template.md").read_bytes()
+    cases = {
+        "fancy decimal paren": b"(1)     EXTRA",
+        "fancy alpha": b"a.     EXTRA",
+        "fancy roman lower": b"i.     EXTRA",
+        "fancy roman paren upper": b"(iv)     EXTRA",
+        "fancy hash marker": b"#.     EXTRA",
+        "quote then fancy alpha": b"> a.     EXTRA",
+        "bullet then fancy decimal": b"- (1)     EXTRA",
+        "continuation then fancy hash": b"  #.     EXTRA",
+        "heading attributes (section-divs)": b'## Hidden {hidden="hidden"}',
+        "example-list paren-at": b"(@)     EXTRA",
+        "example-list labeled": b"(@demo)     EXTRA",
+        "example-list bare at": b"@     EXTRA",
+        "example-list dashed label": b"(@demo-1)     EXTRA",
+        "example-list digits-at": b"(12@demo)     EXTRA",
+        "example-list no-paren dotted": b"12@demo.     EXTRA",
+        "example-list underscore label": b"(@a_b-1)     EXTRA",
+        "example-list unicode label": b"(@\xc3\xa9)     EXTRA",
+        "example-list nested in quote": b"> (@demo-1)     EXTRA",
+        "deflist colon body": b":       EXTRA",
+        "deflist tilde body": b"~       EXTRA",
+        "deflist then nested quote": b": > EXTRA",
+        "escaped bracket refdef": b"[x\\]]:",
+        "nested bracket refdef": b"[x[y]]:",
+        "quote then example label": b"> (@demo)\t    EXTRA",
+        "space-separated nested quotes": b"> >     EXTRA",
+        "glued double quote marker": b">>     EXTRA",
+        "quote then bullet": b"> -     EXTRA",
+        "bullet then quote": b"- >     EXTRA",
+        "continuation then quote": b"  >     EXTRA",
+        "plus bullet in continuation": b"  +     EXTRA",
+        "BOM + four spaces": b"\xef\xbb\xbf    EXTRA",
+        "footnote definition before slot": b"[^x]:     EXTRA",
+        "link definition before slot": b"[id]:     http://example.com",
+        "fenced div hides everything": b'::: {hidden="hidden"}',
+        "raw tex verbatim opener": b"\\begin{verbatim}",
+    }
+    for name, line in cases.items():
+        _assert_template_rejects(_insert_before_first_slot(template, line), name)
+        _assert_template_rejects(template + b"\n" + line + b"\n", name + " (appended)")
 
 
 def test_pi_wrap_and_column_indent_attacks_rejected():
