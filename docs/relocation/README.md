@@ -95,4 +95,4 @@ The commit IDs in the third column hold only if the sync PR is merged with a
 merge commit (not squashed or rebased). Later syncs append the same way: a new
 `python-paths-syncN.txt` and `commit-map-syncN.txt` for the next range. From
 this sync on, Python-toolkit changes go to this repository directly, and
-FAIR-bioHeaders-Tools CI flags PRs that change these paths there.
+a check proposed in FAIR-bioHeaders-Tools#226 flags Tools PRs that change these paths there.
