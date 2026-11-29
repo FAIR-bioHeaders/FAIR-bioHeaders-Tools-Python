@@ -121,10 +121,14 @@ def load_profile(check_fixtures=False):
             f"expected {expected}, got {actual}"
         )
     profile = yaml.safe_load(raw.decode("utf-8"))
+    # status must be PRESENT in the provenance and match: prov.get/profile.get
+    # alone passed when BOTH were missing (None == None) - review P3, 2026-11-29.
+    recorded_status = prov.get("status")
     if (
         profile.get("profile_version") != prov["profile_version"]
         or profile.get("official") is not False
-        or profile.get("status") != prov.get("status")
+        or recorded_status is None
+        or profile.get("status") != recorded_status
     ):
         raise ProfileDriftError(
             "vendored crosswalk status fields disagree with the recorded provenance "
@@ -301,7 +305,11 @@ def build_fragment(
         lines.append(f"<kwd>{escape(taxon['name'])}</kwd>")
     if link_ok(taxon.get("uri", "")):
         # JATS 1.4 allows no specific-use on kwd (spec #308/#309, 0.1.1): the
-        # taxon URI rides as kwd text plus the already-listed ext-link route.
+        # emitter writes the taxon URI as kwd text ONLY. The "already-listed
+        # ext-link route" in the profile's correction note (#310, mirroring
+        # #309's wording) names the profile's general relatedLink[]->ext-link
+        # mapping - a permitted carrier if a curator lists the URI there -
+        # NOT an ext-link emitted for the taxon (review P3, 2026-11-29).
         lines.append(f"<kwd>{escape(taxon['uri'])}</kwd>")
     lines.append("</kwd-group>")
     year, month, day = (source["dateCreated"].split("-") + ["", ""])[:3]

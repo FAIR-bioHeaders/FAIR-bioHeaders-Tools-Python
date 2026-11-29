@@ -210,6 +210,38 @@ def test_profile_load_reports_recorded_status():
     assert len(paths) >= 50  # one reviewed entry per FHR property path
 
 
+def test_load_profile_refuses_missing_recorded_status(monkeypatch):
+    """Review P3 (2026-11-29): the pre-fix comparison passed when the status
+    key was absent from BOTH provenance and profile (None == None). This
+    simulates the double-missing case consistently (provenance status dropped
+    and the recorded crosswalk sha re-pointed at a status-less copy), which
+    the OLD guard accepted and the hardened guard must refuse."""
+    import hashlib
+
+    real = npp_jats._read_resource
+
+    def stripped(name, *, binary=False):
+        if name == "provenance.json":
+            prov = json.loads(real(name))
+            prov.pop("status", None)
+            yml = real("npp-fhr-publication.yml", binary=True).decode("utf-8")
+            yml = "\n".join(
+                l for l in yml.splitlines() if not l.startswith("status:")
+            ).encode("utf-8")
+            key = "bioheaders/npp_profile/npp-fhr-publication.yml"
+            prov["files"][key]["sha256"] = hashlib.sha256(yml).hexdigest()
+            _stash["yml"] = yml
+            return json.dumps(prov)
+        if name == "npp-fhr-publication.yml":
+            return _stash["yml"]
+        return real(name, binary=binary)
+
+    _stash = {}
+    monkeypatch.setattr(npp_jats, "_read_resource", stripped)
+    with pytest.raises(npp_jats.ProfileDriftError):
+        npp_jats.load_profile()
+
+
 def test_cli_projection_pass_and_separation(tmp_path):
     out = tmp_path / "frag.xml"
     done = subprocess.run(
