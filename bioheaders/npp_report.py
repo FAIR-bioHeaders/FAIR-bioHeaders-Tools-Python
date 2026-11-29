@@ -59,8 +59,8 @@ PROFILE_NAME = "npp-fhr-publication"
 # corrected slice (specification #249 version direction 7248936862 selects 0.1.1).
 # 0.1.1 is adoption-pending: adoption_decision is null until a dated maintainer
 # acceptance of these artifact bytes exists; the draft.2 2026-11-27 acceptance is
-# historical at that version only. PROFILE_COMMIT pins the reviewed specification
-# Merged specification main commit (PR #310); this is the authoritative source.
+# historical at that version only. PROFILE_COMMIT pins the merged specification
+# main commit (PR #310); this is the authoritative source.
 PROFILE_VERSION = "0.1.1"
 PROFILE_COMMIT = "f958516ab1d41f74f1976e6e599cccdd84707cc8"
 PROFILE_DECISION = None

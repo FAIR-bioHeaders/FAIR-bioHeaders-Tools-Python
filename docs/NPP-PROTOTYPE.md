@@ -5,7 +5,7 @@ report for one file, bound to the corrected NPP/Janeway mapping slice
 (`npp-fhr-publication`, profile_version `0.1.1`, `official: false`,
 `status: adoption-pending`; merged specification main commit (PR #310)
 `f958516ab1d41f74f1976e6e599cccdd84707cc8`, version direction on specification
-#249 comment 7248936862; final pin re-tied to the merged commit after #310 lands).
+#249 comment 7248936862).
 0.1.1 carries the three #309 corrections (legal kwd markup, JATS day/month/year
 date order, unitless L50/L90/scaffold-L counts; N50/N90 remain bp). It is not a
 JATS exporter, not a registration or deposit tool, and it implies no scientific
