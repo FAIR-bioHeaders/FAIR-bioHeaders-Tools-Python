@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+- NPP reports hash and scan a single private disk-backed capture, fail initial
+  identity errors and observed source changes, classify genome references with
+  the verifier's comparator, and retain completed layers on subprocess launch
+  failures. Merge current JATS rendering without dropping link classifications.
+
+- NPP identity guards compare DOI case/prefix/resolver spellings using the
+  existing assembly-export resolver parser, without rewriting supplied values.
+  Equivalent article DOIs no longer bypass collision checks or create a false
+  scholarly-article conflict.
+
+- NPP review hardening: require full-string safe-link matches, preserve XML
+  text/attribute whitespace through character references, and load context YAML
+  through the toolkit’s bounded parser. Regression tests cover the earlier
+  provenance, context, XML, link and output-failure review fixes.
+
+- NPP human reports include projection outcome, blocking issues and artifact
+  scope with terminal escaping. Attempted projections no longer appear in
+  `not_run`, whether they pass or are blocked (FAIR-bioHeaders-Tools#221).
+
+- NPP projection now refuses unstable reports and changed input revisions; a
+  disk-spooled physical snapshot is hash/size-bound to the report and rescanned
+  for its logical checksum before rendering the captured header (FAIR-bioHeaders-Tools#221).
+
+- NPP JATS projection: render L50/L90 and scaffold L50/L90 as counts, without
+  incorrect bp labels. Preserve historical fixture/provenance bytes and record
+  the four-row correction explicitly in parity checks (FAIR-bioHeaders-Tools#221).
+
+- Opt-in Rust engine backend (Project 14 Phase 1; carried from
+  FAIR-bioHeaders-Tools#217, specs/006-rust-core-read-verify there):
+  `bioheaders/_engine.py` routes the Phase 1 read/validate/verify paths through
+  the separate `fair-bioheaders-tools` engine distribution when it is selected
+  with `BIOHEADERS_ENGINE=rust` or `bioheaders.set_engine("rust")`. The default
+  stays the pure-Python reader and no public name changes. The engine is built
+  in FAIR-bioHeaders-Tools and is not yet published, so this repository's CI
+  runs the default mode only; the engine-mode tests skip with a NOT_RUN reason
+  when the engine is not installed. No schema change.
+
 ## 0.14.0 (2026-11-26)
 
 - Relocation release. The Python toolkit (the `fair-bioheaders` and `fhr`
