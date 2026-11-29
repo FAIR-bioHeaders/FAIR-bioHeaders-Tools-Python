@@ -235,14 +235,16 @@ def test_report_is_deterministic(tmp_path):
     assert a == b  # no clocks, no temp paths, no live services
 
 
-def test_profile_constants_are_the_accepted_pair():
-    # The pairing is the maintainer's dated acceptance (specification #249);
-    # changing either value without a new acceptance is a defect, not a bump.
+def test_profile_constants_are_the_recorded_provenance():
+    # 0.1.1 is the maintainer-selected corrected version (specification #249
+    # direction 7248936862); adoption-pending, so adoption_decision is null and
+    # the version_direction records the selection. PROFILE_COMMIT pins the
+    # merged specification main commit (PR #310); authoritative landed source.
     assert npp_report.PROFILE_NAME == "npp-fhr-publication"
-    assert npp_report.PROFILE_VERSION == "0.1.0-draft.2"
-    # exact accepted pair from the specification #249 decision record, not a length
-    assert npp_report.PROFILE_COMMIT == "efa67d71fecb90a7b47e47f6c036324d2f71d19b"
-    assert "#issuecomment-" in npp_report.PROFILE_DECISION
+    assert npp_report.PROFILE_VERSION == "0.1.1"
+    assert npp_report.PROFILE_COMMIT == "f958516ab1d41f74f1976e6e599cccdd84707cc8"
+    assert npp_report.PROFILE_DECISION is None
+    assert "#issuecomment-7248936862" in npp_report.PROFILE_VERSION_DIRECTION
 
 
 def test_cli_json_contract(tmp_path):

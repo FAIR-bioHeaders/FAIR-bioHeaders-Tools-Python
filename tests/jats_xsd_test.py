@@ -4,10 +4,11 @@
 """Offline JATS 1.4 Archiving validation of the accepted NPP fragment (spec #308).
 
 Reproduces scripts/check_jats_1_4.py end-to-end: vendored XSD closure (see NOTICE.md for per-group provenance)
-closure (manifest-hashed), wrapped-context positives, registered accepted-golden
-defects (kwd/@specific-use and <date> child order - both corrected in
-specification PR #309, to be re-pinned + flipped in a follow-up here), misuse
-negatives, and corrected-copy controls. Passing wrapped fragments validates the
+closure (manifest-hashed), wrapped-context positives, misuse negatives, and
+corrected-copy controls. The draft.2 accepted-golden defects (kwd/@specific-use
+and <date> child order) were corrected in specification #309 and reconciled to
+0.1.1 (#310); the defect allowances are retired and every context case now PASSes.
+Passing wrapped fragments validates the
 ELEMENTS against the pinned Archiving 1.4 target only: it is not full-article
 validity, not validity against other JATS packages or versions, and not
 production venue/Janeway compatibility (Q3b).
@@ -37,9 +38,10 @@ def test_schema_closure_manifest_hashes():
         assert actual == pin["sha256"], rel
 
 
-def test_accepted_fragment_is_the_pinned_draft2_bytes():
-    # the validation input is the ACCEPTED fixture bytes, defects included:
-    # it must not have been quietly edited here
+def test_accepted_fragment_is_the_pinned_011_bytes():
+    # the validation input is the corrected 0.1.1 fixture bytes (legal kwd,
+    # day/month/year date, unitless L-counts); it must match the vendored golden
+    # exactly and not have been quietly edited here
     provenance_path = ROOT / "bioheaders" / "npp_profile" / "provenance.json"
     provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
     expected = provenance["files"]["tests/data/npp/output-jats.xml"]["sha256"]

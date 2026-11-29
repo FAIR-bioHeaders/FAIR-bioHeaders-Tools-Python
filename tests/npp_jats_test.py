@@ -59,16 +59,11 @@ def harness_comment():
 
 
 def golden_fragment():
-    # Preserve the digest-pinned historical fixture. Its four L-statistic rows
-    # incorrectly label counts as bp; compare with that exact, scoped correction
-    # until the owning specification adopts a corrected fixture revision.
-    text = (FIX / "output-jats.xml").read_text(encoding="utf-8")
-    for field in ("L50", "L90", "scaffoldL50", "scaffoldL90"):
-        value = source()["vitalStats"][field]
-        before = f"<th>vitalStats.{field}</th><td>{value} (bp)</td>"
-        assert text.count(before) == 1
-        text = text.replace(before, f"<th>vitalStats.{field}</th><td>{value}</td>")
-    return text
+    # The vendored golden is the corrected 0.1.1 specification output (legal kwd
+    # markup, day/month/year date, unitless L-statistic counts). The former
+    # draft.2 L-statistic bp compensation is retired: the golden no longer
+    # carries the defect, so the emitter must match it byte-for-byte directly.
+    return (FIX / "output-jats.xml").read_text(encoding="utf-8")
 
 
 def test_golden_byte_identity_under_harness_binding():
@@ -207,11 +202,11 @@ def test_context_contract_violation_is_named():
     assert frag is None and any(i.startswith("CONTEXT_SCHEMA") for i in issues)
 
 
-def test_profile_load_reports_accepted_status():
+def test_profile_load_reports_recorded_status():
     profile, paths = npp_jats.load_profile()
-    assert profile["profile_version"] == "0.1.0-draft.2"
+    assert profile["profile_version"] == "0.1.1"
     assert profile["official"] is False
-    assert profile["status"] == "adopted"
+    assert profile["status"] == "adoption-pending"
     assert len(paths) >= 50  # one reviewed entry per FHR property path
 
 

@@ -55,14 +55,18 @@ from . import __version__, fhr, read_chunks, selection
 from .selection import UnsupportedSchemaVersion
 
 PROFILE_NAME = "npp-fhr-publication"
-# The accepted version/commit pair is the maintainer's record on specification
-# #249; a profile change means a new dated acceptance, and this module's
-# constants move with it (tests assert the accepted PAIR, not a length).
-PROFILE_VERSION = "0.1.0-draft.2"
-PROFILE_COMMIT = "efa67d71fecb90a7b47e47f6c036324d2f71d19b"
-PROFILE_DECISION = (
+# The version/commit pair records the authoritative specification source for the
+# corrected slice (specification #249 version direction 7248936862 selects 0.1.1).
+# 0.1.1 is adoption-pending: adoption_decision is null until a dated maintainer
+# acceptance of these artifact bytes exists; the draft.2 2026-11-27 acceptance is
+# historical at that version only. PROFILE_COMMIT pins the reviewed specification
+# Merged specification main commit (PR #310); this is the authoritative source.
+PROFILE_VERSION = "0.1.1"
+PROFILE_COMMIT = "f958516ab1d41f74f1976e6e599cccdd84707cc8"
+PROFILE_DECISION = None
+PROFILE_VERSION_DIRECTION = (
     "https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/issues/249"
-    "#issuecomment-7219909539"
+    "#issuecomment-7248936862"
 )
 PROFILE_CROSSWALK = "mappings/proposals/npp-fhr-publication.yml"
 
@@ -359,6 +363,7 @@ def build_report(path, parents=(), require_all=True, kind=None):
                 "profile_version": PROFILE_VERSION,
                 "accepted_commit": PROFILE_COMMIT,
                 "adoption_decision": PROFILE_DECISION,
+                "version_direction": PROFILE_VERSION_DIRECTION,
                 "crosswalk": PROFILE_CROSSWALK,
             },
             "input": {
