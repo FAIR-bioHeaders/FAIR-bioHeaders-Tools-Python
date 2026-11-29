@@ -18,13 +18,12 @@ NOT full-article validity (the wrapper shells are deliberately minimal and
 fictitious), and is NOT production venue or Janeway compatibility (Q3b,
 open - specification #292).
 
-Known accepted-golden defects are registered expectations, not accidents:
-``EXPECTED_CURRENT_DEFECTS`` marks the elements that FAIL against the pinned
-target because the accepted 0.1.0-draft.2 fixture/harness carries them
-(kwd/@specific-use is not legal JATS 1.4). Specification PR #308/#309
-corrects the owning lane; after that correction lands, the re-pin PR flips
-these expectations to pass and the tools emitter aligns. Do not "fix" that
-here by editing a pinned authority copy.
+The corrected 0.1.1 fragment (specification #308/#309, reconciled by #310)
+carries legal kwd markup and JATS day/month/year date order, so every context
+case below must PASS and ``EXPECTED_CURRENT_DEFECTS`` is retired (empty). The
+draft.2 defects and their reproductions remain historical in #308/#309 and the
+merged draft.3 bytes; do not reintroduce a defect allowance here. Misuse
+negatives (elements in forbidden contexts) still must be rejected.
 
 Usage:  python3 scripts/check_jats_1_4.py [accepted-fragment.xml]
 Exit:   0 when observed results equal the registered expectations table.
@@ -84,39 +83,32 @@ SUPP_SHELL = BACK_SHELL.replace(
     "<back><supplementary-materials>{payload}</supplementary-materials></back>",
 )
 
-# element -> (context shell, expected NOW against the accepted draft.2 bytes)
-# "pass" = must validate; "defect" = must FAIL, registered in EXPECTED_CURRENT_DEFECTS
+# element -> (context shell, expected against the corrected 0.1.1 bytes)
+# "pass" = must validate. The draft.2 kwd/@specific-use and date-child-order
+# defects were corrected in specification #309 and reconciled to 0.1.1 (#310);
+# both cases now PASS and EXPECTED_CURRENT_DEFECTS is retired (empty).
 CASES = {
     "table-wrap": (BODY_SHELL, "pass"),
-    "kwd-group": (FRONT_SHELL, "defect"),  # kwd/@specific-use illegal in JATS 1.4
+    "kwd-group": (FRONT_SHELL, "pass"),  # 0.1.1: bare kwd text, no specific-use
     "funding-group": (FRONT_SHELL, "pass"),
     "date": (
         HISTORY_SHELL,
-        "defect",
-    ),  # golden child order year,month,dday violates JATS (day?, month?, year)
+        "pass",
+    ),  # 0.1.1: JATS date-model child order day, month, year
     "related-object": (BODY_SHELL, "pass"),  # legal in body/sec content
     "supplementary-material": (PARA_SHELL, "pass"),  # para-level position inside sec/p
 }
-# CONTROL: the SAME kwd-group with only the illegal attribute stripped MUST pass.
-# This localizes the registered defect to the attribute (proof the intended
-# #309 fix - kwd text - is schema-valid), independent of position or payload.
+# CONTROL: the corrected kwd-group (attribute stripped) and date (children in
+# JATS order) MUST pass. Against the corrected 0.1.1 fragment these transforms
+# are no-ops, retained as explicit positives that the legal forms validate.
 CORRECTED_CONTROLS = {
     "kwd-group (corrected copy)": ("kwd-group", FRONT_SHELL),
     "date (corrected copy)": ("date", HISTORY_SHELL),
 }
-EXPECTED_CURRENT_DEFECTS = {
-    "date": (
-        "accepted 0.1.0-draft.2 renders <date><year/><month/><day/></date>; JATS 1.4 "
-        "date-model is (day?, month?, season|...) then year - child order violates the "
-        "pinned target (found by this validation, 2026-11-28); folded into the #309 "
-        "correction; corrected-copy control below proves position/payload are otherwise legal"
-    ),
-    "kwd-group": (
-        'accepted 0.1.0-draft.2 emits <kwd specific-use="uri">; JATS 1.4 allows no '
-        "specific-use on kwd - specification #308 / PR #309 corrects the owning lane; "
-        "flip this case to pass in the re-pin PR after #309 merges"
-    ),
-}
+# Retired: the draft.2 accepted-golden defects (kwd/@specific-use, date child
+# order) are corrected in 0.1.1; no current defect allowances remain. Historical
+# reproductions live in specification #308/#309 and the merged draft.3 bytes.
+EXPECTED_CURRENT_DEFECTS = {}
 # extra negatives: elements in contexts JATS forbids (schema must reject)
 MISUSE_CASES = {
     "kwd-group in body": (BODY_SHELL, "kwd-group"),

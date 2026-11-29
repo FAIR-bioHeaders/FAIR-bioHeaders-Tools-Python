@@ -1,11 +1,15 @@
 # NPP verification-report prototype (Tools #169, increment PR-A)
 
 **Status: prototype.** The command `bioheaders npp` builds a layered verification
-report for one file, bound to the maintainer-accepted NPP/Janeway mapping slice
-(`npp-fhr-publication`, profile_version `0.1.0-draft.2`, landed commit
-`efa67d71fecb90a7b47e47f6c036324d2f71d19b`, decision record on specification
-#249). It is not a JATS exporter, not a registration or deposit tool, and it
-implies no scientific certification.
+report for one file, bound to the corrected NPP/Janeway mapping slice
+(`npp-fhr-publication`, profile_version `0.1.1`, `official: false`,
+`status: adoption-pending`; merged specification main commit (PR #310)
+`f958516ab1d41f74f1976e6e599cccdd84707cc8`, version direction on specification
+#249 comment 7248936862).
+0.1.1 carries the three #309 corrections (legal kwd markup, JATS day/month/year
+date order, unitless L50/L90/scaffold-L counts; N50/N90 remain bp). It is not a
+JATS exporter, not a registration or deposit tool, and it implies no scientific
+certification.
 
 ```console
 $ bioheaders npp genome.fhr.fasta                      # JSON report to stdout
@@ -75,8 +79,8 @@ metadata and digest come from the same captured bytes. The fragment binds the VE
 digest - never the header's declared one. Rendering follows the accepted
 crosswalk exactly: every leaf must exist in the reviewed table or the render
 refuses; the vendored profile and fixture bytes are drift-guarded against
-`bioheaders/npp_profile/provenance.json` (authority: specification commit
-`efa67d71…`, profile `0.1.0-draft.2`, `official: false`). Journal and
+`bioheaders/npp_profile/provenance.json` (authority: specification merged main commit
+`f958516a…`, profile `0.1.1`, `official: false`, `adoption-pending`). Journal and
 preprint contexts over identical bytes render byte-identically (the #292
 2026-11-21 surface-parity rule). Identity guards from the accepted slice
 block, never merge: agency unpinned, article/dataset DOI conflation,

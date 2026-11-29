@@ -59,16 +59,11 @@ def harness_comment():
 
 
 def golden_fragment():
-    # Preserve the digest-pinned historical fixture. Its four L-statistic rows
-    # incorrectly label counts as bp; compare with that exact, scoped correction
-    # until the owning specification adopts a corrected fixture revision.
-    text = (FIX / "output-jats.xml").read_text(encoding="utf-8")
-    for field in ("L50", "L90", "scaffoldL50", "scaffoldL90"):
-        value = source()["vitalStats"][field]
-        before = f"<th>vitalStats.{field}</th><td>{value} (bp)</td>"
-        assert text.count(before) == 1
-        text = text.replace(before, f"<th>vitalStats.{field}</th><td>{value}</td>")
-    return text
+    # The vendored golden is the corrected 0.1.1 specification output (legal kwd
+    # markup, day/month/year date, unitless L-statistic counts). The former
+    # draft.2 L-statistic bp compensation is retired: the golden no longer
+    # carries the defect, so the emitter must match it byte-for-byte directly.
+    return (FIX / "output-jats.xml").read_text(encoding="utf-8")
 
 
 def test_golden_byte_identity_under_harness_binding():
@@ -207,12 +202,44 @@ def test_context_contract_violation_is_named():
     assert frag is None and any(i.startswith("CONTEXT_SCHEMA") for i in issues)
 
 
-def test_profile_load_reports_accepted_status():
+def test_profile_load_reports_recorded_status():
     profile, paths = npp_jats.load_profile()
-    assert profile["profile_version"] == "0.1.0-draft.2"
+    assert profile["profile_version"] == "0.1.1"
     assert profile["official"] is False
-    assert profile["status"] == "adopted"
+    assert profile["status"] == "adoption-pending"
     assert len(paths) >= 50  # one reviewed entry per FHR property path
+
+
+def test_load_profile_refuses_missing_recorded_status(monkeypatch):
+    """Review P3 (2026-11-29): the pre-fix comparison passed when the status
+    key was absent from BOTH provenance and profile (None == None). This
+    simulates the double-missing case consistently (provenance status dropped
+    and the recorded crosswalk sha re-pointed at a status-less copy), which
+    the OLD guard accepted and the hardened guard must refuse."""
+    import hashlib
+
+    real = npp_jats._read_resource
+
+    def stripped(name, *, binary=False):
+        if name == "provenance.json":
+            prov = json.loads(real(name))
+            prov.pop("status", None)
+            yml = real("npp-fhr-publication.yml", binary=True).decode("utf-8")
+            yml = "\n".join(
+                line for line in yml.splitlines() if not line.startswith("status:")
+            ).encode("utf-8")
+            key = "bioheaders/npp_profile/npp-fhr-publication.yml"
+            prov["files"][key]["sha256"] = hashlib.sha256(yml).hexdigest()
+            _stash["yml"] = yml
+            return json.dumps(prov)
+        if name == "npp-fhr-publication.yml":
+            return _stash["yml"]
+        return real(name, binary=binary)
+
+    _stash = {}
+    monkeypatch.setattr(npp_jats, "_read_resource", stripped)
+    with pytest.raises(npp_jats.ProfileDriftError):
+        npp_jats.load_profile()
 
 
 def test_cli_projection_pass_and_separation(tmp_path):

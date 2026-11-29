@@ -7,8 +7,11 @@ This module renders the one artifact the accepted crosswalk commits the tool to
 generate: the deterministic JATS table fragment for a verified FHR record, with
 its taxonomic keyword group, data-creation date, related-object and conditional
 supplementary-material links. It is PR-B of FAIR-bioHeaders-Tools#169 against
-the maintainer-accepted mapping slice (specification #249, profile_version
-``0.1.0-draft.2``, ``official: false``).
+the corrected mapping slice (specification #249, profile_version ``0.1.1``,
+``official: false``, ``status: adoption-pending``). 0.1.1 carries the three
+#309 corrections (legal kwd markup, JATS day/month/year date order, unitless
+L50/L90/scaffold-L counts; N50/N90 remain bp); it is a temporary Python bridge
+update, not a new exporter in the Rust-owned Tools repository.
 
 What this is NOT, in the adopted slice's own words:
 
@@ -118,14 +121,19 @@ def load_profile(check_fixtures=False):
             f"expected {expected}, got {actual}"
         )
     profile = yaml.safe_load(raw.decode("utf-8"))
+    # status must be PRESENT in the provenance and match: prov.get/profile.get
+    # alone passed when BOTH were missing (None == None) - review P3, 2026-11-29.
+    recorded_status = prov.get("status")
     if (
         profile.get("profile_version") != prov["profile_version"]
         or profile.get("official") is not False
-        or profile.get("status") != "adopted"
+        or recorded_status is None
+        or profile.get("status") != recorded_status
     ):
         raise ProfileDriftError(
-            "vendored crosswalk status fields disagree with the recorded acceptance "
-            f"(version {prov['profile_version']}, official false, status adopted)"
+            "vendored crosswalk status fields disagree with the recorded provenance "
+            f"(version {prov['profile_version']}, official false, "
+            f"status {prov.get('status')})"
         )
     paths = {entry["path"] for entry in profile.get("entries", [])}
     return profile, paths
@@ -296,14 +304,21 @@ def build_fragment(
     if "name" in taxon:
         lines.append(f"<kwd>{escape(taxon['name'])}</kwd>")
     if link_ok(taxon.get("uri", "")):
-        lines.append(f'<kwd specific-use="uri">{escape_attr(taxon["uri"])}</kwd>')
+        # JATS 1.4 allows no specific-use on kwd (spec #308/#309, 0.1.1): the
+        # emitter writes the taxon URI as kwd text ONLY. The "already-listed
+        # ext-link route" in the profile's correction note (#310, mirroring
+        # #309's wording) names the profile's general relatedLink[]->ext-link
+        # mapping - a permitted carrier if a curator lists the URI there -
+        # NOT an ext-link emitted for the taxon (review P3, 2026-11-29).
+        lines.append(f"<kwd>{escape(taxon['uri'])}</kwd>")
     lines.append("</kwd-group>")
     year, month, day = (source["dateCreated"].split("-") + ["", ""])[:3]
+    # JATS 1.4 date-model is (day?, month?, season|...) then year (spec #308/#309).
     lines.append(
-        f'<date date-type="data-creation"><year>{year}</year>'
-        + (f"<month>{int(month):02d}</month>" if month else "")
+        '<date date-type="data-creation">'
         + (f"<day>{int(day):02d}</day>" if day else "")
-        + "</date>"
+        + (f"<month>{int(month):02d}</month>" if month else "")
+        + f"<year>{year}</year></date>"
     )
     accession = source.get("accessionID") or {}
     url = accession.get("url", "")
