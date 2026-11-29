@@ -210,6 +210,52 @@ def test_profile_load_reports_recorded_status():
     assert len(paths) >= 50  # one reviewed entry per FHR property path
 
 
+def test_load_profile_refuses_meaningless_recorded_status(monkeypatch):
+    """Review F1: PRESENCE alone is insufficient - a blank/non-string status
+    recorded on BOTH sides must also be refused. Sub-cases: empty string,
+    whitespace, list, bool/int cross-type pair."""
+    import hashlib
+
+    real = npp_jats._read_resource
+
+    def make(status_value, yml_status_line):
+        def patched(name, *, binary=False):
+            if name == "provenance.json":
+                prov = json.loads(real(name))
+                prov["status"] = status_value
+                yml = _stripped_yml(real, yml_status_line, hashlib)
+                key = "bioheaders/npp_profile/npp-fhr-publication.yml"
+                prov["files"][key]["sha256"] = hashlib.sha256(yml).hexdigest()
+                _stash["yml"] = yml
+                return json.dumps(prov)
+            if name == "npp-fhr-publication.yml":
+                return _stash["yml"]
+            return real(name, binary=binary)
+
+        return patched
+
+    def _stripped_yml(real_, line, _hashlib):
+        yml = real_("npp-fhr-publication.yml", binary=True).decode("utf-8")
+        yml = "\n".join(
+            (line if raw.startswith("status:") else raw) for raw in yml.splitlines()
+        ).encode("utf-8")
+        return yml
+
+    cases = [
+        ("", "status: ''"),
+        ("   ", "status: '   '"),
+        (["adoption-pending"], "status:\n- adoption-pending"),
+        (True, "status: true"),  # profile side 1-equivalent via yaml true
+    ]
+    for status_value, line in cases:
+        _stash = {}
+        monkeypatch.setattr(npp_jats, "_read_resource", make(status_value, line))
+        import pytest as _pytest
+
+        with _pytest.raises(npp_jats.ProfileDriftError):
+            npp_jats.load_profile()
+
+
 def test_load_profile_refuses_missing_recorded_status(monkeypatch):
     """Review P3 (2026-11-29): the pre-fix comparison passed when the status
     key was absent from BOTH provenance and profile (None == None). This
