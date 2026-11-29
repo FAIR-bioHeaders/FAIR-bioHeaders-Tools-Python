@@ -226,7 +226,7 @@ def test_load_profile_refuses_missing_recorded_status(monkeypatch):
             prov.pop("status", None)
             yml = real("npp-fhr-publication.yml", binary=True).decode("utf-8")
             yml = "\n".join(
-                l for l in yml.splitlines() if not l.startswith("status:")
+                line for line in yml.splitlines() if not line.startswith("status:")
             ).encode("utf-8")
             key = "bioheaders/npp_profile/npp-fhr-publication.yml"
             prov["files"][key]["sha256"] = hashlib.sha256(yml).hexdigest()
