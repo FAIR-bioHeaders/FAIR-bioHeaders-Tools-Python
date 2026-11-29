@@ -23,6 +23,20 @@ FHR = (
 )
 
 
+#: Skip reason when the optional engine distribution is absent. The engine is
+#: built in FAIR-bioHeaders-Tools (crates/fair-bioheaders-tools-python) and is
+#: not yet on PyPI, so this repository's CI runs the default Python mode only.
+ENGINE_NOT_RUN = (
+    "NOT_RUN: engine mode needs the fair-bioheaders-tools engine, which is not "
+    "installed (built in FAIR-bioHeaders-Tools, not yet published; its "
+    "engine-python.yml runs the toolkit in engine mode)"
+)
+
+
+def require_engine():
+    return pytest.importorskip("fair_bioheaders_tools", reason=ENGINE_NOT_RUN)
+
+
 def fasta(header=FHR, body=">s\nACGT\n"):
     data = (header + body).encode()
     digest = base64.b64encode(hashlib.new("sha512_256", data).digest()).decode()
@@ -31,7 +45,7 @@ def fasta(header=FHR, body=">s\nACGT\n"):
 
 @pytest.fixture
 def rust():
-    pytest.importorskip("fair_bioheaders_tools")
+    require_engine()
     previous = bioheaders.engine()
     bioheaders.set_engine("rust")
     yield
@@ -62,7 +76,7 @@ def test_rust_without_engine_is_an_import_error(monkeypatch):
 
 
 def test_incompatible_engine_is_refused(monkeypatch):
-    engine = pytest.importorskip("fair_bioheaders_tools")
+    engine = require_engine()
     monkeypatch.setattr(engine, "ABI_VERSION", "9.9")
     with pytest.raises(ImportError, match="ABI"):
         bioheaders.set_engine("rust")
@@ -108,7 +122,7 @@ def test_late_header_is_caught_identically_in_both_modes(source, tmp_path):
     in engine mode, with the same exception and message."""
     import gzip
 
-    pytest.importorskip("fair_bioheaders_tools")
+    require_engine()
     from bioheaders.cli import read_metadata
 
     data = fasta(body=">s\n" + "ACGT\n" * (1 << 20) + ";~genome: late\n")
