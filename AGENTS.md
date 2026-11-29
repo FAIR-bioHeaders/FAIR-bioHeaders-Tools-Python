@@ -230,11 +230,11 @@ Their older text never authorizes an agent merge. Earlier rounds' authorized
 merges and dated receipts remain historical facts, not future permission.
 
 
-## Licensing policy
+## Licensing policy (2026-10-09)
 
-**Software (new project-owned code from March 2025 onward):** MPL-2.0 -- the family standard for new software contributions. David Molik left USDA in February 2025. Historical USDA material released under the preserved public-domain notice remains public domain within the United States; other material retains its applicable permissions and third-party terms. Determine provenance from file notices and version history, not contribution dates alone. The repo's `LICENSE` documents the scope. Do not normalize old notices to the new license, and do not "clean up" a historical PDDL/public-domain line.
+**Software (new project-owned code from March 2025 onward):** MPL-2.0 -- the family standard for new software contributions. David Molik left USDA in February 2025. Historical USDA material released under the preserved public-domain notice remains public domain within the United States; other material retains its applicable permissions and third-party terms. Determine provenance from file notices and version history, not contribution dates alone. The repo's `LICENSE` documents the scope. Do not normalize old notices to the new license, and do not "clean up" a historical PDDL/public-domain line. Do not label all current contributors as government employees: the historical USDA notice's government-authorship references apply to the historical USDA material only, not to present-day contributors or to all material now in this repository.
 
-**Test datasets and generated databases:** ODbL-1.0 (Open Database License) for newly created project-owned database collections where the project has authority to grant database rights. Reference: https://opendatacommons.org/licenses/odbl/.
+**Test datasets and generated databases (ODbL guidance added 2026-11-28 via PR #6; distinct from the 2026-10-09 MPL policy):** ODbL-1.0 (Open Database License) for newly created project-owned database collections where the project has authority to grant database rights. Reference: https://opendatacommons.org/licenses/odbl/. An individual fixture, schema, snapshot archive or reference file is not automatically a database, and its existing license does not change because it joins a collection. ODbL applies only to qualifying project-owned database collections where the project holds the relevant rights; individual fixtures, schemas and snapshots under `tests/`, `examples/`, `references/`, `fasta/`, `gfa/` and `fhr/` are not database collections merely because they are bundled in this repository.
 
 **Database rights versus content rights:** ODbL licenses the structure, curation and compilation of a database -- not individual sequences, images, articles, books or other constituent works within it. Document the applicable terms for each source's constituent material separately. A project cannot grant ODbL-1.0 over third-party sequence data, NCBI-published records, INSDC minimum-specification texts, or any biological resource that was not authored by the project.
 
@@ -248,7 +248,11 @@ Keep README badges, package metadata and citation metadata consistent. Keep
 `compat/fhr/LICENSE` identical to the root LICENSE so the compatibility
 distribution ships the complete MPL and historical USDA notice. Preserve
 released artifact bytes, conformance vectors and schema snapshots; this guidance
-does not relicense existing material.
+does not relicense existing material. This guidance does not authorize changing
+LICENSE files (including `compat/fhr/LICENSE`), relicensing existing artifacts or
+rewriting notices. Identify any proposed artifact-license change separately for
+maintainer disposition; a qualifying database collection would trigger a separate
+reviewed LICENSE update, not an agent-authored one.
 
 ## Bundled schemas, streaming and workflow integrations
 
