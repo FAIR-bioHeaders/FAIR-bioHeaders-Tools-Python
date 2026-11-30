@@ -6,8 +6,8 @@ name: Engine mode
 # .github/engine-pin.json, so this needs no unpublished, expiring or
 # cross-repository artifact and no token. FHR_REQUIRE_ENGINE=1 makes an absent
 # engine a failure instead of NOT_RUN. The default Python-mode suite stays in
-# pytest.yaml, unchanged. Once fair-bioheaders-tools is on PyPI, move the pin to
-# the core-vX.Y.Z commit.
+# pytest.yaml, unchanged. The pin follows the released core-vX.Y.Z commit
+# (core-v0.1.0, published to PyPI as fair-bioheaders-tools 0.1.0).
 
 on:
   push:

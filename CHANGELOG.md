@@ -8,6 +8,8 @@
   absent engine fail instead of reporting NOT_RUN. The toolkit still declares
   no dependency on the engine. `scripts/check_engine_pin.py` checks the
   installed toolkit and engine (outside the checkout) against the pin.
+  The pin now follows the released `core-v0.1.0` (`fair-bioheaders-tools`
+  0.1.0 on PyPI).
 
 - NPP reports hash and scan a single private disk-backed capture, fail initial
   identity errors and observed source changes, classify genome references with
