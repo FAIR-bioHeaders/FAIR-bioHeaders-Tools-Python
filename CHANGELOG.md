@@ -6,7 +6,8 @@
   from the FAIR-bioHeaders-Tools commit pinned in `.github/engine-pin.json` and
   runs the suite with `BIOHEADERS_ENGINE=rust`; `FHR_REQUIRE_ENGINE=1` makes an
   absent engine fail instead of reporting NOT_RUN. The toolkit still declares
-  no dependency on the engine.
+  no dependency on the engine. `scripts/check_engine_pin.py` checks the
+  installed toolkit and engine (outside the checkout) against the pin.
 
 - NPP reports hash and scan a single private disk-backed capture, fail initial
   identity errors and observed source changes, classify genome references with

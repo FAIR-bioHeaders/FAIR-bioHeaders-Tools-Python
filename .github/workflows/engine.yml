@@ -76,21 +76,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends samtools tabix
           poetry run pip install pysam
-      - name: The installed engine is the pinned one
-        env:
-          PIN_VERSION: ${{ steps.pin.outputs.version }}
-          PIN_ABI: ${{ steps.pin.outputs.abi }}
+      - name: The installed toolkit and engine are the pinned ones (outside the checkout)
         run: |
+          # The environment's interpreter, invoked directly from outside the
+          # checkout: `poetry -C <checkout> run` would put the working
+          # directory back in the checkout and import the source tree.
+          python_bin="$(poetry env info -p)/bin/python"
           cd "$RUNNER_TEMP"
-          poetry -C "$GITHUB_WORKSPACE" run python - <<'PY'
-          import os
-          import fair_bioheaders_tools as fht
-          from bioheaders import _engine
-          print(f"fair-bioheaders-tools {fht.__version__}, engine {fht.ENGINE_VERSION}, ABI {fht.ABI_VERSION}; toolkit needs ABI {_engine.REQUIRED_ABI}")
-          assert fht.__version__ == os.environ["PIN_VERSION"], "installed version differs from the pin"
-          assert fht.ABI_VERSION == os.environ["PIN_ABI"], "installed ABI differs from the pin"
-          assert _engine.REQUIRED_ABI == os.environ["PIN_ABI"], "the toolkit needs a different ABI than the pin"
-          PY
+          "$python_bin" "$GITHUB_WORKSPACE/scripts/check_engine_pin.py" \
+            --pin "$GITHUB_WORKSPACE/.github/engine-pin.json" --checkout "$GITHUB_WORKSPACE"
+          # The guard itself: with the source tree first on sys.path (what
+          # `poetry -C <checkout> run python -` did) it must refuse.
+          if PYTHONPATH="$GITHUB_WORKSPACE" "$python_bin" "$GITHUB_WORKSPACE/scripts/check_engine_pin.py" \
+               --pin "$GITHUB_WORKSPACE/.github/engine-pin.json" --checkout "$GITHUB_WORKSPACE"; then
+            echo "check_engine_pin.py accepted a toolkit imported from the checkout" >&2
+            exit 1
+          fi
       - name: Specification for the comparison tests
         run: |
           release=$(python -c "import json; print(json.load(open('bioheaders/schemas/bundled.json'))['current']['release'])")
