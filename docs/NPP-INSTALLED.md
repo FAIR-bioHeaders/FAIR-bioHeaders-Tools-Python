@@ -61,8 +61,12 @@ The recorded 2026-11-30 run built engine `0.1.0.dev0` from
 (`core-v0.1.0`, `54f8f90129f7612f3270614e086ad78023cb47c4`) the built wheel is
 engine `0.1.0` and the wheel filename differs — the glob above covers both.
 `scripts/check_engine_pin.py` compares the installed engine's version and ABI
-against the live pin file, so building from a commit other than the one it names
-now fails the pin check by design.
+(and the toolkit's required ABI) against the live pin file. The pin's `commit`
+field itself is enforced by the operator's checkout, not by the script: a build
+of `4c38a0d` fails against the current pin because its version string differs
+(`0.1.0.dev0` != `0.1.0`), while any other commit yielding identical
+version+ABI would pass. Mechanical assertion of the checkout's commit identity
+remains a documented manual step.
 
 The engine is opt-in. `BIOHEADERS_ENGINE=rust` selects it; a missing or ABI-mismatched
 engine raises `ImportError` rather than silently falling back. The default backend
@@ -126,7 +130,7 @@ Projection and HTML artifacts record their own SHA-256 in the report.
 ```python
 from bioheaders.npp_report import build_report, outcome_exit_code, render_text
 
-report = build_report("tests/data/npp/spikeset.fhr.fasta")
+report = build_report("/path/to/npp-fixtures/spikeset.fhr.fasta")  # any path; run from outside the checkouts
 assert outcome_exit_code(report) == 0
 print(render_text(report))
 ```
