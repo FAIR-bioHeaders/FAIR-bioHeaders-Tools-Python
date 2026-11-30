@@ -105,8 +105,10 @@ are not re-implemented here). A preview is a rendering, never a verification:
 it cannot change schema/integrity/parent/projection outcomes, a blocked
 preview sets no artifact, and publishing stays out of scope.
 
-Not yet built (open acceptance criteria of #169): the full public-API
-documentation sweep. Production Janeway
+Installed source-built CLI/API reproduction, artifact identities, examples and
+limits are documented in [NPP-INSTALLED.md](NPP-INSTALLED.md). The Python NPP API
+remains provisional and path-based; versioned documentation shipping and the
+remaining package criteria stay on Tools-Python#2/#3. Production Janeway
 compatibility is gated by Q3b (specification #292, round NPP-3) and is
 **not** claimed here.
 
@@ -114,13 +116,12 @@ compatibility is gated by Q3b (specification #292, round NPP-3) and is
 
 L50/L90 count contigs; scaffoldL50/scaffoldL90 count scaffolds. They carry no
 `bp` suffix. N50/N90 and their scaffold counterparts remain lengths in bp.
-The accepted `efa67d71` harness/golden incorrectly appends bp to the four
-L-statistics. Its vendored bytes and SHA-256 provenance remain unchanged;
-parity tests apply exactly those four label corrections before comparison.
-This is a documented renderer correction, not a new schema or profile adoption.
+The historical draft.2 `efa67d71` harness/golden appended bp to the four
+L-statistics. Corrected profile `0.1.1` at specification commit `f958516ab1d41f74f1976e6e599cccdd84707cc8`
+removes those suffixes in the current vendored profile and golden; the draft.2
+acceptance remains historical at that version only.
 [Specification #307](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/issues/307)
-tracks the owning harness/golden correction. Its new revision must be reviewed before
-any deliberate repin; current output does not repeat the incorrect units.
+records the completed owning correction. This is not a new schema or profile adoption.
 
 Context YAML uses the toolkit's metadata byte, node and depth bounds and rejects
 aliases and duplicate keys. Active URLs must pass the complete link guard;
