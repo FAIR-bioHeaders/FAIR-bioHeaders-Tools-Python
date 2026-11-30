@@ -1,0 +1,113 @@
+name: Engine mode
+
+# The toolkit suite with the opt-in Rust engine backend (BIOHEADERS_ENGINE=rust)
+# against one pinned engine build (FAIR-bioHeaders-Tools specs/007, US3;
+# Tools-Python#1/#2). The engine wheel is built here from the Tools commit in
+# .github/engine-pin.json, so this needs no unpublished, expiring or
+# cross-repository artifact and no token. FHR_REQUIRE_ENGINE=1 makes an absent
+# engine a failure instead of NOT_RUN. The default Python-mode suite stays in
+# pytest.yaml, unchanged. Once fair-bioheaders-tools is on PyPI, move the pin to
+# the core-vX.Y.Z commit.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  engine-mode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: '3.13'
+      - name: Read the engine pin
+        id: pin
+        run: |
+          python - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re
+          pin = json.load(open(".github/engine-pin.json"))
+          assert set(pin) == {"repository", "commit", "version", "abi"}, pin
+          assert pin["repository"] == "FAIR-bioHeaders/FAIR-bioHeaders-Tools", pin
+          assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"]), pin
+          assert re.fullmatch(r"\d+\.\d+", pin["abi"]), pin
+          for key, value in pin.items():
+              print(f"{key}={value}")
+          PY
+          cat "$GITHUB_OUTPUT"
+      - name: Check out the pinned engine source (must be on Tools main or a core-v* tag)
+        env:
+          REPO: ${{ steps.pin.outputs.repository }}
+          COMMIT: ${{ steps.pin.outputs.commit }}
+        run: |
+          src="$RUNNER_TEMP/tools"
+          git init -q "$src"
+          git -C "$src" fetch -q --filter=blob:none "https://github.com/$REPO.git" \
+            '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/core-v*:refs/tags/core-v*'
+          if ! git -C "$src" merge-base --is-ancestor "$COMMIT" origin/main \
+             && [ -z "$(git -C "$src" tag --list 'core-v*' --contains "$COMMIT")" ]; then
+            echo "pinned commit $COMMIT is not on $REPO main or a core-v* tag" >&2
+            exit 1
+          fi
+          git -C "$src" -c advice.detachedHead=false checkout -q "$COMMIT"
+      - name: Build the engine wheel from the pin
+        run: |
+          python -m venv "$RUNNER_TEMP/maturin"
+          "$RUNNER_TEMP/maturin/bin/pip" install -q 'maturin==1.16.0'
+          cd "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/maturin/bin/maturin" build --release --locked \
+            -m crates/fair-bioheaders-tools-python/Cargo.toml -o "$RUNNER_TEMP/engine-dist"
+          ls -l "$RUNNER_TEMP/engine-dist"
+      - name: Install the toolkit and the pinned engine
+        run: |
+          python -m pip install poetry
+          poetry install
+          poetry run pip install --no-deps .
+          poetry run pip install --no-index --only-binary :all: \
+            --find-links "$RUNNER_TEMP/engine-dist" fair-bioheaders-tools
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends samtools tabix
+          poetry run pip install pysam
+      - name: The installed toolkit and engine are the pinned ones (outside the checkout)
+        run: |
+          # The environment's interpreter, invoked directly from outside the
+          # checkout: `poetry -C <checkout> run` would put the working
+          # directory back in the checkout and import the source tree.
+          python_bin="$(poetry env info -p)/bin/python"
+          cd "$RUNNER_TEMP"
+          "$python_bin" "$GITHUB_WORKSPACE/scripts/check_engine_pin.py" \
+            --pin "$GITHUB_WORKSPACE/.github/engine-pin.json" --checkout "$GITHUB_WORKSPACE"
+          # The guard itself: with the source tree first on sys.path (what
+          # `poetry -C <checkout> run python -` did) it must refuse.
+          if PYTHONPATH="$GITHUB_WORKSPACE" "$python_bin" "$GITHUB_WORKSPACE/scripts/check_engine_pin.py" \
+               --pin "$GITHUB_WORKSPACE/.github/engine-pin.json" --checkout "$GITHUB_WORKSPACE"; then
+            echo "check_engine_pin.py accepted a toolkit imported from the checkout" >&2
+            exit 1
+          fi
+      - name: Specification for the comparison tests
+        run: |
+          release=$(python -c "import json; print(json.load(open('bioheaders/schemas/bundled.json'))['current']['release'])")
+          expected=$(python -c "import json; r=json.load(open('bioheaders/schemas/bundled.json')); print(r['publication'][r['current']['release']]['commit'])")
+          git clone --quiet --depth 1 --branch "$release" https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification.git "$RUNNER_TEMP/FAIR-bioHeaders-Specification"
+          test "$(git -C "$RUNNER_TEMP/FAIR-bioHeaders-Specification" rev-parse HEAD)" = "$expected"
+          git -C "$RUNNER_TEMP/FAIR-bioHeaders-Specification" fetch --quiet --depth 1 origin '+refs/tags/*:refs/tags/*'
+      - name: Toolkit suite in engine mode
+        env:
+          BIOHEADERS_ENGINE: rust
+          BIOHEADERS_ENGINE_TRACE: ${{ runner.temp }}/divergences.jsonl
+          FHR_REQUIRE_ENGINE: '1'
+          FHR_REQUIRE_FAIDX_TOOLS: '1'
+          FHR_REQUIRE_SPECIFICATION: '1'
+        run: |
+          FHR_SPECIFICATION="$RUNNER_TEMP/FAIR-bioHeaders-Specification" poetry run pytest -rs
+          if [ -s "$BIOHEADERS_ENGINE_TRACE" ]; then
+            echo "engine/Python divergences:"; cat "$BIOHEADERS_ENGINE_TRACE"; exit 1
+          fi
