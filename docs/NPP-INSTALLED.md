@@ -61,12 +61,12 @@ The recorded 2026-11-30 run built engine `0.1.0.dev0` from
 (`core-v0.1.0`, `54f8f90129f7612f3270614e086ad78023cb47c4`) the built wheel is
 engine `0.1.0` and the wheel filename differs — the glob above covers both.
 `scripts/check_engine_pin.py` compares the installed engine's version and ABI
-(and the toolkit's required ABI) against the live pin file. The pin's `commit`
-field itself is enforced by the operator's checkout, not by the script: a build
-of `4c38a0d` fails against the current pin because its version string differs
-(`0.1.0.dev0` != `0.1.0`), while any other commit yielding identical
-version+ABI would pass. Mechanical assertion of the checkout's commit identity
-remains a documented manual step.
+(and the toolkit's required ABI) against the live pin file. `scripts/check_npp_installed.py`
+also asserts that the engine checkout `HEAD` matches the pin `commit` and records
+`engine_checkout_head` in the receipt. A build of `4c38a0d` fails against the
+current pin because its version string differs (`0.1.0.dev0` != `0.1.0`); the
+commit-identity check additionally guards against a different commit that happens
+to produce identical version and ABI.
 
 The engine is opt-in. `BIOHEADERS_ENGINE=rust` selects it; a missing or ABI-mismatched
 engine raises `ImportError` rather than silently falling back. The default backend
