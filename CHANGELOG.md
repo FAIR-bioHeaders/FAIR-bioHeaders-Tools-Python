@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- CI: the new `Engine mode` workflow builds the `fair-bioheaders-tools` engine
+  from the FAIR-bioHeaders-Tools commit pinned in `.github/engine-pin.json` and
+  runs the suite with `BIOHEADERS_ENGINE=rust`; `FHR_REQUIRE_ENGINE=1` makes an
+  absent engine fail instead of reporting NOT_RUN. The toolkit still declares
+  no dependency on the engine.
+
 - NPP reports hash and scan a single private disk-backed capture, fail initial
   identity errors and observed source changes, classify genome references with
   the verifier's comparator, and retain completed layers on subprocess launch

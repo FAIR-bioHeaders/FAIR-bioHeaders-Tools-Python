@@ -5,6 +5,7 @@
 
 import base64
 import hashlib
+import os
 import subprocess
 import sys
 
@@ -24,17 +25,29 @@ FHR = (
 
 
 #: Skip reason when the optional engine distribution is absent. The engine is
-#: built in FAIR-bioHeaders-Tools (crates/fair-bioheaders-tools-python) and is
-#: not yet on PyPI, so this repository's CI runs the default Python mode only.
+#: built in FAIR-bioHeaders-Tools (crates/fair-bioheaders-tools-python); the
+#: default CI job runs without it, and engine.yml runs with it.
 ENGINE_NOT_RUN = (
     "NOT_RUN: engine mode needs the fair-bioheaders-tools engine, which is not "
-    "installed (built in FAIR-bioHeaders-Tools, not yet published; its "
-    "engine-python.yml runs the toolkit in engine mode)"
+    "installed (this repository's engine.yml builds it from the Tools commit in "
+    ".github/engine-pin.json and runs the suite in engine mode)"
 )
 
 
 def require_engine():
-    return pytest.importorskip("fair_bioheaders_tools", reason=ENGINE_NOT_RUN)
+    """The engine module, or NOT_RUN when it is absent.
+
+    FHR_REQUIRE_ENGINE=1 (set by the engine-mode CI job, which builds the
+    engine from .github/engine-pin.json) turns that skip into a failure, so an
+    engine-mode run can never pass by skipping (native-language CI rule).
+    """
+    try:
+        import fair_bioheaders_tools
+    except ImportError:
+        if os.environ.get("FHR_REQUIRE_ENGINE") == "1":
+            pytest.fail(f"{ENGINE_NOT_RUN} (FHR_REQUIRE_ENGINE=1 is set)")
+        pytest.skip(ENGINE_NOT_RUN)
+    return fair_bioheaders_tools
 
 
 def fasta(header=FHR, body=">s\nACGT\n"):
@@ -50,6 +63,25 @@ def rust():
     bioheaders.set_engine("rust")
     yield
     bioheaders.set_engine(previous)
+
+
+def test_required_engine_absent_fails_instead_of_skipping(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def refuse(name, *args, **kwargs):
+        if name == "fair_bioheaders_tools":
+            raise ImportError("not installed")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", refuse)
+    monkeypatch.setenv("FHR_REQUIRE_ENGINE", "1")
+    with pytest.raises(pytest.fail.Exception, match="FHR_REQUIRE_ENGINE=1"):
+        require_engine()
+    monkeypatch.delenv("FHR_REQUIRE_ENGINE")
+    with pytest.raises(pytest.skip.Exception, match="NOT_RUN"):
+        require_engine()
 
 
 def test_default_backend_is_python(monkeypatch):
