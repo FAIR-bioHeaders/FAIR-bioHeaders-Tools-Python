@@ -16,8 +16,12 @@ Janeway/Q3b acceptance.
 ## Verified local artifact set
 
 The 2026-11-30 receipt used macOS arm64, Python 3.15.2, toolkit source
-`4b877f29222881862e7c653d8c80cb24c430cf3a`, and the engine pin at
-`4c38a0d6d91e83e243c297988c56b0a63287cd76`.
+`4b877f29222881862e7c653d8c80cb24c430cf3a`, and the engine pin at that time,
+`4c38a0d6d91e83e243c297988c56b0a63287cd76` (engine `0.1.0.dev0`). The toolkit's
+engine pin has since moved (Tools-Python #16) to the released `core-v0.1.0`
+at `54f8f90129f7612f3270614e086ad78023cb47c4` (engine `0.1.0`, ABI `0.1`); the
+table below is the historical identity of that recorded run, not the current
+pin. Reproduce against the live pin as described in the following sections.
 
 | Artifact | Version / identity | SHA-256 |
 | --- | --- | --- |
@@ -29,16 +33,19 @@ The 2026-11-30 receipt used macOS arm64, Python 3.15.2, toolkit source
 
 Both packages were installed into one fresh virtual environment. Their recorded
 import origins were beneath that environment's `site-packages`, not either source
-checkout. The engine wheel was built from the exact `.github/engine-pin.json`
-commit; no registry artifact was used.
+checkout. The engine wheel was built from the exact commit `.github/engine-pin.json`
+named at recording time; no registry artifact was used.
 
 ## Build and install outside the source trees
 
 Use separate build and runtime environments. The engine checkout must be at the
-commit named by the toolkit's `.github/engine-pin.json`.
+commit named by the toolkit's `.github/engine-pin.json` — read it live instead of
+hardcoding a historical value:
 
 ```console
-$ git -C "$TOOLS" checkout 4c38a0d6d91e83e243c297988c56b0a63287cd76
+$ ENGINE_COMMIT=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['commit'])" "$TOOLKIT/.github/engine-pin.json")
+$ git -C "$TOOLS" fetch --quiet origin "$ENGINE_COMMIT"
+$ git -C "$TOOLS" checkout --quiet "$ENGINE_COMMIT"
 $ python3 -m venv .venv-npp-build
 $ .venv-npp-build/bin/pip install 'maturin==1.16.0'
 $ .venv-npp-build/bin/maturin build --release --locked \
@@ -46,9 +53,16 @@ $ .venv-npp-build/bin/maturin build --release --locked \
 $ .venv-npp-build/bin/pip wheel "$TOOLKIT" --no-deps -w dist-toolkit
 $ python3 -m venv .venv-npp-run
 $ .venv-npp-run/bin/pip install dist-toolkit/fair_bioheaders-0.14.0-py3-none-any.whl
-$ .venv-npp-run/bin/pip install --no-deps \
-    dist-engine/fair_bioheaders_tools-0.1.0.dev0-cp39-abi3-macosx_11_0_arm64.whl
+$ .venv-npp-run/bin/pip install --no-deps dist-engine/fair_bioheaders_tools-*.whl
 ```
+
+The recorded 2026-11-30 run built engine `0.1.0.dev0` from
+`4c38a0d6d91e83e243c297988c56b0a63287cd76`; against the current pin
+(`core-v0.1.0`, `54f8f90129f7612f3270614e086ad78023cb47c4`) the built wheel is
+engine `0.1.0` and the wheel filename differs — the glob above covers both.
+`scripts/check_engine_pin.py` compares the installed engine's version and ABI
+against the live pin file, so building from a commit other than the one it names
+now fails the pin check by design.
 
 The engine is opt-in. `BIOHEADERS_ENGINE=rust` selects it; a missing or ABI-mismatched
 engine raises `ImportError` rather than silently falling back. The default backend
