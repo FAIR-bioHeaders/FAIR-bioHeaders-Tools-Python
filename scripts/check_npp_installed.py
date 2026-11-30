@@ -118,7 +118,9 @@ def run_cli(command, cwd, expected_exit):
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        raise CheckError(f"CLI did not emit JSON: {error}\nstdout:\n{result.stdout}") from error
+        raise CheckError(
+            f"CLI did not emit JSON: {error}\nstdout:\n{result.stdout}"
+        ) from error
     return report, result
 
 
@@ -152,17 +154,26 @@ def require(condition, message):
 
 def check_report(report, fixture, profile):
     """Check the provenance and independent layers shared by the cases."""
-    require(report["tool"] == {"name": "fair-bioheaders", "version": "0.14.0"}, "tool identity")
+    require(
+        report["tool"] == {"name": "fair-bioheaders", "version": "0.14.0"},
+        "tool identity",
+    )
     require(report["profile"]["profile_version"] == "0.1.1", "profile version")
     require(report["profile"]["accepted_commit"] == profile["commit"], "profile commit")
-    require(report["profile"]["adoption_decision"] is None, "adoption must remain pending")
+    require(
+        report["profile"]["adoption_decision"] is None, "adoption must remain pending"
+    )
     require(report["input"]["sha256_physical"] == sha256(fixture), "input SHA-256")
     require(report["input"]["stable_during_report"] is True, "input stability")
-    require(report["schema_provenance"]["resolved"]["release"] == "v0.8.0", "schema release")
+    require(
+        report["schema_provenance"]["resolved"]["release"] == "v0.8.0", "schema release"
+    )
     require(
         report["schema_provenance"]["bundled_registry_sha256"]
         == hashlib.sha256(
-            importlib.resources.files("bioheaders").joinpath("schemas", "bundled.json").read_bytes()
+            importlib.resources.files("bioheaders")
+            .joinpath("schemas", "bundled.json")
+            .read_bytes()
         ).hexdigest(),
         "bundled registry digest",
     )
@@ -199,12 +210,15 @@ def main(argv=None):
         "cases": {},
     }
     try:
-        import bioheaders
         import fair_bioheaders_tools as fht
+
+        import bioheaders
         from bioheaders import _engine
 
         if inside(bioheaders.__file__, checkout):
-            raise CheckError(f"bioheaders imported from checkout: {bioheaders.__file__}")
+            raise CheckError(
+                f"bioheaders imported from checkout: {bioheaders.__file__}"
+            )
         if inside(fht.__file__, checkout) or inside(fht.__file__, engine_checkout):
             raise CheckError(f"engine imported from a checkout: {fht.__file__}")
         require(_engine.active(), "BIOHEADERS_ENGINE=rust did not select the engine")
@@ -218,8 +232,12 @@ def main(argv=None):
             "pin_check": pin_message,
         }
         receipt["artifacts"] = {
-            "toolkit": verify_wheel_install("fair-bioheaders", args.toolkit_wheel, checkout),
-            "engine": verify_wheel_install("fair-bioheaders-tools", args.engine_wheel, engine_checkout),
+            "toolkit": verify_wheel_install(
+                "fair-bioheaders", args.toolkit_wheel, checkout
+            ),
+            "engine": verify_wheel_install(
+                "fair-bioheaders-tools", args.engine_wheel, engine_checkout
+            ),
         }
 
         profile_path = importlib.resources.files("bioheaders").joinpath(
@@ -237,7 +255,10 @@ def main(argv=None):
             "adoption_decision": profile["adoption_decision"],
         }
         require(profile["profile_version"] == "0.1.1", "vendored profile version")
-        require(profile["commit"] == "f958516ab1d41f74f1976e6e599cccdd84707cc8", "profile authority")
+        require(
+            profile["commit"] == "f958516ab1d41f74f1976e6e599cccdd84707cc8",
+            "profile authority",
+        )
         require(profile["status"] == "adoption-pending", "profile status")
         require(profile["official"] is False, "profile official flag")
         require(profile["adoption_decision"] is None, "profile adoption decision")
@@ -253,7 +274,10 @@ def main(argv=None):
             require(fixture.is_file(), f"missing fixture: {fixture}")
             key = "tests/data/npp/" + str(fixture.relative_to(fixtures))
             require(key in profile["files"], f"fixture absent from provenance: {key}")
-            require(sha256(fixture) == profile["files"][key]["sha256"], f"fixture digest: {key}")
+            require(
+                sha256(fixture) == profile["files"][key]["sha256"],
+                f"fixture digest: {key}",
+            )
         receipt["fixtures"] = {
             str(path.relative_to(fixtures)): sha256(path)
             for path in (valid, journal, preprint, omission, collision, corrupted)
@@ -264,14 +288,24 @@ def main(argv=None):
 
         journal_xml = output / "journal.xml"
         report, result = run_cli(
-            [str(cli), "npp", str(valid), "--context", str(journal), "--jats-out", str(journal_xml)],
+            [
+                str(cli),
+                "npp",
+                str(valid),
+                "--context",
+                str(journal),
+                "--jats-out",
+                str(journal_xml),
+            ],
             output,
             0,
         )
         check_report(report, valid, profile)
         require(report["layers"]["schema"]["outcome"] == "valid", "journal schema")
         require(report["layers"]["integrity"]["outcome"] == "pass", "journal integrity")
-        require(report["layers"]["projection"]["outcome"] == "pass", "journal projection")
+        require(
+            report["layers"]["projection"]["outcome"] == "pass", "journal projection"
+        )
         require(journal_xml.is_file(), "journal artifact missing")
         require(
             sha256(journal_xml) == report["layers"]["projection"]["artifact_sha256"],
@@ -286,13 +320,26 @@ def main(argv=None):
 
         preprint_xml = output / "preprint.xml"
         report, result = run_cli(
-            [str(cli), "npp", str(valid), "--context", str(preprint), "--jats-out", str(preprint_xml)],
+            [
+                str(cli),
+                "npp",
+                str(valid),
+                "--context",
+                str(preprint),
+                "--jats-out",
+                str(preprint_xml),
+            ],
             output,
             0,
         )
         check_report(report, valid, profile)
-        require(report["layers"]["projection"]["outcome"] == "pass", "preprint projection")
-        require(preprint_xml.read_bytes() == journal_xml.read_bytes(), "journal/preprint parity")
+        require(
+            report["layers"]["projection"]["outcome"] == "pass", "preprint projection"
+        )
+        require(
+            preprint_xml.read_bytes() == journal_xml.read_bytes(),
+            "journal/preprint parity",
+        )
         receipt["cases"]["preprint"] = {
             "command": shlex.join(result.args),
             "exit": result.returncode,
@@ -308,7 +355,9 @@ def main(argv=None):
         check_report(report, valid, profile)
         require(report["layers"]["html_preview"]["outcome"] == "pass", "HTML preview")
         require(preview.is_file(), "HTML artifact missing")
-        require("jats_projection" in report["not_run"], "unrequested JATS must stay not-run")
+        require(
+            "jats_projection" in report["not_run"], "unrequested JATS must stay not-run"
+        )
         receipt["cases"]["html"] = {
             "command": shlex.join(result.args),
             "exit": result.returncode,
@@ -322,13 +371,24 @@ def main(argv=None):
         ):
             artifact = output / f"{name}.xml"
             report, result = run_cli(
-                [str(cli), "npp", str(valid), "--context", str(context), "--jats-out", str(artifact)],
+                [
+                    str(cli),
+                    "npp",
+                    str(valid),
+                    "--context",
+                    str(context),
+                    "--jats-out",
+                    str(artifact),
+                ],
                 output,
                 1,
             )
             check_report(report, valid, profile)
             require(report["outcome"] == "fail", f"{name} overall outcome")
-            require(report["layers"]["projection"]["outcome"] == "blocked", f"{name} projection")
+            require(
+                report["layers"]["projection"]["outcome"] == "blocked",
+                f"{name} projection",
+            )
             require(not artifact.exists(), f"{name} wrote a blocked artifact")
             require(
                 any(issue in row for row in report["layers"]["projection"]["issues"]),
@@ -373,8 +433,13 @@ def main(argv=None):
         }
 
         text_result = run_text_cli([str(cli), "npp", str(valid), "--text"], output, 0)
-        require("outcome: pass-unchecked-parents" in text_result.stdout, "CLI text outcome")
-        require("profile: npp-fhr-publication 0.1.1" in text_result.stdout, "CLI text profile")
+        require(
+            "outcome: pass-unchecked-parents" in text_result.stdout, "CLI text outcome"
+        )
+        require(
+            "profile: npp-fhr-publication 0.1.1" in text_result.stdout,
+            "CLI text profile",
+        )
         receipt["cases"]["text"] = {
             "command": shlex.join(text_result.args),
             "exit": text_result.returncode,
@@ -387,7 +452,9 @@ def main(argv=None):
         api_report = build_report(str(valid))
         check_report(api_report, valid, profile)
         require(outcome_exit_code(api_report) == 0, "API exit mapping")
-        require("pass-unchecked-parents" in render_text(api_report), "API text renderer")
+        require(
+            "pass-unchecked-parents" in render_text(api_report), "API text renderer"
+        )
         receipt["cases"]["api"] = {
             "call": "bioheaders.npp_report.build_report(path)",
             "exit": outcome_exit_code(api_report),
