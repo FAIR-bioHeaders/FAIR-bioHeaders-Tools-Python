@@ -9,7 +9,7 @@ name: Engine mode
 # pytest.yaml, unchanged. The pin follows the released core-vX.Y.Z commit;
 # between releases it may name a Tools main commit. Now: Tools main 6d63195
 # (FAIR-bioHeaders-Tools#253, ABI 0.3, package version 0.2.0; no release has
-# ABI 0.3 yet).
+# ABI 0.3 yet); it moves to the core-v0.3.0 tag commit once that is released.
 
 on:
   push:

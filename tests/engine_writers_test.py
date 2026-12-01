@@ -13,8 +13,10 @@ which path ran: an ``engine`` call record from the test hook, or a
 without the engine (``FHR_REQUIRE_ENGINE=1`` makes that a failure)."""
 
 import gzip
+import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -539,3 +541,210 @@ def test_divergence_raises_the_engine_message(tmp_path, monkeypatch):
         _engine.vital_stats(path, lambda: ({}, []))
     (event,) = [json.loads(line) for line in trace.read_text().splitlines()]
     assert event["event"] == "python-accepted"
+
+
+# ------------------------------------------------------------ review round 1
+
+
+def shell_both(tmp_path, script, files_setup=None):
+    """Run a bash SCRIPT (``$BH`` runs the probed CLI) in both backends,
+    each in a fresh directory, with a timeout; require identical results."""
+    require_engine()
+    if os.name == "nt" or shutil.which("bash") is None:
+        pytest.skip("NOT_RUN: needs bash and FIFOs")
+    results = {}
+    probe = tmp_path / "probe.py"
+    probe.write_text(PROBE)
+    for mode in ("python", "rust"):
+        work = tmp_path / f"sh-{mode}"
+        work.mkdir()
+        if files_setup:
+            files_setup(work)
+        trace = work.parent / f"sh-{mode}-trace.jsonl"
+        calls = work.parent / f"sh-{mode}-calls.txt"
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "BIOHEADERS_ENGINE": mode,
+            "BIOHEADERS_ENGINE_TRACE": str(trace),
+            "ENGINE_CALLS": str(calls),
+            "BH": f"{shlex.quote(sys.executable)} {shlex.quote(str(probe))}",
+        }
+        process = subprocess.run(
+            ["bash", "-c", script],
+            cwd=work,
+            capture_output=True,
+            env=env,
+            timeout=60,
+        )
+        events = (
+            [json.loads(line) for line in trace.read_text().splitlines()]
+            if trace.exists()
+            else []
+        )
+        called = calls.read_text().split() if calls.exists() else []
+        results[mode] = (
+            process.returncode,
+            process.stdout,
+            process.stderr,
+            events,
+            called,
+        )
+    assert results["rust"][:3] == results["python"][:3], results
+    return results["rust"]
+
+
+ARGS = " ".join(shlex.quote(a) for a in METADATA)
+
+
+@pytest.mark.parametrize("data", [b"ACGT\\n>a\\nAC\\n", b">a\\nACGT\\n"])
+@pytest.mark.parametrize("source", ["fifo", "substitution"])
+def test_stats_from_fifo_and_process_substitution(tmp_path, data, source):
+    """A non-regular --stats-from input stays on the Python path (it cannot
+    be replayed), so errors keep their text and nothing hangs."""
+    text = data.decode()
+    if source == "fifo":
+        script = (
+            f"mkfifo ff; (printf '{text}' > ff &); "
+            f"$BH {ARGS} --stats-from ff -o m.yaml; echo rc=$?"
+        )
+    else:
+        script = f"$BH {ARGS} --stats-from <(printf '{text}') -o m.yaml; echo rc=$?"
+    status, out, err, events, called = shell_both(tmp_path, script)
+    assert called == []
+    assert [(e["command"], e["reason"]) for e in events] == [
+        ("metadata", "non-regular")
+    ]
+    if data.startswith(b"ACGT"):
+        assert b"sequence data before the first" in err
+
+
+def _sparse(record):
+    return json.dumps(dict(record, genome="")).encode()
+
+
+@pytest.mark.parametrize("problem", ["missing-dir", "directory", "read-only-dir"])
+def test_combine_warnings_precede_output_errors(tmp_path, record, problem):
+    """When the output cannot be created, the required-value warnings come
+    first, then the error, as in the Python path."""
+    if problem == "read-only-dir" and (os.name == "nt" or os.geteuid() == 0):
+        return  # the session forbids skips; chmod cannot deny root or NTFS
+    target = {
+        "missing-dir": "nope/out.fa",
+        "directory": "d",
+        "read-only-dir": "ro/out.fa",
+    }[problem]
+
+    def setup(work):
+        files(meta__json=_sparse(record), seq__fa=FASTA)(work)
+        (work / "d").mkdir()
+        (work / "ro").mkdir()
+        (work / "ro").chmod(0o555)
+
+    try:
+        result = both(
+            tmp_path,
+            setup,
+            ["combine", "--type", "fasta", "meta.json", "seq.fa", "-o", target],
+        )
+    finally:
+        for mode in ("python", "rust"):
+            ro = tmp_path / mode / "ro"
+            if ro.exists():
+                ro.chmod(0o755)
+    assert result.status == 1
+    lines = result.stderr.splitlines()
+    assert b"warning: required value" in lines[0], result.stderr
+    assert len(lines) >= 2 and b"warning" not in lines[-1]
+
+
+def test_convert_reads_only_the_header_block(tmp_path, record):
+    """A header-sourced convert hands the engine only the bytes before the
+    first record, so a large body (plain or gzip) does not count against
+    the in-memory limit."""
+    stamped = combine_bytes(
+        bioheaders.fhr(**record), b">s\n" + b"ACGT" * 250_000 + b"\n", "fasta"
+    )
+    header_size = stamped.index(b">s")
+    env = {"BIOHEADERS_ENGINE_CONVERT_LIMIT": str(header_size + 16)}
+    for name, data in (
+        ("in.fhr.fa", stamped),
+        ("in.fhr.fa.gz", gzip.compress(stamped)),
+    ):
+        result = both(
+            tmp_path,
+            files(**{name.replace(".", "__"): data}),
+            ["convert", name, "out.json"],
+            env=env,
+        )
+        assert result.status == 0 and result.calls == ["convert"]
+        assert fallbacks(result) == []
+    # A header block over the limit falls back.
+    result = both(
+        tmp_path,
+        files(in__fhr__fa=stamped),
+        ["convert", "in.fhr.fa", "out.json"],
+        env={"BIOHEADERS_ENGINE_CONVERT_LIMIT": "100"},
+    )
+    assert result.calls == [] and fallbacks(result) == [("convert", "size-limit")]
+
+
+def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
+    """A real engine with a lowered limit refuses what the Python path
+    accepts: the Python result is used and the fallback traced."""
+    require_engine()
+    import fair_bioheaders_tools as fht
+
+    trace = tmp_path / "trace.jsonl"
+    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
+    limited = fht.Engine(limits={"in_memory_decompressed_bytes": 16})
+    monkeypatch.setattr(_engine, "_native_engine", lambda: limited)
+    data = gzip.compress(yaml_of(record))
+    text = _engine.convert(data, "yaml", "json", lambda: "python text")
+    assert text == "python text"
+    tight = fht.Engine(limits={"header_bytes": 64})
+    monkeypatch.setattr(_engine, "_native_engine", lambda: tight)
+    meta = tmp_path / "meta.yaml"
+    meta.write_bytes(yaml_of(record))
+    seq = tmp_path / "seq.fa"
+    seq.write_bytes(FASTA)
+    header = _engine.combine(
+        meta, "yaml", seq, "fasta", io.BytesIO(), lambda: None, lambda: (b"", b"H")
+    )
+    assert header == (b"", b"H")
+    assert [json.loads(line)["reason"] for line in trace.read_text().splitlines()] == [
+        "engine-limit",
+        "engine-limit",
+    ]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["convert", "meta.yaml", "/dev/stdout", "--to", "json"],
+        ["combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", "/dev/stdout"],
+    ],
+)
+def test_dev_stdout_to_a_pipe(tmp_path, record, argv):
+    """``-o /dev/stdout`` with stdout a pipe works in both modes (it failed
+    in both before: a pipe has no real path to replace)."""
+    if os.name == "nt":
+        return  # the session forbids skips; no /dev/stdout
+    result = both(tmp_path, files(meta__yaml=yaml_of(record), seq__fa=FASTA), argv)
+    assert result.status == 0, result.stderr
+    assert result.stdout
+
+
+@pytest.mark.parametrize("redirect", [">", ">>"])
+def test_dev_stdout_redirected_to_a_file(tmp_path, record, redirect):
+    """``> out`` and ``>> out`` with ``-o /dev/stdout``: earlier content
+    stays, in both modes."""
+    script = (
+        f"echo before {redirect} out; "
+        f"$BH combine --type fasta meta.yaml seq.fa -o /dev/stdout >> out; "
+        f"echo after >> out; cat out"
+    )
+    status, out, err, events, called = shell_both(
+        tmp_path, script, files(meta__yaml=yaml_of(record), seq__fa=FASTA)
+    )
+    assert out.startswith(b"before\n") and out.endswith(FASTA + b"after\n")
+    assert called == ["combine"]

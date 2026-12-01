@@ -97,9 +97,12 @@ fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; the `Engine mode` w
 on divergences (`python-accepted`, `scripts/check_engine_trace.py`). Since ABI 0.3 the writers
 run through it too (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
 specs/007-engine-writers): `combine`'s stamped output (streamed into the toolkit's writer),
-`convert`'s JSON/YAML/header text and `metadata --stats-from`'s statistics. Stdin, BGZF outputs,
-JSON-LD/HTML forms, `convert` inputs over 256 MiB (`BIOHEADERS_ENGINE_CONVERT_LIMIT`) and engine
-limits the Python path lacks fall back, traced. `.github/engine-pin.json`
+`convert`'s JSON/YAML/header text (from the metadata file, or only the leading header block of a
+sequence file) and `metadata --stats-from`'s statistics. Stdin, non-regular inputs (a FIFO or
+process substitution, including `--stats-from`), BGZF outputs, JSON-LD/HTML forms, `convert` input
+over 64 MiB (`BIOHEADERS_ENGINE_CONVERT_LIMIT`) and engine limits the Python path lacks fall back,
+traced. The pin names a Tools `main` commit until the next `core-v*` release (`core-v0.3.0` for
+ABI 0.3), then that tag's commit. `.github/engine-pin.json`
 names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,

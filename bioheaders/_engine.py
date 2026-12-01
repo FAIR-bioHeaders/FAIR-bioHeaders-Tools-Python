@@ -63,13 +63,16 @@ def _environment_bytes(name, default):
 #: Tools#214). ``BIOHEADERS_ENGINE_LINKS_LIMIT`` (bytes, read at import)
 #: overrides the default of 256 MiB.
 LINKS_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_LINKS_LIMIT", 256 * 2**20)
-#: Bytes of a ``convert`` input (on disk) that the engine reads in memory; larger
-#: inputs (a whole FASTA read for its header) stay on the streaming Python
-#: path. ``BIOHEADERS_ENGINE_CONVERT_LIMIT`` (bytes, read at import) overrides
-#: the default of 256 MiB.
-CONVERT_BUFFER_LIMIT = _environment_bytes(
-    "BIOHEADERS_ENGINE_CONVERT_LIMIT", 256 * 2**20
-)
+#: Bytes of ``convert`` input handed to the engine in memory. A YAML or JSON
+#: metadata file is passed whole (its size on disk is checked first); a
+#: FASTA/GFA/GFF3 input passes only its leading header block (the bytes
+#: before the first record, decompressed and read as a stream; the toolkit
+#: has already read the whole file), so its size does not matter. The engine
+#: holds about two to three times what it is given while converting. Larger
+#: inputs stay on the Python path (``size-limit``).
+#: ``BIOHEADERS_ENGINE_CONVERT_LIMIT`` (bytes, read at import) overrides the
+#: default of 64 MiB, the toolkit's metadata size limit.
+CONVERT_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_CONVERT_LIMIT", 64 * 2**20)
 #: The toolkit formats the engine writers read and write, and their engine
 #: containers. JSON-LD and HTML microdata stay in Python.
 FORMS = {
@@ -497,16 +500,15 @@ def combine(metadata, metadata_format, sequence, kind, output, announce, python)
     _raise_engine(diagnostic)
 
 
-def convert(path, input_format, output_format, python):
+def convert(data, input_format, output_format, python):
     """``convert``'s output text through the engine (ABI 0.3): the engine reads
-    ``path`` (a regular file, at most CONVERT_BUFFER_LIMIT bytes) in
-    ``input_format``, validates it and writes ``output_format``. The caller
-    has already read and validated the record (through the engine hooks), so
-    a rejection is unexpected: ``python`` (the Python writer) then gives the
-    reference exception, or its text for an engine limit (a traced
-    ``engine-limit`` fallback); otherwise the engine's diagnostic is raised."""
-    with open(path, "rb") as stream:
-        data = stream.read()
+    ``data`` in ``input_format`` (a metadata file's bytes, or the leading
+    header block of a FASTA/GFA/GFF3 file; see ``cli._convert_input``),
+    validates it and writes ``output_format``. The caller has already read and
+    validated the record (through the engine hooks), so a rejection is
+    unexpected: ``python`` (the Python writer) then gives the reference
+    exception, or its text for an engine limit (a traced ``engine-limit``
+    fallback); otherwise the engine's diagnostic is raised."""
     result = _native_engine().convert(
         data, from_container=FORMS[input_format], to=FORMS[output_format]
     )

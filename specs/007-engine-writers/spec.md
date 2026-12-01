@@ -38,8 +38,10 @@ From the brief, the #214 record and the W1 slice D precedent (`specs/006-*`).
   input (`stdin`); metadata that is not a regular file (`non-regular`, already
   read once) or unreadable (`unreadable`); JSON-LD and HTML inputs or outputs
   (`form`); `.gz`/`.bgz` outputs (`bgzf-output`, the toolkit's BGZF writer);
-  `convert` inputs over `CONVERT_BUFFER_LIMIT` (`size-limit`, 256 MiB,
-  `BIOHEADERS_ENGINE_CONVERT_LIMIT`); and an engine limit the Python path does
+  a non-regular `--stats-from` input (`non-regular`; review round 1);
+  `convert` input over `CONVERT_BUFFER_LIMIT` (`size-limit`, 64 MiB,
+  `BIOHEADERS_ENGINE_CONVERT_LIMIT`; a FASTA/GFA/GFF3 input passes only its
+  leading header block, review round 1); and an engine limit the Python path does
   not have (`engine-limit`, e.g. the in-memory decompression bound, or decision
   2 of #214 7299911112: the engine refuses a stamped header over its header
   limits).
