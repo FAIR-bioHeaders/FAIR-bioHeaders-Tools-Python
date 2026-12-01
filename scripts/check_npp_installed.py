@@ -226,13 +226,20 @@ def main(argv=None):
         pin = read_json(args.pin)
         pin_check = runpy.run_path(str(Path(__file__).with_name("check_engine_pin.py")))
         pin_message = pin_check["check"](pin, checkout)
-        engine_head = subprocess.run(
+        engine_head_result = subprocess.run(
             ["git", "-C", str(engine_checkout), "rev-parse", "HEAD"],
-            check=True,
+            check=False,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-        ).stdout.strip()
+            timeout=30,
+        )
+        if engine_head_result.returncode != 0:
+            raise CheckError(
+                f"git rev-parse HEAD failed for engine checkout {engine_checkout}: "
+                f"{engine_head_result.stderr.strip()}"
+            )
+        engine_head = engine_head_result.stdout.strip()
         require(
             engine_head == pin["commit"],
             f"engine checkout HEAD {engine_head} != pin commit {pin['commit']}",
