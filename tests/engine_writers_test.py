@@ -23,10 +23,9 @@ from pathlib import Path
 import pytest
 from engine_backend_test import require_engine
 
+import bioheaders
 from bioheaders import _engine
 from bioheaders.cli import combine as combine_bytes
-
-import bioheaders
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(sys.executable).parent
