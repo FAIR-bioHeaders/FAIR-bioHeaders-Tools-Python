@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Breaking:** Python 3.9 is no longer supported (end of life October 2025);
+  3.10 or later is required. `fair-bioheaders` and the `fhr` compatibility
+  distribution now declare `>=3.10`, CI tests 3.10 and 3.13, and the dev
+  dependencies resolve to black 26.10.1 and pytest 9.0.3 on every supported
+  interpreter. The next release needs a version bump that reflects this (decided
+  in the release PR).
+
 - Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
   `verify-links` (and the `fhr-*-strip` commands) now run through the
   `fair-bioheaders-tools` engine's ABI 0.2 exports `Engine.strip` and
