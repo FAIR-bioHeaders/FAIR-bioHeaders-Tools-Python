@@ -6,8 +6,9 @@ name: Engine mode
 # .github/engine-pin.json, so this needs no unpublished, expiring or
 # cross-repository artifact and no token. FHR_REQUIRE_ENGINE=1 makes an absent
 # engine a failure instead of NOT_RUN. The default Python-mode suite stays in
-# pytest.yaml, unchanged. The pin follows the released core-vX.Y.Z commit
-# (core-v0.1.0, published to PyPI as fair-bioheaders-tools 0.1.0).
+# pytest.yaml, unchanged. The pin follows the released core-vX.Y.Z commit;
+# between releases it may name a Tools main commit. Now: core-v0.2.0 (4fab39a,
+# fair-bioheaders-tools 0.2.0 on PyPI, ABI 0.2).
 
 on:
   push:
@@ -108,6 +109,6 @@ jobs:
           FHR_REQUIRE_SPECIFICATION: '1'
         run: |
           FHR_SPECIFICATION="$RUNNER_TEMP/FAIR-bioHeaders-Specification" poetry run pytest -rs
-          if [ -s "$BIOHEADERS_ENGINE_TRACE" ]; then
-            echo "engine/Python divergences:"; cat "$BIOHEADERS_ENGINE_TRACE"; exit 1
-          fi
+          # Fails on any divergence (python-accepted); Python-path fallback
+          # events are counted, not failures.
+          python scripts/check_engine_trace.py "$BIOHEADERS_ENGINE_TRACE"

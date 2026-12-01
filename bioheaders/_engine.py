@@ -6,8 +6,15 @@
 The default backend is the pure-Python reader, unchanged. ``set_engine("rust")``
 or ``BIOHEADERS_ENGINE=rust`` (read once, at import) routes reading, validating
 and verifying FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
-through the ``fair-bioheaders-tools`` engine. Writers, exports, assessment,
-FHGM model checks, JSON-LD and microdata stay in Python.
+through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
+``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
+0.2). Writers (including ``strip``'s atomic and BGZF output), exports,
+assessment, FHGM model checks, JSON-LD and microdata stay in Python, as do
+``verify-links`` runs the engine does not cover, such as a target recording a
+``genomeReference`` (D-08), a parent typed FHR only by the legacy
+``/fhr.json`` URL rule and runs over ``LINKS_BUFFER_LIMIT``. Each such
+fallback is recorded as a ``fallback`` event in ``BIOHEADERS_ENGINE_TRACE``
+(``FALLBACK_REASONS``).
 
 With the engine selected, verdicts, checksums and metadata values come from the
 engine. When the engine reports a failure and the input can be read again, the
@@ -26,10 +33,35 @@ import os
 from collections import deque
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.1"
+REQUIRED_ABI = "0.2"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
+
+
+def _environment_bytes(name, default):
+    """A byte count from environment variable ``name`` (a non-negative
+    integer), else ``default``."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return default
+    if not value.isdigit():
+        raise ValueError(f"{name} must be a whole number of bytes, not {value!r}")
+    return int(value)
+
+
+#: Total on-disk bytes (target plus parents, compressed files at their
+#: compressed size) that ``verify-links`` hands to the engine in memory. The
+#: engine holds every input whole, and peak memory was measured at about four
+#: times the input size, so larger runs stay on the streaming Python path until
+#: the engine reads parent files itself (``fh_parent_set_add_file``,
+#: Tools#214). ``BIOHEADERS_ENGINE_LINKS_LIMIT`` (bytes, read at import)
+#: overrides the default of 256 MiB.
+LINKS_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_LINKS_LIMIT", 256 * 2**20)
+#: The engine's parent-set limits: at most this many parents, and labels (file
+#: names) of at most this many UTF-8 bytes. Larger runs stay on the Python path.
+LINKS_PARENT_LIMIT = 4096
+LINKS_LABEL_LIMIT = 4096
 
 _backend = "python"
 _engines: dict = {}
@@ -187,23 +219,46 @@ def _validation_error(diagnostic):
     )
 
 
-def _trace(event, diagnostic):
-    """Record a divergence (engine rejects, Python reader accepts) when
-    ``BIOHEADERS_ENGINE_TRACE`` names a file; evidence for Tools#208 FR-062."""
+def _write_trace(record):
+    """Append ``record`` to ``BIOHEADERS_ENGINE_TRACE`` when it names a file."""
     target = os.environ.get("BIOHEADERS_ENGINE_TRACE")
     if target:
         with open(target, "a", encoding="utf-8") as stream:
-            stream.write(
-                json.dumps(
-                    {
-                        "event": event,
-                        "code": diagnostic.code,
-                        "rule": diagnostic.rule,
-                        "message": diagnostic.message,
-                    }
-                )
-                + "\n"
-            )
+            stream.write(json.dumps(record) + "\n")
+
+
+def _trace(event, diagnostic):
+    """Record a divergence (engine rejects, Python reader accepts; event
+    ``python-accepted``) in the trace; evidence for Tools#208 FR-062."""
+    _write_trace(
+        {
+            "event": event,
+            "code": diagnostic.code,
+            "rule": diagnostic.rule,
+            "message": diagnostic.message,
+        }
+    )
+
+
+#: Why a command run with the engine selected took the Python path instead.
+FALLBACK_REASONS = (
+    "stdin",  # standard input
+    "non-regular",  # an input that is not a regular file
+    "unreadable",  # an input the toolkit could not read (OSError)
+    "size-limit",  # more than LINKS_BUFFER_LIMIT bytes
+    "parent-limit",  # more than LINKS_PARENT_LIMIT parents
+    "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
+    "d08",  # a target recording a genomeReference (spec 007 D-08)
+    "legacy-fhr-json",  # a parent typed FHR only by the /fhr.json URL rule
+    "r17-only",  # a target whose only engine errors are header-family (R17)
+)
+
+
+def trace_fallback(command, reason):
+    """Record that ``command`` took the Python path (event ``fallback``, one
+    of FALLBACK_REASONS). Not a divergence: the result is the Python path's."""
+    assert reason in FALLBACK_REASONS, reason
+    _write_trace({"event": "fallback", "command": command, "reason": reason})
 
 
 def _replay(python_reader, replay, diagnostic):
@@ -278,6 +333,19 @@ def validate(record, python_validate):
     _raise_engine(error, data.get("schema"))
 
 
+def _verify_failed(report, python_verify):
+    """Raise for a report that is not ``valid``: the Python reader's exception
+    when ``python_verify`` rejects too, else the engine's first error. With
+    no ``python_verify`` (stdin, already consumed) the engine's error stands."""
+    error = report.first_error()
+    if python_verify is not None:
+        python_verify()  # raises the reference exception when Python agrees
+        _trace("python-accepted", error)
+    if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
+        raise ValueError("Checksum verification failed")
+    _raise_engine(error, (report.metadata or {}).get("schema"))
+
+
 def verify(path, kind, open_input, python_verify):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
@@ -290,19 +358,57 @@ def verify(path, kind, open_input, python_verify):
         with open_input(path) as stream:
             report, _ = _run(stream, "verify", container)
     if not report.valid:
-        error = report.first_error()
-        if path != "-":
-            python_verify()  # raises the reference exception when Python agrees
-            _trace("python-accepted", error)
-        if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
-            raise ValueError("Checksum verification failed")
-        _raise_engine(error, (report.metadata or {}).get("schema"))
+        _verify_failed(report, python_verify if path != "-" else None)
     warnings = [
         d.message
         for d in report.warnings()
         if d.code in ("R11.record-marker", "FHGFF3.directive-mismatch")
     ]
     return report.metadata, warnings
+
+
+def strip(path, kind, output, python_strip):
+    """``strip`` of a regular file through the engine (framing only), writing
+    the plain payload to ``output`` (a binary file object, or a path such as
+    the null device). A framing rejection raises the Python reader's
+    exception (``python_strip`` reads the input again and raises it), else
+    the engine's diagnostic; payload bytes already written before a late
+    rejection stay in ``output``, so the caller's writer must discard it
+    (``write_output`` does). An I/O error (``OSError``) replays the Python
+    reader first, so an unreadable input fails with the Python reader's
+    error; only if Python reads the input does the engine's error stand."""
+    try:
+        result = _native_engine().strip(path, container=kind, output=output)
+    except OSError:
+        python_strip()  # raises the reference I/O error when Python agrees
+        raise
+    if not result.stripped:
+        python_strip()  # raises the reference exception when Python agrees
+        _trace("python-accepted", result.diagnostic)
+        raise ValueError(result.diagnostic.message)
+    return result
+
+
+def verify_parent_links(target, kind, parents, require_all, python_target):
+    """``verify-links`` verdicts through the engine.
+
+    ``target`` is the target file's bytes; ``parents`` holds ``(label, data,
+    container)`` tuples. Returns the engine's ``ParentLinkReport`` when the
+    target is valid. When it is not, raises the Python reader's exception
+    (``python_target`` repeats the Python target checks and raises it), else
+    the engine's first target error. Returns None when the target's only
+    errors are header-family errors (R17, ``family`` layer): ``verify-links``
+    has never applied that rule (``verify`` does), so the caller keeps the
+    Python path."""
+    report = _native_engine().verify_parent_links(
+        target, parents, require_all=require_all, target_container=kind
+    )
+    if not report.target.valid:
+        errors = [d for d in report.target.diagnostics if d.severity == "error"]
+        if errors and all(d.layer == "family" for d in errors):
+            return None
+        _verify_failed(report.target, python_target)
+    return report
 
 
 _initial()
