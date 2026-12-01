@@ -10,9 +10,11 @@ through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
 ``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
 0.2). Writers (including ``strip``'s atomic and BGZF output), exports,
 assessment, FHGM model checks, JSON-LD and microdata stay in Python, as do
-``verify-links`` runs the engine does not cover: a target recording a
-``genomeReference`` (D-08) and a parent typed FHR only by the legacy
-``/fhr.json`` URL rule.
+``verify-links`` runs the engine does not cover, such as a target recording a
+``genomeReference`` (D-08), a parent typed FHR only by the legacy
+``/fhr.json`` URL rule and runs over ``LINKS_BUFFER_LIMIT``. Each such
+fallback is recorded as a ``fallback`` event in ``BIOHEADERS_ENGINE_TRACE``
+(``FALLBACK_REASONS``).
 
 With the engine selected, verdicts, checksums and metadata values come from the
 engine. When the engine reports a failure and the input can be read again, the
@@ -34,11 +36,32 @@ from collections import deque
 REQUIRED_ABI = "0.2"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
-#: Total file bytes ``verify-links`` hands to the engine in memory (target plus
-#: parents); larger runs stay on the streaming Python path until the engine
-#: reads parent files itself (``fh_parent_set_add_file``, Tools#214).
-LINKS_BUFFER_LIMIT = 2 * 2**30
 BACKENDS = ("python", "rust")
+
+
+def _environment_bytes(name, default):
+    """A byte count from environment variable ``name`` (a non-negative
+    integer), else ``default``."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return default
+    if not value.isdigit():
+        raise ValueError(f"{name} must be a whole number of bytes, not {value!r}")
+    return int(value)
+
+
+#: Total on-disk bytes (target plus parents, compressed files at their
+#: compressed size) that ``verify-links`` hands to the engine in memory. The
+#: engine holds every input whole, and peak memory was measured at about four
+#: times the input size, so larger runs stay on the streaming Python path until
+#: the engine reads parent files itself (``fh_parent_set_add_file``,
+#: Tools#214). ``BIOHEADERS_ENGINE_LINKS_LIMIT`` (bytes, read at import)
+#: overrides the default of 256 MiB.
+LINKS_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_LINKS_LIMIT", 256 * 2**20)
+#: The engine's parent-set limits: at most this many parents, and labels (file
+#: names) of at most this many UTF-8 bytes. Larger runs stay on the Python path.
+LINKS_PARENT_LIMIT = 4096
+LINKS_LABEL_LIMIT = 4096
 
 _backend = "python"
 _engines: dict = {}
@@ -196,23 +219,46 @@ def _validation_error(diagnostic):
     )
 
 
-def _trace(event, diagnostic):
-    """Record a divergence (engine rejects, Python reader accepts) when
-    ``BIOHEADERS_ENGINE_TRACE`` names a file; evidence for Tools#208 FR-062."""
+def _write_trace(record):
+    """Append ``record`` to ``BIOHEADERS_ENGINE_TRACE`` when it names a file."""
     target = os.environ.get("BIOHEADERS_ENGINE_TRACE")
     if target:
         with open(target, "a", encoding="utf-8") as stream:
-            stream.write(
-                json.dumps(
-                    {
-                        "event": event,
-                        "code": diagnostic.code,
-                        "rule": diagnostic.rule,
-                        "message": diagnostic.message,
-                    }
-                )
-                + "\n"
-            )
+            stream.write(json.dumps(record) + "\n")
+
+
+def _trace(event, diagnostic):
+    """Record a divergence (engine rejects, Python reader accepts; event
+    ``python-accepted``) in the trace; evidence for Tools#208 FR-062."""
+    _write_trace(
+        {
+            "event": event,
+            "code": diagnostic.code,
+            "rule": diagnostic.rule,
+            "message": diagnostic.message,
+        }
+    )
+
+
+#: Why a command run with the engine selected took the Python path instead.
+FALLBACK_REASONS = (
+    "stdin",  # standard input
+    "non-regular",  # an input that is not a regular file
+    "unreadable",  # an input the toolkit could not read (OSError)
+    "size-limit",  # more than LINKS_BUFFER_LIMIT bytes
+    "parent-limit",  # more than LINKS_PARENT_LIMIT parents
+    "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
+    "d08",  # a target recording a genomeReference (spec 007 D-08)
+    "legacy-fhr-json",  # a parent typed FHR only by the /fhr.json URL rule
+    "r17-only",  # a target whose only engine errors are header-family (R17)
+)
+
+
+def trace_fallback(command, reason):
+    """Record that ``command`` took the Python path (event ``fallback``, one
+    of FALLBACK_REASONS). Not a divergence: the result is the Python path's."""
+    assert reason in FALLBACK_REASONS, reason
+    _write_trace({"event": "fallback", "command": command, "reason": reason})
 
 
 def _replay(python_reader, replay, diagnostic):
@@ -328,8 +374,14 @@ def strip(path, kind, output, python_strip):
     exception (``python_strip`` reads the input again and raises it), else
     the engine's diagnostic; payload bytes already written before a late
     rejection stay in ``output``, so the caller's writer must discard it
-    (``write_output`` does)."""
-    result = _native_engine().strip(path, container=kind, output=output)
+    (``write_output`` does). An I/O error (``OSError``) replays the Python
+    reader first, so an unreadable input fails with the Python reader's
+    error; only if Python reads the input does the engine's error stand."""
+    try:
+        result = _native_engine().strip(path, container=kind, output=output)
+    except OSError:
+        python_strip()  # raises the reference I/O error when Python agrees
+        raise
     if not result.stripped:
         python_strip()  # raises the reference exception when Python agrees
         _trace("python-accepted", result.diagnostic)

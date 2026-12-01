@@ -91,10 +91,12 @@ The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
 has another ABI (no silent fallback). With the engine (ABI 0.2), `strip` and `verify-links` also
 run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
 the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
-and a `genomeReference` target (D-08), a legacy `/fhr.json` parent, stdin and very large runs
-stay on the Python path. `.github/engine-pin.json` names the Tools commit that the `Engine mode`
-workflow builds (on Tools main or a `core-v*` tag; `scripts/check_engine_pin.py` compares the
-exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
+and a `genomeReference` target (D-08), a legacy `/fhr.json` parent, stdin, unreadable inputs and
+runs over 256 MiB (`BIOHEADERS_ENGINE_LINKS_LIMIT`, bytes) stay on the Python path. Each such
+fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; the `Engine mode` workflow fails only
+on divergences (`python-accepted`, `scripts/check_engine_trace.py`). `.github/engine-pin.json`
+names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
+`scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`) skip there with a NOT_RUN
 reason. To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
 (`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`), install it,

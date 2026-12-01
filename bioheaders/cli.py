@@ -1209,8 +1209,10 @@ def _strip(args, kind):
         _drain(_stripped(args.input, kind))  # Report input errors first.
         raise ValueError("Output must differ from the input file")
     with _rereadable(args.input) as source:
-        if _engine.active() and source != STANDARD_STREAM:
-            return _strip_engine(source, kind, output)
+        if _engine.active():
+            if source != STANDARD_STREAM:
+                return _strip_engine(source, kind, output)
+            _engine.trace_fallback("strip", "stdin")
         if output == STANDARD_STREAM and source != STANDARD_STREAM:
             # Find input errors before writing anything to stdout.
             _drain(_stripped(source, kind))
@@ -1222,7 +1224,8 @@ def _strip_engine(source, kind, output):
     Tools#214 W1 slice D): the engine finds and removes the header block and
     streams the payload into ``write_to``'s file object, so the output keeps
     the Python writer's all-or-nothing replacement and BGZF for ``.gz`` and
-    ``.bgz`` paths. A rejection replays the Python reader for its message."""
+    ``.bgz`` paths. A rejection or an I/O error replays the Python reader for
+    its message."""
 
     def replay():
         _drain(_stripped(source, kind))
@@ -1792,48 +1795,45 @@ def _verify_links_engine(args, kind):
     slice D): the engine verifies the target and decides every ``derivedFrom``
     claim from the parents' recomputed checksums; the output is the Python
     path's, line for line. Returns None, before printing anything, for the
-    runs the engine does not cover, which take the Python path: stdin or a
-    non-regular input, more data than ``LINKS_BUFFER_LIMIT``, labels the
-    engine cannot carry, a target recording a ``genomeReference`` (D-08), a
-    target whose only engine errors are header-family (R17) errors, which
-    ``verify-links`` does not check, and a parent typed FHR only by the
-    legacy ``/fhr.json`` rule (Tools#215)."""
-    paths = [args.input] + list(args.parents)
-    if any(path == STANDARD_STREAM or not os.path.isfile(path) for path in paths):
-        return None
-    if sum(os.path.getsize(path) for path in paths) > _engine.LINKS_BUFFER_LIMIT:
-        return None
-    if len(args.parents) > 4096:
+    runs the engine does not cover, which take the Python path (each recorded
+    as a ``fallback`` trace event with the reason in brackets): stdin
+    (``stdin``) or a non-regular input (``non-regular``), an input that cannot
+    be read (``unreadable``; the Python path then fails with its own error
+    text), more data than ``LINKS_BUFFER_LIMIT`` (``size-limit``), more than
+    ``LINKS_PARENT_LIMIT`` parents (``parent-limit``), labels the engine
+    cannot carry (``label-limit``), a target recording a ``genomeReference``
+    (``d08``), a target whose only engine errors are header-family (R17)
+    errors, which ``verify-links`` does not check (``r17-only``), and a parent
+    typed FHR only by the legacy ``/fhr.json`` rule (``legacy-fhr-json``,
+    Tools#215)."""
+    reason = _links_engine_guard(args)
+    if reason is not None:
+        _engine.trace_fallback("verify-links", reason)
         return None
     supported = []  # (index into args.parents, path, container)
     for index, path in enumerate(args.parents):
-        try:
-            if len(path.encode("utf-8")) > 4096:
-                return None
-        except UnicodeEncodeError:  # an undecodable file name (surrogates)
-            return None
         parent_kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
         if parent_kind in SEQUENCE_KINDS:
             supported.append((index, path, parent_kind))
-    target = Path(args.input).read_bytes()
-    report = _engine.verify_parent_links(
-        target,
-        kind,
-        [
+    try:
+        target = Path(args.input).read_bytes()
+        buffers = [
             (path, Path(path).read_bytes(), container)
             for _, path, container in supported
-        ],
-        args.require_all,
-        lambda: _links_target(args, kind),
+        ]
+    except OSError:
+        # The Python path raises its own error, with the target's type label.
+        _engine.trace_fallback("verify-links", "unreadable")
+        return None
+    report = _engine.verify_parent_links(
+        target, kind, buffers, args.require_all, lambda: _links_target(args, kind)
     )
-    if report is None:  # a header-family error only: not a verify-links rule
+    del target, buffers
+    reason = _links_engine_scope(report)
+    if reason is not None:
+        _engine.trace_fallback("verify-links", reason)
         return None
     metadata = report.target.metadata or {}
-    if metadata.get("genomeReference"):
-        return None
-    for row in report.parents:
-        if _legacy_fhr_schema((row.report.metadata or {}).get("schema")):
-            return None
     entries = metadata.get("derivedFrom") or []
     if len(report.claims) != len(entries):
         return None  # not reachable for a valid target: every entry is a claim
@@ -1864,6 +1864,44 @@ def _verify_links_engine(args, kind):
         if d.code == "FHGFF3.directive-mismatch"
     ]
     return _links_report(args, data, parents, warnings, claims)
+
+
+def _links_engine_guard(args):
+    """The fallback reason for a ``verify-links`` run the engine cannot take
+    before reading anything, or None."""
+    paths = [args.input] + list(args.parents)
+    if STANDARD_STREAM in paths:
+        return "stdin"
+    if not all(os.path.isfile(path) for path in paths):
+        return "non-regular"
+    if len(args.parents) > _engine.LINKS_PARENT_LIMIT:
+        return "parent-limit"
+    for path in args.parents:
+        try:
+            if len(path.encode("utf-8")) > _engine.LINKS_LABEL_LIMIT:
+                return "label-limit"
+        except UnicodeEncodeError:  # an undecodable file name (surrogates)
+            return "label-limit"
+    try:
+        size = sum(os.path.getsize(path) for path in paths)
+    except OSError:
+        return "unreadable"
+    if size > _engine.LINKS_BUFFER_LIMIT:
+        return "size-limit"
+    return None
+
+
+def _links_engine_scope(report):
+    """The fallback reason for an engine ``verify-links`` report whose run the
+    engine does not cover, or None."""
+    if report is None:  # a header-family error only: not a verify-links rule
+        return "r17-only"
+    if (report.target.metadata or {}).get("genomeReference"):
+        return "d08"
+    for row in report.parents:
+        if _legacy_fhr_schema((row.report.metadata or {}).get("schema")):
+            return "legacy-fhr-json"
+    return None
 
 
 def _unchecked_parent(path, row):

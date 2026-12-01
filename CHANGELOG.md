@@ -6,16 +6,35 @@
   `verify-links` (and the `fhr-*-strip` commands) now run through the
   `fair-bioheaders-tools` engine's ABI 0.2 exports `Engine.strip` and
   `Engine.verify_parent_links` (FAIR-bioHeaders-Tools#214, W1 slice D). Output,
-  exit statuses and error messages are unchanged: an engine rejection replays
-  the Python reader for its message, and a parent the engine could not check
-  gets the Python reader's reason. `strip` output keeps the toolkit's
-  all-or-nothing writer and BGZF for `.gz`/`.bgz` paths. `verify-links` keeps
-  the Python path for a target recording a `genomeReference` (D-08), a parent
-  typed FHR only by the legacy `/fhr.json` URL, stdin, and runs larger than
-  2 GiB in total (the engine reads its inputs in memory). The Python backend
-  stays the default. `REQUIRED_ABI` is now `0.2`, so engine mode needs
-  `fair-bioheaders-tools` 0.2.0 or the pinned Tools commit, and refuses 0.1.0.
-  The engine pin moves to FAIR-bioHeaders-Tools `main` at `0578630` (ABI 0.2).
+  exit statuses and error messages are unchanged: an engine rejection or I/O
+  error replays the Python reader for its message, and a parent the engine
+  could not check gets the Python reader's reason. `strip` output keeps the
+  toolkit's all-or-nothing writer and BGZF for `.gz`/`.bgz` paths. These runs
+  keep the Python path and give exactly its result:
+  - `strip` from stdin;
+  - `verify-links` from stdin or with a non-regular input;
+  - `verify-links` with an input the toolkit cannot read (the Python path's
+    error text and header-type label);
+  - `verify-links` runs over 256 MiB in total on disk (the engine holds its
+    inputs in memory, at about four times their size). Set
+    `BIOHEADERS_ENGINE_LINKS_LIMIT` (bytes) to change the limit;
+  - `verify-links` with more than 4096 parents, or a parent file name over
+    4096 UTF-8 bytes or not decodable (the engine's parent-set limits);
+  - a target recording a `genomeReference` (D-08);
+  - a parent typed FHR only by the legacy `/fhr.json` URL (Tools#215);
+  - a target whose only engine errors are header-family (R17) errors, which
+    `verify-links` has never checked (`verify` does). Whether it should is
+    an open decision, recorded on FAIR-bioHeaders-Tools#214.
+
+  Each fallback is written to `BIOHEADERS_ENGINE_TRACE` as a `fallback`
+  event with its reason (`stdin`, `non-regular`, `unreadable`, `size-limit`,
+  `parent-limit`, `label-limit`, `d08`, `legacy-fhr-json`, `r17-only`).
+  Divergences stay `python-accepted` events, and the `Engine mode` workflow
+  now fails only on those (`scripts/check_engine_trace.py`). The Python
+  backend stays the default. `REQUIRED_ABI` is now `0.2`, so engine mode needs
+  `fair-bioheaders-tools` 0.2.0 or the pinned Tools commit, and refuses an
+  ABI 0.1 engine (PyPI `fair-bioheaders-tools` 0.1.0). The engine pin moves
+  to FAIR-bioHeaders-Tools `main` at `0578630` (ABI 0.2).
 
 - CI: the new `Engine mode` workflow builds the `fair-bioheaders-tools` engine
   from the FAIR-bioHeaders-Tools commit pinned in `.github/engine-pin.json` and

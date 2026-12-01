@@ -14,6 +14,7 @@ import copy
 import gzip
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -113,6 +114,20 @@ def events(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def fallbacks(path):
+    """The (command, reason) of each ``fallback`` event in the trace."""
+    return [
+        (e["command"], e["reason"]) for e in events(path) if e["event"] == "fallback"
+    ]
+
+
+#: chmod cannot make a file unreadable for root.
+unless_root = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="NOT_RUN: running as root, which can read a mode-000 file",
+)
+
+
 # ------------------------------------------------------------------ strip
 
 
@@ -192,7 +207,7 @@ def test_strip_rejection_keeps_the_python_message(
     assert events(trace) == []  # Python agrees: no divergence
 
 
-def test_strip_stdin_stays_on_the_python_path(metadata, monkeypatch, capsys):
+def test_strip_stdin_stays_on_the_python_path(metadata, monkeypatch, capsys, trace):
     require_engine()
     data = build(metadata)
     for mode in ("python", "rust"):
@@ -212,11 +227,22 @@ def test_strip_stdin_stays_on_the_python_path(metadata, monkeypatch, capsys):
         sys.stdout.flush()
         assert out.getvalue() == FASTA
         assert spy.strips == 0
+    assert fallbacks(trace) == [("strip", "stdin")]  # the rust run only
 
 
 def test_strip_divergence_is_traced(tmp_path, trace):
     """Where the Python reader accepts what the engine rejects, the engine's
-    diagnostic stands and the divergence is traced."""
+    diagnostic stands and the divergence is traced.
+
+    No natural divergence is known to construct: for framing-only strip, the
+    engine and the Python reader agree on every input tried (late header
+    lines, the 1 MiB header-bytes and 10,000 header-line limits, non-UTF-8
+    and NUL bytes, bare ``;~`` lines, CR-only line ends, malformed YAML,
+    duplicate keys, blank lines and comments inside the header block), and
+    for the ``verify-links`` target on the decision-9 cases (ECMA-262
+    ``pattern``, ``format: uri``), which the Python validator already
+    follows. So the Python replay is stubbed to accept (``python_strip``
+    does nothing) to exercise the trace."""
     require_engine()
     previous = bioheaders.engine()
     bioheaders.set_engine("rust")
@@ -337,7 +363,7 @@ def test_links_target_errors_keep_the_python_message(
 
 
 def test_links_genome_reference_stays_on_the_python_path(
-    metadata, tmp_path, monkeypatch, capsys
+    metadata, tmp_path, monkeypatch, capsys, trace
 ):
     """D-08 ``genomeReference`` is not in the engine: the Python path runs."""
     from fhgff3_test import BODY, EXAMPLES
@@ -351,10 +377,11 @@ def test_links_genome_reference_stays_on_the_python_path(
     )
     assert spy.reports == [False]
     assert "genomeReference SYNTHETIC_ASSEMBLY.1: " in out
+    assert fallbacks(trace) == [("verify-links", "d08")]
 
 
 def test_links_legacy_fhr_json_parent_stays_on_the_python_path(
-    metadata, family, monkeypatch, capsys
+    metadata, family, monkeypatch, capsys, trace
 ):
     """A parent typed FHR only by the legacy ``/fhr.json`` rule (the recorded
     divergence, Tools#215) takes the Python path, so its verdict is the
@@ -375,6 +402,7 @@ def test_links_legacy_fhr_json_parent_stays_on_the_python_path(
     assert out.startswith(
         "derivedFrom[0] FHR translatedFrom: not matched (legacy.fhr.fa"
     )
+    assert fallbacks(trace) == [("verify-links", "legacy-fhr-json")]
 
 
 def _legacy_file(record):
@@ -410,18 +438,103 @@ def test_links_unchecked_parent_divergence_is_traced(
     assert [e["event"] for e in events(trace)] == ["python-accepted"]
 
 
+@pytest.mark.parametrize("over", [0, 1])
 def test_links_over_the_buffer_limit_stay_on_the_python_path(
-    family, monkeypatch, capsys
+    family, over, monkeypatch, capsys, trace
 ):
+    """The limit is on the total on-disk size: at the limit the engine runs,
+    one byte over it the Python path does (and the fallback is traced)."""
     monkeypatch.chdir(family)
-    monkeypatch.setattr(_engine, "LINKS_BUFFER_LIMIT", 16)
+    total = sum(
+        (family / name).stat().st_size for name in ("target.fhp.fa", "genome.fhr.fa")
+    )
+    monkeypatch.setattr(_engine, "LINKS_BUFFER_LIMIT", total - over)
     (_, _, _), spy = both(
         monkeypatch, capsys, "verify-links", "target.fhp.fa", "genome.fhr.fa"
     )
+    assert spy.reports == [not over]
+    assert fallbacks(trace) == ([("verify-links", "size-limit")] if over else [])
+
+
+def test_links_buffer_limit_default_and_override(monkeypatch):
+    """256 MiB by default (the engine's peak memory is about four times its
+    inputs); ``BIOHEADERS_ENGINE_LINKS_LIMIT`` overrides it in bytes."""
+    name = "BIOHEADERS_ENGINE_LINKS_LIMIT"
+    if name not in os.environ:  # read at import
+        assert _engine.LINKS_BUFFER_LIMIT == 256 * 2**20
+    monkeypatch.delenv(name, raising=False)
+    assert _engine._environment_bytes(name, 256 * 2**20) == 256 * 2**20
+    monkeypatch.setenv(name, " 1048576 ")
+    assert _engine._environment_bytes(name, 256 * 2**20) == 2**20
+    monkeypatch.setenv(name, "1G")
+    with pytest.raises(ValueError, match="BIOHEADERS_ENGINE_LINKS_LIMIT must be"):
+        _engine._environment_bytes(name, 256 * 2**20)
+
+
+def test_links_over_the_parent_limit_stay_on_the_python_path(
+    family, monkeypatch, capsys, trace
+):
+    """More parents than the engine's parent set takes (4096; lowered here)."""
+    monkeypatch.chdir(family)
+    monkeypatch.setattr(_engine, "LINKS_PARENT_LIMIT", 2)
+    argv = ["verify-links", "target.fhp.fa", "genome.fhr.fa", "other.fhr.fa"]
+    (code, _, _), spy = both(monkeypatch, capsys, *argv)
+    assert spy.reports == [True]  # at the limit: the engine
+    argv.append("plain.fa")
+    (code, _, _), spy = both(monkeypatch, capsys, *argv)
+    assert spy.reports == [False] and code == 0
+    assert fallbacks(trace) == [("verify-links", "parent-limit")]
+
+
+def test_links_over_the_label_limit_stay_on_the_python_path(
+    family, monkeypatch, capsys, trace
+):
+    """A file name over the engine's label limit (4096 bytes; lowered here)."""
+    monkeypatch.chdir(family)
+    monkeypatch.setattr(_engine, "LINKS_LABEL_LIMIT", len("genome.fhr.fa"))
+    argv = ["verify-links", "target.fhp.fa", "genome.fhr.fa"]
+    (_, _, _), spy = both(monkeypatch, capsys, *argv)
+    assert spy.reports == [True]
+    (_, _, _), spy = both(monkeypatch, capsys, *argv, "genome.fhr.fa.gz")
     assert spy.reports == [False]
+    assert fallbacks(trace) == [("verify-links", "label-limit")]
 
 
-def test_links_stdin_stays_on_the_python_path(family, monkeypatch, capsys):
+def test_links_gzip_target_matches(family, monkeypatch, capsys, trace):
+    monkeypatch.chdir(family)
+    data = (family / "target.fhp.fa").read_bytes()
+    (family / "target.fhp.fa.gz").write_bytes(gzip.compress(data))
+    (code, out, _), spy = both(
+        monkeypatch, capsys, "verify-links", "target.fhp.fa.gz", "genome.fhr.fa"
+    )
+    assert code == 0 and spy.reports == [True]
+    assert out.startswith("derivedFrom[0] FHR translatedFrom: matched (genome.fhr.fa)")
+    assert events(trace) == []
+
+
+@unless_root
+@pytest.mark.parametrize("unreadable", ["genome.fhr.fa", "target.fhp.fa"])
+def test_links_unreadable_input_keeps_the_python_message(
+    family, unreadable, monkeypatch, capsys, trace
+):
+    """An input that cannot be read takes the Python path, so the message and
+    its header-type label (``FHP:`` for an unreadable parent of this FHP
+    target) are the Python path's."""
+    monkeypatch.chdir(family)
+    (family / unreadable).chmod(0)
+    try:
+        (code, out, err), spy = both(
+            monkeypatch, capsys, "verify-links", "target.fhp.fa", "genome.fhr.fa"
+        )
+    finally:
+        (family / unreadable).chmod(0o644)
+    assert code == 1 and out == "" and spy.reports == []
+    label = "FHP" if unreadable == "genome.fhr.fa" else "FHR"
+    assert err.startswith(f"{label}: ") and "Permission denied" in err, err
+    assert fallbacks(trace) == [("verify-links", "unreadable")]
+
+
+def test_links_stdin_stays_on_the_python_path(family, monkeypatch, capsys, trace):
     require_engine()
     monkeypatch.chdir(family)
     spy = Spy(monkeypatch)
@@ -439,6 +552,79 @@ def test_links_stdin_stays_on_the_python_path(family, monkeypatch, capsys):
     )
     assert status == 0, out
     assert spy.reports == [False]
+    assert fallbacks(trace) == [("verify-links", "stdin")]
+
+
+@unless_root
+@pytest.mark.parametrize("output", [None, "out.fa"])
+def test_strip_unreadable_input_keeps_the_python_message(
+    metadata, output, tmp_path, monkeypatch, capsys, trace
+):
+    """An input that passes the path checks but cannot be read: the engine's
+    I/O error replays the Python reader, so the message is the Python one
+    (``[Errno 13] Permission denied: ...``, not the engine's ``Permission
+    denied (os error 13)``) and nothing is written."""
+    source = tmp_path / "in.fhr.fa"
+    source.write_bytes(build(metadata))
+    source.chmod(0)
+    target = tmp_path / "out.fa"
+    target.write_bytes(b"existing\n")
+    argv = ["strip", source] + ([target] if output else [])
+    try:
+        (status, out, err), spy = both(monkeypatch, capsys, *argv)
+    finally:
+        source.chmod(0o644)
+    assert status == 1 and out == ""
+    assert "[Errno 13] Permission denied" in err, err
+    assert spy.strips == 1
+    assert target.read_bytes() == b"existing\n"
+    assert events(trace) == []
+
+
+def test_strip_engine_io_error_stands_when_python_reads(
+    metadata, tmp_path, monkeypatch
+):
+    """An engine I/O error where the Python reader reads the input: the
+    replay succeeds, so the engine's error is raised (nothing is written)."""
+    require_engine()
+    source = tmp_path / "in.fhr.fa"
+    source.write_bytes(build(metadata))
+    replays = []
+
+    class Failing:
+        def strip(self, *args, **kwargs):
+            raise OSError("engine read failed")
+
+    monkeypatch.setattr(_engine, "_native_engine", Failing)
+    with pytest.raises(OSError, match="engine read failed"):
+        _engine.strip(str(source), "fasta", io.BytesIO(), lambda: replays.append(1))
+    assert replays == [1]
+
+
+def test_trace_check_fails_only_on_divergences(tmp_path):
+    """engine.yml's trace check: fallback events are counted, not failures;
+    any other event (``python-accepted``) fails."""
+    script = ROOT / "scripts" / "check_engine_trace.py"
+    path = tmp_path / "trace.jsonl"
+
+    def check():
+        return subprocess.run(
+            [sys.executable, str(script), str(path)], capture_output=True, text=True
+        )
+
+    result = check()  # no trace at all
+    assert result.returncode == 0, result.stdout
+    fallback = {"event": "fallback", "command": "strip", "reason": "stdin"}
+    path.write_text(json.dumps(fallback) + "\n" + json.dumps(fallback) + "\n")
+    result = check()
+    assert result.returncode == 0, result.stdout
+    assert "  strip stdin: 2" in result.stdout
+    divergence = {"event": "python-accepted", "code": "X", "rule": None, "message": "m"}
+    with path.open("a") as stream:
+        stream.write(json.dumps(divergence) + "\n")
+    result = check()
+    assert result.returncode == 1
+    assert "engine/Python divergences: 1" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -490,4 +676,6 @@ def test_links_header_family_mismatch_stays_on_the_python_path(
     (code, out, _), spy = both(monkeypatch, capsys, "verify-links", "proteins.gfa")
     assert code == 0 and spy.reports == [False]
     assert out.splitlines()[0] == "no parent files recorded"
-    assert events(trace) == []
+    assert events(trace) == [
+        {"event": "fallback", "command": "verify-links", "reason": "r17-only"}
+    ]

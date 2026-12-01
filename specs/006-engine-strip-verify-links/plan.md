@@ -50,5 +50,6 @@ is either kept on the Python path or traced.
 ## Verification
 
 `poetry run pytest` in both modes (`BIOHEADERS_ENGINE=rust
-FHR_REQUIRE_ENGINE=1 BIOHEADERS_ENGINE_TRACE=...`), with an empty trace.
+FHR_REQUIRE_ENGINE=1 BIOHEADERS_ENGINE_TRACE=...`), with no divergence in the
+trace (`scripts/check_engine_trace.py`; `fallback` events are allowed).
 Plus ruff, isort, black and mypy.

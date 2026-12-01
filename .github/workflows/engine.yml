@@ -109,6 +109,6 @@ jobs:
           FHR_REQUIRE_SPECIFICATION: '1'
         run: |
           FHR_SPECIFICATION="$RUNNER_TEMP/FAIR-bioHeaders-Specification" poetry run pytest -rs
-          if [ -s "$BIOHEADERS_ENGINE_TRACE" ]; then
-            echo "engine/Python divergences:"; cat "$BIOHEADERS_ENGINE_TRACE"; exit 1
-          fi
+          # Fails on any divergence (python-accepted); Python-path fallback
+          # events are counted, not failures.
+          python scripts/check_engine_trace.py "$BIOHEADERS_ENGINE_TRACE"

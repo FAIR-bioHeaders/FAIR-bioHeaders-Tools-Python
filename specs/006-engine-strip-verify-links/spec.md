@@ -33,11 +33,22 @@ needed.
 - Q: Which `verify-links` runs stay on the Python path? → A: a target recording
   `genomeReference` (spec 007 D-08, not in the engine), and any parent typed
   FHR only by the legacy `/fhr.json` URL rule (recorded divergence, Tools#215).
-  Also stdin and non-regular inputs, labels over the engine's 4096-byte limit
-  or undecodable file names, more than 4096 parents, and runs over
-  `LINKS_BUFFER_LIMIT` (2 GiB). That limit exists because
-  `Engine.verify_parent_links` takes buffers; `fh_parent_set_add_file` is the
-  recorded follow-up.
+  Also stdin and non-regular inputs, inputs the toolkit cannot read (so the
+  error text and its header-type label are the Python path's), labels over
+  the engine's 4096-byte limit or undecodable file names, more than 4096
+  parents, and runs over `LINKS_BUFFER_LIMIT`. That limit exists because
+  `Engine.verify_parent_links` takes buffers and peaks at about four times
+  their size (review round 1: 1.09 GB RSS for a 256 MiB parent, against
+  34 MB in Python). It defaults to 256 MiB in total on disk, and
+  `BIOHEADERS_ENGINE_LINKS_LIMIT` (bytes) overrides it.
+  `fh_parent_set_add_file` (the engine reading parent files itself) is the
+  recorded follow-up on Tools#214. `strip` from stdin stays on the Python
+  path too.
+- Q: How are fallbacks recorded? → A: as `fallback` events in
+  `BIOHEADERS_ENGINE_TRACE`, with the command and a reason (`stdin`,
+  `non-regular`, `unreadable`, `size-limit`, `parent-limit`, `label-limit`,
+  `d08`, `legacy-fhr-json`, `r17-only`). They are not divergences: the result
+  is the Python path's. Divergences stay `python-accepted` events.
 - Q: ABI? → A: `REQUIRED_ABI` moves to `0.2`, exactly matching the engine ABI
   (decision 14). The engine pin names a Tools `main` commit with ABI 0.2 until
   `core-v0.2.0` is tagged, then that tag's commit.
@@ -61,8 +72,8 @@ needed.
   `Engine.strip` with the input's kind as the container, writing through
   `write_to`. A stdout output is checked first in a pass to the null device,
   so a rejection writes nothing to stdout.
-- **FR-002**: A strip rejection replays the Python reader (raising its
-  exception). If Python accepts, the engine diagnostic's message is raised as
+- **FR-002**: A strip rejection, or an engine I/O error (`OSError`), replays
+  the Python reader (raising its exception). If Python accepts, the engine diagnostic's message is raised as
   `ValueError` and a `python-accepted` trace event is recorded.
 - **FR-003**: With the engine selected, `verify-links` on regular files runs
   `Engine.verify_parent_links` with the target and every parent whose suffix
@@ -77,13 +88,17 @@ needed.
 - **FR-006**: The runs listed in the clarifications return to the Python path
   before anything is printed, as does a target whose only engine errors are
   header-family (R17) errors, which `verify-links` has never checked
-  (`verify` does).
+  (`verify` does). Each fallback, in both commands, writes a `fallback` trace
+  event with its reason. Whether `verify-links` should apply R17, as
+  `verify` does, is an open decision recorded on Tools#214.
 - **FR-007**: The Python backend's behaviour is unchanged.
 
 ## Success criteria
 
 - **SC-001**: The full suite passes in both modes, and the engine-mode
-  divergence trace stays empty (engine.yml).
+  divergence trace holds no `python-accepted` (or other non-`fallback`)
+  event (engine.yml, `scripts/check_engine_trace.py`). `fallback` events are
+  counted in the log, not failures.
 - **SC-002**: The new tests (`tests/engine_commands_test.py`) compare stdout,
   stderr, exit status and written files across both modes. They also assert
   which path ran.
