@@ -1,52 +1,162 @@
 # Python documentation plan (Tools-Python #3)
 
 **Status:** planning artifact for [FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python#3](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/issues/3).
-**Agent:** Veronica (iceman-contributor-free, opencode-go) | **Family:** unknown
-**Date:** 2026-11-30
+**Agent:** Veronica (Iceman Contributor Free, opencode-go) | **Family:** Iceman
+**Date:** 2026-12-01 (planning-acceptance completion pass; prior 2026-11-30 slice by Veronica/unknown recorded in git history)
 
-This plan tracks the documentation/checker work that belongs to #3. It distinguishes
-documentation acceptance from implementation, release, adoption and production gates.
-It does not authorize registry publication, profile adoption, Q3b production claims,
-or frozen-artifact changes.
+This plan completes the #3 planning acceptance criteria as a documentation/planning deliverable. It distinguishes **executed evidence** from **proposed/planned examples** and from **NOT_RUN**. It does not authorize registry publication, profile adoption, Q3b production claims, deployment, or frozen-artifact changes. It does not add runtime features.
 
-## Acceptance matrix
+## Evidence-status legend
 
-| #3 acceptance criterion | Current state | Owned by #3 now | Dependency / separate gate | Evidence / next action |
-| --- | --- | --- | --- | --- |
-| Inventory migrated API/CLI/README guidance and assign maintained documentation source; cover install, supported interpreter/platform/core/ABI/contracts, public API, CLI/compat names, diagnostics, limits, upgrade/rollback. | README, GETTING-STARTED, PYTHON-API, DISTRIBUTION, NPP-INSTALLED exist; coverage is uneven and some is NPP-slice specific. | Yes - maintain this plan and keep docs indexed from README/GETTING-STARTED. | Registry publication (#4) for canonical PyPI install commands; Tools #205/#206 for Rust-core cutover details. | Keep README as entry point; GETTING-STARTED for installed use; PYTHON-API for API; DISTRIBUTION for packaging/release boundaries; NPP-INSTALLED for installed NPP evidence slice. |
-| Preserve fair-bioheaders/bioheaders and fhr identities and existing application scope; explain Rust binding versus retained Python behavior without promising unimplemented features. | README and AGENTS describe split; NPP docs state provisional/path-based API. | Yes - audit wording on doc changes. | Rust core cutover decisions (#205). | Do not claim unimplemented features; keep `fhr` compatibility and `bioheaders` CLI identity explicit. |
-| Examples through installed distribution outside source checkout, including valid/tampered/unsupported inputs, streams/bytes, structured errors, safe resource handling, explicit incomplete/not-run results. | NPP-INSTALLED + `scripts/check_npp_installed.py` cover the installed NPP path-based slice: outside-checkout imports, wheel direct_url/hash, engine pin commit, fixture/profile digests, valid/tampered/unsupported inputs, blocked projection (no artifact), journal/preprint parity, HTML preview, explicit not-run layer reporting, structured report fields, and provisional path-based Python API (`build_report`/`outcome_exit_code`/`render_text`). **Streams/bytes/resource-lifetime coverage is NOT_RUN in this checker** (it passes file paths to CLI and `build_report(str(...))`; internal file reads for checksums are not stream-API acceptance). | Yes for the path-based NPP slice and checker; broader installed examples incremental. | #4 for registry-installed examples; separate executed evidence required for streams/bytes/resource-lifetime. | Keep executed path-based evidence separate from proposed/NOT_RUN stream/bytes/resource-lifetime cases. Do not claim stream/bytes/resource coverage from this checker or this plan. |
-| Python-native documentation/example tests (doctest or suitable Python tooling), fixture/provenance and assertion/count/receipt guards. Exercise actual installed binding; foreign/Rust-only tests cannot decide primary Python acceptance. | `check_npp_installed.py` is Python-native installed checker; pytest suite exists; docs are not fully doctest-covered. | Yes - keep checker Python-native and receipt-backed. | CI engine-mode workflow for pinned engine build. | Primary acceptance remains Python-installed checks. Rust differentials supplemental only. |
-| Distinguish proposed examples from executed evidence. Keep normative semantics/spec links, supported package/engine/bundle versions and publication status truthful; do not invent checksums or working install commands for unreleased wrapper. | NPP-INSTALLED labels source-built local wheels and records SHAs; #17 reconciled pin wording. | Yes - required for every doc edit. | PyPI #4 for released install commands. | Use "source-built/local" labels until registry evidence exists. |
-| Define API reference/docstring, command help, accessibility/readability, links and build/install troubleshooting acceptance; coordinate with existing website/consumer inventory rather than publishing website here. | PYTHON-API exists; README has CLI/API; docstrings uneven. | Yes - plan and incremental improvements. | Website #80 / org profile #14 for public-facing inventory. | Do not publish website; link to existing docs/issues. |
-| Specify versioned documentation and examples to ship with each candidate artifact, documentation ownership and evidence needed for separate PyPI release plan. | DISTRIBUTION.md covers packaging; release-doc versioning not fully specified. | Yes - plan. | #4 owns actual PyPI publication. | Candidate artifact must include docs, checker, provenance, and executed receipt; PyPI release is separate explicit action. |
+| Label | Meaning |
+|---|---|
+| **EXECUTED** | Observed in a recorded run with identified artifact/environment/command/receipt or equivalent evidence. Do not generalize beyond the recorded scope. |
+| **PROPOSED** | Planned example/case for a future executed run. Not executed; no pass/fail claimed. |
+| **NOT_RUN** | Case identified but not executed in the cited evidence. Not a pass, fail, or skip-pass. |
+| **BLOCKED** | Cannot be executed until a named dependency/gate is satisfied. |
 
-## Ownership and boundary corrections
+## 1. Maintained documentation sources and inventory (#3 criterion 1,4,6,7)
 
-- **Offline JATS XSD validation ownership is Rust/Tools** (#205/#208, maintainer correction recorded on #3 2026-11-30). Python retains installed CLI/API/application docs and may keep supplemental comparison evidence; it does not become the authoritative XSD implementation.
-- **NPP profile 0.1.1** remains `adoption-pending`, `official: false`, `adoption_decision: null` unless an artifact-specific dated decision says otherwise. Documentation must not claim adoption.
+| Source | Role / maintained scope | Primary maintainer responsibility | Status |
+|---|---|---|---|
+| `README.md` | Package entry point: install summary, identity (`fair-bioheaders`/`bioheaders`/`fhr`), scope, links to maintained docs. | Tools-Python maintainers; changes reviewed in PRs touching user-facing behavior/install claims. | Maintained. |
+| `docs/GETTING-STARTED.md` | Installed-package quickstart, offline round trip, command selection, safety boundaries. | Tools-Python maintainers. | Maintained. |
+| `docs/PYTHON-API.md` | Public Python API guide: supported classes/helpers, boundaries, errors, env gates. | Tools-Python maintainers; API changes require doc update in same PR. | Maintained. |
+| `docs/DISTRIBUTION.md` | Packaging/distribution/release-boundary guidance. | Tools-Python maintainers with release owners for publication facts. | Maintained. |
+| `docs/CAPABILITY-MATRIX.md` | Generated type/transport/version support matrix. | Generated/checked by `scripts/render_capability_matrix.py` and tests/workflow; do not hand-edit. | Maintained (generated). |
+| `docs/NPP-INSTALLED.md` | Installed NPP source-built reproduction and boundaries; provisional NPP API notes. | Tools-Python maintainers; NPP/profile owners for profile status facts. | Maintained (slice-specific). |
+| `scripts/check_npp_installed.py` | Python-native installed NPP checker (path-based slice). | Tools-Python maintainers. | Maintained (executed evidence tool). |
+| `docs/PYTHON-DOCUMENTATION-PLAN.md` | This plan: acceptance mapping, example matrix, guards, ownership, handoffs. | Tools-Python maintainers; update on #3/#4 planning changes. | Maintained (planning). |
+| CLI `--help` / argparse | Command interface contract for installed CLI. | Code owners; doc/examples must match observed help. | Maintained (code). |
+| Docstrings | API reference details near code. | Code owners; no claim of complete coverage. | Partial/incremental. |
+
+**Coverage inventory notes:** README/GETTING-STARTED cover install/commands/identities; PYTHON-API covers `fhr` container, `header_type`, `select_record`/`schema_for`, assess/DCMI/faidx/SequenceScan boundaries, and env gates. NPP-INSTALLED covers installed source-built NPP path-based slice and explicitly states NPP bytes/stream API is not exposed. Gaps requiring planned future executed evidence: installed stream/bytes/resource-lifetime examples, registry-installed command examples, full doctest coverage, and released-artifact documentation packaging receipts.
+
+## 2. Planned example matrix: paths, streams, bytes, resource lifetime (#3 criterion 3)
+
+All examples below are **PROPOSED** unless marked **EXECUTED**. Proposed examples must be run only against an identified installed artifact/environment outside checkout; results must be recorded before being labeled executed.
+
+| ID | Case | Input form | Installed API / command to exercise | Expected outcome | Evidence status | Notes / dependency |
+|---|---|---|---|---|---|---|
+| E-PATH-VALID | Valid metadata validation from file path | File path | `bioheaders validate <file>`; Python `fhr.input_json/open+input_yaml` then `fhr_validate()` | Valid; exit 0 / no validation exception | PROPOSED | Use existing packaged/example fixture with recorded provenance. |
+| E-PATH-TAMPER | Tampered sequence/header checksum | File path | `bioheaders verify <tampered-file>` | Integrity/checksum failure; exit nonzero; no pass claim | PROPOSED | Tamper bytes in a disposable copy; record exact mutation. |
+| E-PATH-UNSUPPORTED | Unsupported schema/version/contract | File path | `bioheaders validate` or NPP `bioheaders npp` as applicable | Explicit unsupported/refused outcome; exit nonzero; no silent fallback | PROPOSED | NPP unsupported-schema case is EXECUTED in NPP checker path-based slice (see E-NPP-*). |
+| E-PATH-ERROR | Malformed input / missing file | File path | CLI command or Python API call | Structured/clear error; nonzero exit or exception; not reported as valid/NOT_RUN pass | PROPOSED | Cover argparse/ValueError/OSError boundaries separately. |
+| E-STREAM-VALID | Valid metadata from stream/file-like object | Stream (`rb` file handle / BytesIO where supported) | Python `record.input_json(stream)` / `record.input_yaml(stream)` as supported by actual signature; `fhr_validate()` | Valid parse+validate | PROPOSED | Verify actual signatures before execution; do not claim BytesIO if unsupported. |
+| E-STREAM-TAMPER | Tampered payload read from stream | Stream | Python read/validate path or stream-capable command if present | Invalid/tamper detected | PROPOSED | Depends on stream-capable checksum/verify surface; if unavailable, mark BLOCKED with owning dependency. |
+| E-STREAM-UNSUPPORTED | Unsupported input via stream | Stream | Python/CLI stream-capable path | Explicit unsupported/refused error | PROPOSED | Same dependency caveat as E-STREAM-TAMPER. |
+| E-STREAM-ERROR | Truncated/invalid stream | Stream | Python/CLI stream-capable path | Clear error; resource closed | PROPOSED | Resource-lifetime assertion required. |
+| E-BYTES-VALID | Valid metadata from bytes | Bytes | Python API accepting bytes/bytearray only if present | Valid parse+validate | PROPOSED/BLOCKED per API | Current NPP `build_report` is path-based (no public bytes/stream NPP API). General `fhr` byte-input support must be verified before claiming. Owning dependency: Tools-Python API surface / FAIR-bioHeaders-Tools core if new capability needed. |
+| E-BYTES-TAMPER | Tampered bytes object | Bytes | Same as E-BYTES-VALID | Tamper/integrity failure | BLOCKED until bytes API confirmed/implemented | Do not invent bytes API. |
+| E-BYTES-UNSUPPORTED | Unsupported bytes payload | Bytes | Same as E-BYTES-VALID | Explicit unsupported/error | BLOCKED until bytes API confirmed/implemented |  |
+| E-BYTES-ERROR | Malformed bytes | Bytes | Same as E-BYTES-VALID | Clear error; no partial success | BLOCKED until bytes API confirmed/implemented |  |
+| E-LIFE-VALID | Resource lifetime - valid case | File/stream | Any API opening files/streams | Handles closed after success; no temp leak in test harness | PROPOSED | Use Python context managers; include fd/tempdir checks in test harness. |
+| E-LIFE-ERROR | Resource lifetime - error case | File/stream | Parse/validate failure path | Handles closed on exception; no partial output artifact where contract forbids it | PROPOSED | For NPP projection, blocked projection writes no artifact - EXECUTED for path-based cases. |
+| E-NPP-PATH-EXEC | NPP installed path-based valid/tampered/unsupported/blocked/text/API cases | File paths | `bioheaders npp ...`, `build_report`, `outcome_exit_code`, `render_text` | As recorded in NPP-INSTALLED/checker receipt | **EXECUTED (source-built local, 2026-11-30)** | Evidence: `docs/NPP-INSTALLED.md`, `scripts/check_npp_installed.py`; not registry-installed, not Q3b production. |
+
+**API availability notes (factual):**
+- `bioheaders.fhr.input_json` / `input_yaml` accept stream-like inputs as documented in existing API guide examples (`open(...,'rb')` stream). Confirm exact type constraints before labeling executed.
+- `bioheaders.npp_report.build_report(path, parents=(), require_all=True, kind=None)` is path-based and provisional; `docs/NPP-INSTALLED.md` states no public bytes/stream NPP API. Bytes/stream NPP examples are BLOCKED/PROPOSED pending an explicit API/design decision (owning dependency: Tools-Python #3/#4 implementation planning and/or Tools core/runtime capability).
+- CLI stdin/pipe behavior is command-specific; do not claim uniform stream support without command-level executed evidence.
+
+## 3. Expected outcomes and installed API mapping (#3 criterion 3)
+
+| Outcome class | Meaning | Expected report/exit behavior | Evidence label rule |
+|---|---|---|---|
+| Valid | Input satisfies the exercised contract/check | Exit 0; validation pass; no tamper/unsupported flags | EXECUTED only with recorded command/output/receipt. |
+| Tampered | Bytes/content altered so integrity/checksum or bound artifact check fails | Nonzero exit; integrity fail; no pass claim | EXECUTED only with recorded mutation and result. |
+| Unsupported | Schema/version/type/feature outside supported/selected contract | Explicit unsupported/refused; nonzero or structured refusal; no silent fallback | EXECUTED only with observed refusal. |
+| Error | Malformed input, missing file, bad args, runtime/read failure | Nonzero exit / exception; diagnostic clear; not counted as valid | EXECUTED only with observed error. |
+| NOT_RUN | Check identified but not executed (missing prerequisite, out of scope, not requested) | Report/summary marks NOT_RUN; never counted as pass | Must remain visible in receipts/summaries. |
+
+**Guardrail:** a blocked projection, unsupported schema, missing parent, or NOT_RUN layer is not a success for that layer. Aggregate outcome must preserve layer status.
+
+## 4. Python-native fixture provenance, assertion/count/receipt, and missing/zero/skipped guards (#3 criterion 4)
+
+This section defines the **plan/requirements**. It does not claim new checker implementation beyond existing executed scripts.
+
+### 4.1 Fixture provenance
+
+| Requirement | Plan | Executed evidence / gap |
+|---|---|---|
+| Fixture identity | Every fixture used by an acceptance/example run has path, byte size, SHA-256, and source/provenance record. | EXECUTED for NPP path-based checker: `scripts/check_npp_installed.py` verifies fixture digests against installed `bioheaders/npp_profile/provenance.json`. Other example suites: PROPOSED. |
+| Provenance source | Provenance file is versioned in-repo or in the installed package artifact being tested; its digest recorded in receipt. | EXECUTED for NPP profile provenance digest in checker receipt. |
+| No invented fixtures | Synthetic fixtures must be labeled synthetic and carry generation inputs/commit; no invented biological provenance. | PROPOSED as a required check for future example suites. |
+
+### 4.2 Assertion/count/receipt guards
+
+| Guard | Required behavior | Status |
+|---|---|---|
+| Assertion count / case count | Receipt records total cases, passed, failed, errors, skipped, NOT_RUN, BLOCKED. A run with zero executed required cases is FAIL (not pass). | PROPOSED for general example suite; NPP checker records case results but should be treated as path-slice evidence only. |
+| Missing required suite | If a required suite/case is absent from receipt, overall status is FAIL/incomplete. | PROPOSED. |
+| Zero-case guard | `total_executed == 0` for a required suite => FAIL. | PROPOSED. |
+| Skipped required case | Required case skip is FAIL unless explicitly marked optional with rationale; optional skips remain visible. | PROPOSED. |
+| NOT_RUN visibility | NOT_RUN layers/cases included in receipt with reason; never collapsed into pass. | EXECUTED pattern in NPP reporting/checker; PROPOSED as general requirement. |
+| Receipt schema/version | Receipt includes `receipt_version`, tool version, timestamp (UTC ISO8601), command args, environment, artifact identities, fixture digests, case outcomes, and summary counts. | PROPOSED general schema; NPP checker emits JSON receipt (existing executed tool). |
+| Installed-package assertion | Tests/examples intended as installed acceptance run outside checkout and assert imports resolve to site/dist packages, not checkout paths. | EXECUTED for NPP checker (`inside` checkout refusal, direct_url/wheel checks). PROPOSED for other suites. |
+
+### 4.3 Python-native execution rule
+
+Primary acceptance for #3 examples/docs is Python-native: run through installed `bioheaders` package/CLI as exercised by Python tooling/scripts. Rust/core engine calls may occur underneath, but primary acceptance is not delegated to Rust-only tests or foreign harnesses. Cross-language differentials are supplemental and separately labeled.
+
+## 5. Maintained documentation versioning and candidate-artifact shipping (#3 criterion 6,7)
+
+| Artifact candidate | Documentation to ship | Versioning rule | Acceptance evidence required before claiming shipped |
+|---|---|---|---|
+| Source tree / dev checkout | README, docs/* maintained sources, scripts/check_*.py, AGENTS, capability matrix source/generator. | Git commit SHA + branch/tag; dev docs may be ahead of release. | N/A for release claim; label as source/development. |
+| sdist | README, LICENSE, required docs, package metadata, schemas/contexts, scripts intended for distribution if packaged; no checkout-only assumptions. | Version == package version; changelog/release notes updated. | Build sdist, inspect contents, install in clean env outside checkout, run smoke/docs-example checks. PROPOSED. |
+| Wheel | Installed package metadata, package data (schemas/contexts), console entry points; docs as package data only if intentionally included. | Version == package version; wheel filename/metadata recorded. | Build wheel, inspect RECORD/METADATA, install outside checkout, run smoke checks. PROPOSED. |
+| Source-built local wheel (NPP slice) | N/A as published artifact; local reproduction docs + checker. | Pin commit + wheel SHA-256 recorded. | EXECUTED for 2026-11-30 NPP local slice; not a registry/publication artifact. |
+| PyPI release (future) | sdist/wheel published; docs URLs/version references consistent; release notes/changelog. | Released version/tag; immutable PyPI artifacts. | Publication issue #4 gates; registry evidence required. BLOCKED on #4 human/publication actions. |
+
+**Doc versioning policy (planned):** user-facing docs reference released version numbers only for released artifacts; unreleased changes labeled `main`/source-built with commit SHA. Capability matrix and generated docs must be regenerated/checked in CI. Any doc claiming "shipped" must cite release/tag and artifact.
+
+## 6. Handoff to publication #4 and website/profile plans (#3 criterion 7 + user request)
+
+### 6.1 Publication handoff (Tools-Python #4)
+
+**Owned by #3 (complete for planning):** documentation source inventory, example matrix, outcome/NOT_RUN semantics, fixture/provenance/receipt guard plan, doc maintenance/versioning/candidate-artifact shipping plan, and this handoff.
+
+**Owned by #4 (not #3):** PyPI project identity/owner/trusted-publisher checks, account/permission actions, build/release workflow execution, TestPyPI/PyPI uploads, release authorization, public artifact verification, yanking/recovery operations, and post-publication registry evidence. #3 does not block on PyPI publication; #4 does not redesign #3 documentation plan except by approved follow-up.
+
+**Required handoff artifacts into #4:** this plan; NPP-INSTALLED executed local evidence; capability matrix; distribution doc; candidate artifact content checklist; and the unresolved human confirmations recorded on #4.
+
+### 6.2 Website/profile handoff
+
+- **Org profile**: [FAIR-bioHeaders/.github#14](https://github.com/FAIR-bioHeaders/.github/issues/14) - public-facing inventory only; no package publication claim from #3.
+- **Website**: [FAIR-bioHeaders/fair-bioheaders.github.io#80](https://github.com/FAIR-bioHeaders/fair-bioheaders.github.io/issues/80) - website consumes released/approved docs; do not publish website changes as part of #3 closure.
+
+#3 completion does not require website/profile publication. Website/profile may cite #3 artifacts only after they are merged and accurately labeled.
+
+## 7. Acceptance criteria assessment (planning)
+
+| #3 criterion | Planning status | Evidence |
+|---|---|---|
+| Inventory migrated API/CLI/README guidance and assign maintained documentation source; cover install, supported interpreter/platform/core/ABI/contracts, public API, CLI/compat names, diagnostics, limits, upgrade/rollback. | Satisfied by plan | Sections 1,5,6; inventory table assigns sources/owners. |
+| Preserve documented fair-bioheaders/bioheaders and fhr identities and existing application scope; explain Rust binding vs retained Python behavior without promising unimplemented features. | Satisfied by plan | Section 1 + existing README/AGENTS/NPP docs references; no new runtime claims. |
+| Specify examples through installed distribution outside source checkout, including valid/tampered/unsupported inputs, streams/bytes, structured errors, safe resource handling and explicit incomplete/not-run results. | Satisfied by plan | Section 2 matrix covers file/stream/bytes/resource lifetime and valid/tampered/unsupported/error/NOT_RUN; executed vs proposed/blocked labeled. |
+| Plan Python-native documentation/example tests (doctest or suitable Python tooling), fixture/provenance and assertion/count/receipt guards. Exercise actual installed binding; foreign/Rust-only tests cannot decide primary Python acceptance. | Satisfied by plan | Section 4 defines Python-native rule, provenance, counts, receipts, missing/zero/skipped/NOT_RUN guards. |
+| Distinguish proposed examples from executed evidence. Keep normative semantics/spec links, supported package/engine/bundle versions and publication status truthful; do not invent checksums or working install commands for unreleased wrapper. | Satisfied by plan | Evidence-status legend; executed NPP slice explicitly scoped; no unreleased install commands invented. |
+| Define API reference/docstring, command help, accessibility/readability, links and build/install troubleshooting acceptance; coordinate with existing website/consumer inventory rather than publishing website here. | Satisfied by plan | Sections 1,5,6; website/profile handoff explicit. |
+| Specify versioned documentation and examples to ship with each candidate artifact, documentation ownership and evidence needed for separate PyPI release plan. | Satisfied by plan | Sections 5,6. |
+
+## 8. Ownership and boundary corrections (retained)
+
+- **Offline JATS XSD validation ownership is Rust/Tools** (#205/#208, maintainer correction 2026-11-30). Python retains installed CLI/API/application docs and may keep supplemental comparison evidence; it does not become authoritative XSD implementation.
+- **NPP profile 0.1.1** remains `adoption-pending`, `official: false`, `adoption_decision: null` unless an artifact-specific dated decision says otherwise.
 - **Q3b/production Janeway compatibility** is external and open. Local source-built checks are not production acceptance.
 - **Registry publication** is #4. Source-built wheel commands are local reproduction, not PyPI release instructions.
 
-## Checker gap status
+## 9. Verification expectations
 
-The #3 comment on 2026-11-30 recorded that neither checker asserted engine checkout
-HEAD == pin commit. `scripts/check_npp_installed.py` now checks `git -C <engine-checkout>
-rev-parse HEAD` against `.github/engine-pin.json` `commit` and records `engine_checkout_head`
-in the receipt. `scripts/check_engine_pin.py` still validates version/ABI/import origin; it
-does not take an engine checkout path. Extending it is optional follow-up if maintainers
-want that check in the CI pin-check path as well.
+- Doc-only changes: `git diff --check`; Markdown/local link checks; Python compile only for touched scripts (none expected in this PR).
+- Do not claim CI green until observed on PR head.
+- Do not claim executed example evidence for PROPOSED/NOT_RUN/BLOCKED matrix cases.
 
-## Downstream links (do not duplicate)
+## Downstream links
 
 - PyPI publication: [FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python#4](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/issues/4)
 - Org profile plan: [FAIR-bioHeaders/.github#14](https://github.com/FAIR-bioHeaders/.github/issues/14)
 - Website plan: [FAIR-bioHeaders/fair-bioheaders.github.io#80](https://github.com/FAIR-bioHeaders/fair-bioheaders.github.io/issues/80)
 - Rust core / XSD validator ownership: [FAIR-bioHeaders/FAIR-bioHeaders-Tools#205](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools/issues/205), [#208](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools/issues/208)
 - NPP/Janeway production gate: [FAIR-bioHeaders/FAIR-bioHeaders-Specification#292](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/issues/292)
-
-## Verification expectations
-
-- Doc-only changes: `git diff --check`, Python compile for touched scripts, Markdown/local link checks.
-- Checker changes: run affected checker against source-built/local artifacts outside checkout; record receipt path and digest.
-- Do not claim CI green until observed on the PR head.
