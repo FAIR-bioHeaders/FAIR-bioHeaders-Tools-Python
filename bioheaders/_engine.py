@@ -12,9 +12,14 @@ through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
 assessment, FHGM model checks, JSON-LD and microdata stay in Python, as do
 ``verify-links`` runs the engine does not cover, such as a target recording a
 ``genomeReference`` (D-08), a parent typed FHR only by the legacy
-``/fhr.json`` URL rule and runs over ``LINKS_BUFFER_LIMIT``. Each such
-fallback is recorded as a ``fallback`` event in ``BIOHEADERS_ENGINE_TRACE``
-(``FALLBACK_REASONS``).
+``/fhr.json`` URL rule and runs over ``LINKS_BUFFER_LIMIT``. Since ABI 0.3
+the writers go through it too: ``combine``'s checksum stamping and output
+bytes, ``convert``'s JSON, YAML and FASTA/GFA/GFF3 header output, and
+``metadata --stats-from``'s statistics. They stay in Python for standard
+input, BGZF (``.gz``/``.bgz``) output, the JSON-LD and HTML forms,
+``convert`` inputs over ``CONVERT_BUFFER_LIMIT``, and inputs an engine limit
+refuses that the Python path accepts. Each such fallback is recorded as a
+``fallback`` event in ``BIOHEADERS_ENGINE_TRACE`` (``FALLBACK_REASONS``).
 
 With the engine selected, verdicts, checksums and metadata values come from the
 engine. When the engine reports a failure and the input can be read again, the
@@ -33,7 +38,7 @@ import os
 from collections import deque
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.2"
+REQUIRED_ABI = "0.3"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -58,6 +63,22 @@ def _environment_bytes(name, default):
 #: Tools#214). ``BIOHEADERS_ENGINE_LINKS_LIMIT`` (bytes, read at import)
 #: overrides the default of 256 MiB.
 LINKS_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_LINKS_LIMIT", 256 * 2**20)
+#: Bytes of a ``convert`` input (on disk) that the engine reads in memory; larger
+#: inputs (a whole FASTA read for its header) stay on the streaming Python
+#: path. ``BIOHEADERS_ENGINE_CONVERT_LIMIT`` (bytes, read at import) overrides
+#: the default of 256 MiB.
+CONVERT_BUFFER_LIMIT = _environment_bytes(
+    "BIOHEADERS_ENGINE_CONVERT_LIMIT", 256 * 2**20
+)
+#: The toolkit formats the engine writers read and write, and their engine
+#: containers. JSON-LD and HTML microdata stay in Python.
+FORMS = {
+    "yaml": "metadata-yaml",
+    "json": "metadata-json",
+    "fasta": "fasta",
+    "gfa": "gfa",
+    "gff3": "gff3",
+}
 #: The engine's parent-set limits: at most this many parents, and labels (file
 #: names) of at most this many UTF-8 bytes. Larger runs stay on the Python path.
 LINKS_PARENT_LIMIT = 4096
@@ -251,6 +272,9 @@ FALLBACK_REASONS = (
     "d08",  # a target recording a genomeReference (spec 007 D-08)
     "legacy-fhr-json",  # a parent typed FHR only by the /fhr.json URL rule
     "r17-only",  # a target whose only engine errors are header-family (R17)
+    "form",  # a JSON-LD or HTML microdata input or output
+    "bgzf-output",  # a .gz/.bgz output (the toolkit's BGZF writer)
+    "engine-limit",  # an engine limit refused what the Python path accepts
 )
 
 
@@ -409,6 +433,122 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
             return None
         _verify_failed(report.target, python_target)
     return report
+
+
+# ---------------------------------------------------------------- writers
+
+
+class _Announced:
+    """A binary output that calls ``announce`` once, before its first write.
+
+    The engine writes nothing until it has computed and validated the
+    stamped header, which is where the Python path prints its
+    required-value warnings, so they come at the same point."""
+
+    def __init__(self, stream, announce):
+        self.stream = stream
+        self.announce = announce
+
+    def write(self, data):
+        if self.announce is not None:
+            announce, self.announce = self.announce, None
+            announce()
+        return self.stream.write(data)
+
+
+def _limit(diagnostic):
+    return diagnostic.code.startswith("LIMIT.")
+
+
+def combine(metadata, metadata_format, sequence, kind, output, announce, python):
+    """``combine`` of a regular-file sequence through the engine (ABI 0.3): the
+    engine reads ``metadata`` (a path in ``metadata_format``), strips and
+    hashes ``sequence`` once, validates the stamped record and then writes
+    the combined file into ``output`` (a binary file object), calling
+    ``announce`` just before the first byte.
+
+    Returns None when the engine wrote the file. On a rejection, ``python``
+    (the Python path's header computation, which reads the sequence again)
+    raises the reference exception; if it does not, an engine limit returns
+    its ``(lead, header)`` for the caller to write the Python way (a traced
+    ``engine-limit`` fallback), and anything else raises the engine's
+    diagnostic (a ``python-accepted`` divergence). An I/O error replays
+    ``python`` first, as ``strip`` does."""
+    stream = _Announced(output, announce)
+    try:
+        result = _native_engine().combine(
+            metadata,
+            sequence,
+            metadata_container=FORMS[metadata_format],
+            container=kind,
+            output=stream,
+        )
+    except OSError:
+        python()  # raises the reference I/O error when Python agrees
+        raise
+    if result.written:
+        return None
+    diagnostic = result.diagnostic
+    header = python()  # raises the reference exception when Python agrees
+    if _limit(diagnostic):
+        trace_fallback("combine", "engine-limit")
+        return header
+    _trace("python-accepted", diagnostic)
+    _raise_engine(diagnostic)
+
+
+def convert(path, input_format, output_format, python):
+    """``convert``'s output text through the engine (ABI 0.3): the engine reads
+    ``path`` (a regular file, at most CONVERT_BUFFER_LIMIT bytes) in
+    ``input_format``, validates it and writes ``output_format``. The caller
+    has already read and validated the record (through the engine hooks), so
+    a rejection is unexpected: ``python`` (the Python writer) then gives the
+    reference exception, or its text for an engine limit (a traced
+    ``engine-limit`` fallback); otherwise the engine's diagnostic is raised."""
+    with open(path, "rb") as stream:
+        data = stream.read()
+    result = _native_engine().convert(
+        data, from_container=FORMS[input_format], to=FORMS[output_format]
+    )
+    if result.written:
+        return result.output.decode("utf-8")
+    diagnostic = result.diagnostic
+    content = python()  # raises the reference exception when Python agrees
+    if _limit(diagnostic):
+        trace_fallback("convert", "engine-limit")
+        return content
+    _trace("python-accepted", diagnostic)
+    _raise_engine(diagnostic)
+
+
+def vital_stats(path, python):
+    """``metadata --stats-from`` statistics through the engine (ABI 0.3):
+    ``(vitalStats, warnings)`` as ``metadata.fasta_stats`` returns them, the
+    FASTA read streaming by path. A framing rejection, a FASTA without
+    statistics or an I/O error replays ``python`` (the Python path's
+    statistics) for the reference exception; if it does not raise, the
+    engine's message stands (a ``python-accepted`` divergence)."""
+    try:
+        result = _native_engine().vital_stats(path)
+    except OSError:
+        python()
+        raise
+    if result.status == "computed":
+        warnings = [f"--stats-from: {w}" for w in result.warnings]
+        return result.values, warnings
+    python()  # raises the reference exception when Python agrees
+    if result.diagnostic is not None:
+        _trace("python-accepted", result.diagnostic)
+        raise ValueError(result.diagnostic.message)
+    _write_trace(
+        {
+            "event": "python-accepted",
+            "code": None,
+            "rule": None,
+            "message": result.message,
+        }
+    )
+    raise ValueError(f"--stats-from: {result.message}")
 
 
 _initial()

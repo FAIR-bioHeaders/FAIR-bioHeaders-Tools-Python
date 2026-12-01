@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders combine` (and
+  the `fhr-*-combine` commands), `convert` and `metadata --stats-from` now run
+  through the `fair-bioheaders-tools` engine's ABI 0.3 writers
+  (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
+  FAIR-bioHeaders-Tools#214, W2 slice D). The engine stamps and validates
+  `combine`'s header and streams the combined file (hashing the sequence once)
+  into the toolkit's all-or-nothing writer, writes `convert`'s JSON, YAML and
+  FASTA/GFA/GFF3 header text, and computes the `--stats-from` statistics.
+  Output, warnings, exit statuses and error messages are unchanged: an engine
+  rejection or I/O error replays the Python path for its message. These runs
+  keep the Python path, each traced as a `fallback` event with its reason:
+  standard input (`stdin`); `combine` metadata or a `convert` input that is
+  not a regular file (`non-regular`); JSON-LD and HTML inputs or outputs
+  (`form`); `.gz`/`.bgz` outputs (`bgzf-output`, the toolkit's BGZF writer);
+  `convert` inputs over 256 MiB on disk (`size-limit`; the engine reads them
+  in memory; `BIOHEADERS_ENGINE_CONVERT_LIMIT` in bytes changes it); and
+  inputs an engine limit refuses that the Python path accepts
+  (`engine-limit`). `REQUIRED_ABI` is now `0.3`; the engine pin moves to the
+  FAIR-bioHeaders-Tools `main` commit with the 0.3 exports (no release has
+  ABI 0.3 yet, so engine mode needs an engine built from that commit).
+
 - Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
   `verify-links` (and the `fhr-*-strip` commands) now run through the
   `fair-bioheaders-tools` engine's ABI 0.2 exports `Engine.strip` and
