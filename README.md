@@ -1,4 +1,4 @@
-# FAIR-bioHeaders Tools
+# FAIR-bioHeaders Tools Python
 
 [![Tests](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/workflows/pytest.yaml/badge.svg?branch=main)](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/workflows/pytest.yaml)
 [![Specification DOI](https://img.shields.io/badge/Specification_DOI-10.5281%2Fzenodo.6762549-blue)](https://doi.org/10.5281/zenodo.6762549)
