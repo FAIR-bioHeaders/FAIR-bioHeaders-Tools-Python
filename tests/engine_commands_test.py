@@ -464,3 +464,30 @@ def test_strip_edge_inputs_match(data, tmp_path, monkeypatch, capsys):
         )
     else:
         assert not target.exists()
+
+
+def test_links_header_family_mismatch_stays_on_the_python_path(
+    tmp_path, monkeypatch, capsys, trace
+):
+    """FHP metadata on a GFA carrier: the engine's target verify applies the
+    header-family rule (R17), which ``verify-links`` has never checked, so
+    the run keeps the Python path's result (as the capability matrix's
+    cross-carrier probes require) and nothing is traced."""
+    from bioheaders.cli import checksum
+
+    record = json.loads(
+        (ROOT / "examples/r4-current/fhp/minimal-predicted.fhp.json").read_text()
+    )
+    data = fhr(**record)
+    data.checksum = "A" * 43 + "="
+
+    def carrier():
+        return data.output_gfa().encode() + GFA
+
+    data.checksum = checksum(carrier(), "gfa")
+    (tmp_path / "proteins.gfa").write_bytes(carrier())
+    monkeypatch.chdir(tmp_path)
+    (code, out, _), spy = both(monkeypatch, capsys, "verify-links", "proteins.gfa")
+    assert code == 0 and spy.reports == [False]
+    assert out.splitlines()[0] == "no parent files recorded"
+    assert events(trace) == []

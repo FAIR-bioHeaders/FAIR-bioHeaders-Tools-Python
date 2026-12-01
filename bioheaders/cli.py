@@ -1794,8 +1794,10 @@ def _verify_links_engine(args, kind):
     path's, line for line. Returns None, before printing anything, for the
     runs the engine does not cover, which take the Python path: stdin or a
     non-regular input, more data than ``LINKS_BUFFER_LIMIT``, labels the
-    engine cannot carry, a target recording a ``genomeReference`` (D-08) and
-    a parent typed FHR only by the legacy ``/fhr.json`` rule (Tools#215)."""
+    engine cannot carry, a target recording a ``genomeReference`` (D-08), a
+    target whose only engine errors are header-family (R17) errors, which
+    ``verify-links`` does not check, and a parent typed FHR only by the
+    legacy ``/fhr.json`` rule (Tools#215)."""
     paths = [args.input] + list(args.parents)
     if any(path == STANDARD_STREAM or not os.path.isfile(path) for path in paths):
         return None
@@ -1824,6 +1826,8 @@ def _verify_links_engine(args, kind):
         args.require_all,
         lambda: _links_target(args, kind),
     )
+    if report is None:  # a header-family error only: not a verify-links rule
+        return None
     metadata = report.target.metadata or {}
     if metadata.get("genomeReference"):
         return None

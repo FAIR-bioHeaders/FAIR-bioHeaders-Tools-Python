@@ -344,11 +344,17 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
     container)`` tuples. Returns the engine's ``ParentLinkReport`` when the
     target is valid. When it is not, raises the Python reader's exception
     (``python_target`` repeats the Python target checks and raises it), else
-    the engine's first target error."""
+    the engine's first target error. Returns None when the target's only
+    errors are header-family errors (R17, ``family`` layer): ``verify-links``
+    has never applied that rule (``verify`` does), so the caller keeps the
+    Python path."""
     report = _native_engine().verify_parent_links(
         target, parents, require_all=require_all, target_container=kind
     )
     if not report.target.valid:
+        errors = [d for d in report.target.diagnostics if d.severity == "error"]
+        if errors and all(d.layer == "family" for d in errors):
+            return None
         _verify_failed(report.target, python_target)
     return report
 
