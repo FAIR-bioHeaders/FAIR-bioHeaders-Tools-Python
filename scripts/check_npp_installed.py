@@ -223,13 +223,33 @@ def main(argv=None):
             raise CheckError(f"engine imported from a checkout: {fht.__file__}")
         require(_engine.active(), "BIOHEADERS_ENGINE=rust did not select the engine")
 
+        pin = read_json(args.pin)
         pin_check = runpy.run_path(str(Path(__file__).with_name("check_engine_pin.py")))
-        pin_message = pin_check["check"](read_json(args.pin), checkout)
+        pin_message = pin_check["check"](pin, checkout)
+        engine_head_result = subprocess.run(
+            ["git", "-C", str(engine_checkout), "rev-parse", "HEAD"],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+        if engine_head_result.returncode != 0:
+            raise CheckError(
+                f"git rev-parse HEAD failed for engine checkout {engine_checkout}: "
+                f"{engine_head_result.stderr.strip()}"
+            )
+        engine_head = engine_head_result.stdout.strip()
+        require(
+            engine_head == pin["commit"],
+            f"engine checkout HEAD {engine_head} != pin commit {pin['commit']}",
+        )
         receipt["origins"] = {
             "bioheaders": bioheaders.__file__,
             "fair_bioheaders_tools": fht.__file__,
             "engine": _engine.engine(),
             "pin_check": pin_message,
+            "engine_checkout_head": engine_head,
         }
         receipt["artifacts"] = {
             "toolkit": verify_wheel_install(
