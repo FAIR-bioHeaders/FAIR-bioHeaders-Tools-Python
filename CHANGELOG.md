@@ -34,7 +34,8 @@
   backend stays the default. `REQUIRED_ABI` is now `0.2`, so engine mode needs
   `fair-bioheaders-tools` 0.2.0 or the pinned Tools commit, and refuses an
   ABI 0.1 engine (PyPI `fair-bioheaders-tools` 0.1.0). The engine pin moves
-  to FAIR-bioHeaders-Tools `main` at `0578630` (ABI 0.2).
+  to the released `core-v0.2.0` (`4fab39a`; `fair-bioheaders-tools` 0.2.0 on
+  PyPI, ABI 0.2).
 
 - CI: the new `Engine mode` workflow builds the `fair-bioheaders-tools` engine
   from the FAIR-bioHeaders-Tools commit pinned in `.github/engine-pin.json` and
