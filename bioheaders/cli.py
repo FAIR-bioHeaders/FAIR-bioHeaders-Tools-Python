@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import errno
 import hashlib
 import os
 import re
@@ -363,16 +364,33 @@ def write_output(path, write, mode="wb", **options):
     A temporary file in the destination directory receives the output and only
     replaces the destination once ``write`` has succeeded, so a failure never
     leaves partial output. Existing non-regular files such as ``/dev/null`` are
-    written directly.
+    written directly, and so are descriptor paths (``/dev/stdout``,
+    ``/dev/stderr``, ``/dev/fd/N``, ``/proc/self/fd/N``), through a duplicate
+    of the descriptor even when it is a redirected regular file; these two
+    are not all-or-nothing (a failure can leave partial output).
     """
     number = _descriptor_number(path)
     if number is not None:
         # /dev/stdout, /dev/fd/N, /proc/self/fd/N: write through a duplicate
         # of the descriptor, in place (a pipe has no real path to resolve, and
         # a redirected file must keep what it already holds, for > and >>).
-        sys.stdout.flush()
-        sys.stderr.flush()
-        with os.fdopen(os.dup(number), mode, **options) as output:
+        # Written in place: not all-or-nothing (a failure part-way leaves
+        # the bytes already written, as for any stream).
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None and not getattr(stream, "closed", False):
+                try:
+                    stream.flush()
+                except (OSError, ValueError):
+                    pass
+        try:
+            descriptor = os.dup(number)
+        except (OSError, OverflowError) as error:
+            raise OSError(
+                getattr(error, "errno", None) or errno.EBADF,
+                f"cannot write to {os.fspath(path)}: "
+                f"{getattr(error, 'strerror', None) or error}",
+            ) from None
+        with os.fdopen(descriptor, mode, **options) as output:
             write(output)
         return
     target = os.path.realpath(path)

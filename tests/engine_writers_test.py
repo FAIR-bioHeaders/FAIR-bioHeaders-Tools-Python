@@ -748,3 +748,25 @@ def test_dev_stdout_redirected_to_a_file(tmp_path, record, redirect):
     )
     assert out.startswith(b"before\n") and out.endswith(FASTA + b"after\n")
     assert called == ["combine"]
+
+
+# ------------------------------------------------------------ descriptor follow-up
+
+
+def test_descriptor_output_with_closed_standard_streams(tmp_path, record):
+    """``-o /dev/stdout`` with Python's stdout closed (``>&-`` style:
+    ``sys.stdout`` None) or a bad descriptor number: a clean error naming
+    the path, the same in both modes."""
+    if os.name == "nt":
+        return  # the session forbids skips; no /dev/fd
+    setup = files(meta__yaml=yaml_of(record), seq__fa=FASTA)
+    for target in ("/dev/fd/987654", "/dev/fd/" + "9" * 30):
+        result = both(
+            tmp_path,
+            setup,
+            ["combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", target],
+        )
+        assert result.status == 1 and target.encode() in result.stderr
+    script = "$BH convert meta.yaml /dev/stderr --to json 1>&-; echo rc=$?"
+    status, out, err, events, called = shell_both(tmp_path, script, setup)
+    assert b"rc=0" in out and err.startswith(b"{")

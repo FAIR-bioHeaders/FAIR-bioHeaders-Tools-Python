@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `-o /dev/stdout` and other descriptor outputs: closed standard streams
+  (`1>&-`, which makes `sys.stdout` None) no longer break the flush before
+  writing, and an unopened or out-of-range descriptor (`/dev/fd/N`) is an
+  error naming the output. Descriptor and non-regular outputs are written in
+  place and are not all-or-nothing (documented).
+
 - `-o /dev/stdout` (and `/dev/stderr`, `/dev/fd/N`, `/proc/self/fd/N`) is
   written through a duplicate of that descriptor, in place, in both backends:
   to a pipe it used to fail (the writer tried to resolve and replace it), and
