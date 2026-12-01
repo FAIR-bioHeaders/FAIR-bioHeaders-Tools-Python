@@ -74,9 +74,10 @@ needed.
 - **FR-005**: The report is rendered by the Python path's renderer from the
   engine's claim verdicts and parent indices. A parent's checksum comes from
   its engine report, and an unchecked parent's reason from the Python reader.
-- **FR-006**: The runs listed in the clarifications return to the Python path, as does a target whose only engine errors are header-family (R17) errors,
-  which `verify-links` has never checked (`verify` does).
-  before anything is printed.
+- **FR-006**: The runs listed in the clarifications return to the Python path
+  before anything is printed, as does a target whose only engine errors are
+  header-family (R17) errors, which `verify-links` has never checked
+  (`verify` does).
 - **FR-007**: The Python backend's behaviour is unchanged.
 
 ## Success criteria
