@@ -6,8 +6,13 @@
 The default backend is the pure-Python reader, unchanged. ``set_engine("rust")``
 or ``BIOHEADERS_ENGINE=rust`` (read once, at import) routes reading, validating
 and verifying FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
-through the ``fair-bioheaders-tools`` engine. Writers, exports, assessment,
-FHGM model checks, JSON-LD and microdata stay in Python.
+through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
+``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
+0.2). Writers (including ``strip``'s atomic and BGZF output), exports,
+assessment, FHGM model checks, JSON-LD and microdata stay in Python, as do
+``verify-links`` runs the engine does not cover: a target recording a
+``genomeReference`` (D-08) and a parent typed FHR only by the legacy
+``/fhr.json`` URL rule.
 
 With the engine selected, verdicts, checksums and metadata values come from the
 engine. When the engine reports a failure and the input can be read again, the
@@ -26,9 +31,13 @@ import os
 from collections import deque
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.1"
+REQUIRED_ABI = "0.2"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
+#: Total file bytes ``verify-links`` hands to the engine in memory (target plus
+#: parents); larger runs stay on the streaming Python path until the engine
+#: reads parent files itself (``fh_parent_set_add_file``, Tools#214).
+LINKS_BUFFER_LIMIT = 2 * 2**30
 BACKENDS = ("python", "rust")
 
 _backend = "python"
@@ -278,6 +287,19 @@ def validate(record, python_validate):
     _raise_engine(error, data.get("schema"))
 
 
+def _verify_failed(report, python_verify):
+    """Raise for a report that is not ``valid``: the Python reader's exception
+    when ``python_verify`` rejects too, else the engine's first error. With
+    no ``python_verify`` (stdin, already consumed) the engine's error stands."""
+    error = report.first_error()
+    if python_verify is not None:
+        python_verify()  # raises the reference exception when Python agrees
+        _trace("python-accepted", error)
+    if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
+        raise ValueError("Checksum verification failed")
+    _raise_engine(error, (report.metadata or {}).get("schema"))
+
+
 def verify(path, kind, open_input, python_verify):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
@@ -290,19 +312,45 @@ def verify(path, kind, open_input, python_verify):
         with open_input(path) as stream:
             report, _ = _run(stream, "verify", container)
     if not report.valid:
-        error = report.first_error()
-        if path != "-":
-            python_verify()  # raises the reference exception when Python agrees
-            _trace("python-accepted", error)
-        if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
-            raise ValueError("Checksum verification failed")
-        _raise_engine(error, (report.metadata or {}).get("schema"))
+        _verify_failed(report, python_verify if path != "-" else None)
     warnings = [
         d.message
         for d in report.warnings()
         if d.code in ("R11.record-marker", "FHGFF3.directive-mismatch")
     ]
     return report.metadata, warnings
+
+
+def strip(path, kind, output, python_strip):
+    """``strip`` of a regular file through the engine (framing only), writing
+    the plain payload to ``output`` (a binary file object, or a path such as
+    the null device). A framing rejection raises the Python reader's
+    exception (``python_strip`` reads the input again and raises it), else
+    the engine's diagnostic; payload bytes already written before a late
+    rejection stay in ``output``, so the caller's writer must discard it
+    (``write_output`` does)."""
+    result = _native_engine().strip(path, container=kind, output=output)
+    if not result.stripped:
+        python_strip()  # raises the reference exception when Python agrees
+        _trace("python-accepted", result.diagnostic)
+        raise ValueError(result.diagnostic.message)
+    return result
+
+
+def verify_parent_links(target, kind, parents, require_all, python_target):
+    """``verify-links`` verdicts through the engine.
+
+    ``target`` is the target file's bytes; ``parents`` holds ``(label, data,
+    container)`` tuples. Returns the engine's ``ParentLinkReport`` when the
+    target is valid. When it is not, raises the Python reader's exception
+    (``python_target`` repeats the Python target checks and raises it), else
+    the engine's first target error."""
+    report = _native_engine().verify_parent_links(
+        target, parents, require_all=require_all, target_container=kind
+    )
+    if not report.target.valid:
+        _verify_failed(report.target, python_target)
+    return report
 
 
 _initial()

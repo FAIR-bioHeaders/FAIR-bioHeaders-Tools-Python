@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
+  `verify-links` (and the `fhr-*-strip` commands) now run through the
+  `fair-bioheaders-tools` engine's ABI 0.2 exports `Engine.strip` and
+  `Engine.verify_parent_links` (FAIR-bioHeaders-Tools#214, W1 slice D). Output,
+  exit statuses and error messages are unchanged: an engine rejection replays
+  the Python reader for its message, and a parent the engine could not check
+  gets the Python reader's reason. `strip` output keeps the toolkit's
+  all-or-nothing writer and BGZF for `.gz`/`.bgz` paths. `verify-links` keeps
+  the Python path for a target recording a `genomeReference` (D-08), a parent
+  typed FHR only by the legacy `/fhr.json` URL, stdin, and runs larger than
+  2 GiB in total (the engine reads its inputs in memory). The Python backend
+  stays the default. `REQUIRED_ABI` is now `0.2`, so engine mode needs
+  `fair-bioheaders-tools` 0.2.0 or the pinned Tools commit, and refuses 0.1.0.
+  The engine pin moves to FAIR-bioHeaders-Tools `main` at `0578630` (ABI 0.2).
+
 - CI: the new `Engine mode` workflow builds the `fair-bioheaders-tools` engine
   from the FAIR-bioHeaders-Tools commit pinned in `.github/engine-pin.json` and
   runs the suite with `BIOHEADERS_ENGINE=rust`; `FHR_REQUIRE_ENGINE=1` makes an

@@ -88,9 +88,15 @@ The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` s
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
 The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
 `bioheaders.set_engine("rust")` selects the engine and raises `ImportError` when it is missing or
-has another ABI (no silent fallback). The engine is not on PyPI yet, so CI here runs the default
-mode only and the engine-mode tests in `tests/engine_backend_test.py` skip with a NOT_RUN reason.
-To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
+has another ABI (no silent fallback). With the engine (ABI 0.2), `strip` and `verify-links` also
+run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
+the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
+and a `genomeReference` target (D-08), a legacy `/fhr.json` parent, stdin and very large runs
+stay on the Python path. `.github/engine-pin.json` names the Tools commit that the `Engine mode`
+workflow builds (on Tools main or a `core-v*` tag; `scripts/check_engine_pin.py` compares the
+exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
+tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`) skip there with a NOT_RUN
+reason. To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
 (`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`), install it,
 then run `BIOHEADERS_ENGINE=rust poetry run pytest`. Engine changes go to FAIR-bioHeaders-Tools;
 adapter changes go here.
