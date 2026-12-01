@@ -1,6 +1,6 @@
 # Tasks: writers through the opt-in Rust engine
 
-- [x] T001 `REQUIRED_ABI` "0.3"; `.github/engine-pin.json` to the Tools `main` merge commit of #253 (version `0.2.0`, ABI `0.3`).
+- [x] T001 `REQUIRED_ABI` "0.3"; `.github/engine-pin.json` to Tools `main` `6d63195` (the #253 merge; version `0.2.0`, ABI `0.3`).
 - [x] T002 `_engine.combine`, `_engine.convert`, `_engine.vital_stats`, `FORMS`, `CONVERT_BUFFER_LIMIT`, new `FALLBACK_REASONS` (`form`, `bgzf-output`, `engine-limit`).
 - [x] T003 `cli`: combine, convert and `--stats-from` dispatch; `metadata_text`/`write_text`.
 - [x] T004 `tests/engine_writers_test.py`: every case in both backends as subprocesses (stdout, stderr, status, files with modes), engine-call and fallback assertions, replay and divergence hooks.

@@ -20,7 +20,7 @@
   in memory; `BIOHEADERS_ENGINE_CONVERT_LIMIT` in bytes changes it); and
   inputs an engine limit refuses that the Python path accepts
   (`engine-limit`). `REQUIRED_ABI` is now `0.3`; the engine pin moves to the
-  FAIR-bioHeaders-Tools `main` commit with the 0.3 exports (no release has
+  FAIR-bioHeaders-Tools `main` commit `6d63195` with the 0.3 exports (no release has
   ABI 0.3 yet, so engine mode needs an engine built from that commit).
 
 - Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
