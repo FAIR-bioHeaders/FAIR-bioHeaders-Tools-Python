@@ -10,8 +10,8 @@
   in the release PR).
 
 - The engine pin moves to the released `core-v0.3.0` (`5ce10bd`;
-  `fair-bioheaders-tools` 0.3.0 on PyPI, ABI 0.3), so engine mode can use the
-  published wheel instead of a source build of a Tools `main` commit.
+  `fair-bioheaders-tools` 0.3.0 on PyPI, ABI 0.3), so the pin names a released
+  commit; the Engine mode workflow still builds that commit from source.
 
 - `-o /dev/stdout` and other descriptor outputs: closed standard streams
   (`1>&-`, which makes `sys.stdout` None) no longer break the flush before
@@ -47,10 +47,8 @@
   changes it); and inputs an engine limit refuses that the Python path
   accepts (`engine-limit`). A header-sourced `convert` hands the engine only
   the bytes before the first record (decompressed as a stream), never the
-  body; the record itself is still read from the whole file, as before. `REQUIRED_ABI` is now `0.3`; the engine pin moves to the
-  FAIR-bioHeaders-Tools `main` commit `6d63195` with the 0.3 exports (no release has
-  ABI 0.3 yet, so engine mode needs an engine built from that commit); it
-  moves to the `core-v0.3.0` tag once that is released.
+  body; the record itself is still read from the whole file, as before. `REQUIRED_ABI` is now `0.3`; the engine pin names the
+  released `core-v0.3.0` (see above).
 
 - Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
   `verify-links` (and the `fhr-*-strip` commands) now run through the
