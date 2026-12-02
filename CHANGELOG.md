@@ -9,6 +9,10 @@
   interpreter. The next release needs a version bump that reflects this (decided
   in the release PR).
 
+- The engine pin moves to the released `core-v0.3.0` (`5ce10bd`;
+  `fair-bioheaders-tools` 0.3.0 on PyPI, ABI 0.3), so engine mode can use the
+  published wheel instead of a source build of a Tools `main` commit.
+
 - `-o /dev/stdout` and other descriptor outputs: closed standard streams
   (`1>&-`, which makes `sys.stdout` None) no longer break the flush before
   writing, and an unopened or out-of-range descriptor (`/dev/fd/N`) is an
