@@ -101,8 +101,8 @@ specs/007-engine-writers): `combine`'s stamped output (streamed into the toolkit
 sequence file) and `metadata --stats-from`'s statistics. Stdin, non-regular inputs (a FIFO or
 process substitution, including `--stats-from`), BGZF outputs, JSON-LD/HTML forms, `convert` input
 over 64 MiB (`BIOHEADERS_ENGINE_CONVERT_LIMIT`) and engine limits the Python path lacks fall back,
-traced. The pin names a Tools `main` commit until the next `core-v*` release (`core-v0.3.0` for
-ABI 0.3), then that tag's commit. `.github/engine-pin.json`
+traced. The pin names the released `core-v0.3.0` commit (ABI 0.3); between releases it may
+name a Tools `main` commit, then moves to the next `core-v*` tag. `.github/engine-pin.json`
 names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,

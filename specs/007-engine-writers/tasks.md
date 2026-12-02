@@ -6,3 +6,4 @@
 - [x] T004 `tests/engine_writers_test.py`: every case in both backends as subprocesses (stdout, stderr, status, files with modes), engine-call and fallback assertions, replay and divergence hooks.
 - [x] T005 CHANGELOG, AGENTS.md engine section, `_engine` docstring.
 - [x] T006 Review round 1 (Claude Sonnet 5.5): non-regular `--stats-from` falls back; combine warnings before output-creation errors; header-only `convert` input (64 MiB limit); real-engine `engine-limit` test; `-o /dev/stdout` through the descriptor in both modes; pin and fallback docs.
+- [x] T009 After `core-v0.3.0` was released, move the pin to the tag commit `5ce10bd` (version `0.3.0`, ABI `0.3`).
