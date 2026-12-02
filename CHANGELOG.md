@@ -9,6 +9,39 @@
   interpreter. The next release needs a version bump that reflects this (decided
   in the release PR).
 
+- `-o /dev/stdout` (and `/dev/stderr`, `/dev/fd/N`, `/proc/self/fd/N`) is
+  written through a duplicate of that descriptor, in place, in both backends:
+  to a pipe it used to fail (the writer tried to resolve and replace it), and
+  a redirected file (`> out`, `>> out`) used to be replaced, losing what it
+  already held.
+
+- Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders combine` (and
+  the `fhr-*-combine` commands), `convert` and `metadata --stats-from` now run
+  through the `fair-bioheaders-tools` engine's ABI 0.3 writers
+  (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
+  FAIR-bioHeaders-Tools#214, W2 slice D). The engine stamps and validates
+  `combine`'s header and streams the combined file (hashing the sequence once)
+  into the toolkit's all-or-nothing writer, writes `convert`'s JSON, YAML and
+  FASTA/GFA/GFF3 header text, and computes the `--stats-from` statistics.
+  Output, warnings, exit statuses and error messages are unchanged: an engine
+  rejection or I/O error replays the Python path for its message. These runs
+  keep the Python path, each traced as a `fallback` event with its reason:
+  standard input (`stdin`); `combine` metadata or a `convert` input that is
+  not a regular file (`non-regular`); JSON-LD and HTML inputs or outputs
+  (`form`); `.gz`/`.bgz` outputs (`bgzf-output`, the toolkit's BGZF writer);
+  a `--stats-from` FASTA that is not a regular file (`non-regular`: a FIFO,
+  pipe or process substitution cannot be read again for an error message);
+  a YAML/JSON `convert` input, or a FASTA/GFA/GFF3 input's leading header
+  block, over 64 MiB (`size-limit`; the engine holds about two to three
+  times what it is given; `BIOHEADERS_ENGINE_CONVERT_LIMIT` in bytes
+  changes it); and inputs an engine limit refuses that the Python path
+  accepts (`engine-limit`). A header-sourced `convert` hands the engine only
+  the bytes before the first record (decompressed as a stream), never the
+  body; the record itself is still read from the whole file, as before. `REQUIRED_ABI` is now `0.3`; the engine pin moves to the
+  FAIR-bioHeaders-Tools `main` commit `6d63195` with the 0.3 exports (no release has
+  ABI 0.3 yet, so engine mode needs an engine built from that commit); it
+  moves to the `core-v0.3.0` tag once that is released.
+
 - Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
   `verify-links` (and the `fhr-*-strip` commands) now run through the
   `fair-bioheaders-tools` engine's ABI 0.2 exports `Engine.strip` and
