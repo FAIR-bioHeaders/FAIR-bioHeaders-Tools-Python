@@ -312,14 +312,24 @@ def read_metadata(path, content=None, format_name=None, ignore_unknown_terms=Fal
     return data
 
 
-def write_metadata(data, path, format_name=None, **options):
-    format_name = format_name or file_format(path)
+def metadata_text(data, format_name, **options):
+    """``data`` written in ``format_name`` as ``convert`` writes it."""
     content = getattr(data, "output_" + format_name)(**options)
     if format_name == "gff3":
         # A GFF3 file must begin with ##gff-version 3, and its FHR header lines
         # must follow it (docs/FHGFF3.md G1). output_gff3 writes only the header,
         # so convert adds the version line that combine puts before it.
         content = GFF3_VERSION.decode("ascii") + "\n" + content
+    return content
+
+
+def write_metadata(data, path, format_name=None, **options):
+    format_name = format_name or file_format(path)
+    write_text(metadata_text(data, format_name, **options), path)
+
+
+def write_text(content, path):
+    """Write metadata text ``content`` to ``path`` as ``write_metadata`` does."""
     if path == STANDARD_STREAM or is_compressed_path(path):
         write_to(path, lambda output: output.write(content.encode("utf-8")))
     else:
@@ -355,6 +365,16 @@ def write_output(path, write, mode="wb", **options):
     leaves partial output. Existing non-regular files such as ``/dev/null`` are
     written directly.
     """
+    number = _descriptor_number(path)
+    if number is not None:
+        # /dev/stdout, /dev/fd/N, /proc/self/fd/N: write through a duplicate
+        # of the descriptor, in place (a pipe has no real path to resolve, and
+        # a redirected file must keep what it already holds, for > and >>).
+        sys.stdout.flush()
+        sys.stderr.flush()
+        with os.fdopen(os.dup(number), mode, **options) as output:
+            write(output)
+        return
     target = os.path.realpath(path)
     try:
         status = os.stat(target)
@@ -387,6 +407,21 @@ def write_output(path, write, mode="wb", **options):
         except OSError:
             pass
         raise
+
+
+def _descriptor_number(path):
+    """The descriptor ``path`` names on POSIX systems (``/dev/stdout`` 1,
+    ``/dev/stderr`` 2, ``/dev/fd/N``, ``/proc/self/fd/N``), else None."""
+    if os.name == "nt":
+        return None
+    text = os.fspath(path)
+    if text in ("/dev/stdout", "/dev/stderr"):
+        return 1 if text == "/dev/stdout" else 2
+    for prefix in ("/dev/fd/", "/proc/self/fd/"):
+        rest = text[len(prefix) :]
+        if text.startswith(prefix) and rest.isascii() and rest.isdigit():
+            return int(rest)
+    return None
 
 
 def _output_is_input(output, inputs):
@@ -1014,7 +1049,85 @@ def _convert(args):
                     f"missing: {', '.join(missing)}",
                     file=sys.stderr,
                 )
+    if _engine.active():
+        reason = _convert_engine_reason(
+            args.input, input_format, output_format, args.output
+        )
+        if reason is None:
+            return _convert_engine(args, data, input_format, output_format)
+        _engine.trace_fallback("convert", reason)
     write_metadata(data, args.output, output_format, **options)
+
+
+def _engine_input_reason(path):
+    """Why the engine cannot read ``path`` by name (None when it can): standard
+    input, and descriptors or files that are not regular (already read once)."""
+    if path == STANDARD_STREAM:
+        return "stdin"
+    try:
+        regular = stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return "unreadable"
+    if _stream_path(path) or not regular:
+        return "non-regular"
+    return None
+
+
+def _convert_engine_reason(path, input_format, output_format, output):
+    """Why ``convert`` keeps the Python writer in engine mode (None: it does
+    not). The engine writes the JSON, YAML and FASTA/GFA/GFF3 header forms
+    from a regular file of at most CONVERT_BUFFER_LIMIT bytes."""
+    if input_format not in _engine.FORMS or output_format not in _engine.FORMS:
+        return "form"
+    reason = _engine_input_reason(path)
+    if reason is not None:
+        return reason
+    if output != STANDARD_STREAM and is_compressed_path(output):
+        return "bgzf-output"
+    if (
+        input_format in ("yaml", "json")
+        and os.path.getsize(path) > _engine.CONVERT_BUFFER_LIMIT
+    ):
+        return "size-limit"
+    return None
+
+
+def _convert_input(path, input_format):
+    """The bytes ``convert`` hands the engine: a metadata file whole, or only
+    the leading header block of a FASTA/GFA/GFF3 file (every byte before its
+    first record, decompressed), read as a stream that stops there. The
+    record was already read from the whole file, so the body is never
+    needed. None when that is over CONVERT_BUFFER_LIMIT."""
+    if input_format in ("yaml", "json"):
+        with open(path, "rb") as stream:
+            return stream.read()
+    lead = bytearray()
+    with open_input(path) as stream:
+        for part, data in _parts(read_chunks(stream), input_format):
+            if part is END:
+                break
+            lead += data
+            if len(lead) > _engine.CONVERT_BUFFER_LIMIT:
+                return None
+    return bytes(lead)
+
+
+def _convert_engine(args, data, input_format, output_format):
+    """``convert``'s output with the opt-in Rust engine (Project 14, Tools#214
+    W2 slice D): the record was read and validated as in the Python path
+    (through the engine hooks); the engine writes its text, which the
+    toolkit's writer stores as ``write_metadata`` does."""
+    source = _convert_input(args.input, input_format)
+    if source is None:
+        _engine.trace_fallback("convert", "size-limit")
+        return write_text(metadata_text(data, output_format), args.output)
+    content = _engine.convert(
+        source,
+        input_format,
+        output_format,
+        lambda: metadata_text(data, output_format),
+    )
+    write_text(content, args.output)
 
 
 def _validate_arguments(args_parser):
@@ -1160,6 +1273,11 @@ def _combine_from(args, kind, sequence):
         note_header_type(data.header_type())
     _warn_schema(data)
     validate_header_family(data, kind)
+    if _engine.active():
+        reason = _combine_engine_reason(args.metadata, sequence, output)
+        if reason is None:
+            return _combine_engine(args, kind, sequence, data, output)
+        _engine.trace_fallback("combine", reason)
     if sequence != STANDARD_STREAM:
         # Hash the stripped sequence, then read it again to write it.
         lead, rest = split_lead(_stripped(sequence, kind), kind)
@@ -1194,6 +1312,84 @@ def _combine_from(args, kind, sequence):
             output.writelines(rest)
 
         write_to(output, write)
+
+
+def _combine_engine_reason(metadata, sequence, output):
+    """Why ``combine`` keeps the Python path in engine mode (None: it does
+    not). The engine reads both inputs by name (the sequence twice) and
+    writes plain output."""
+    if sequence == STANDARD_STREAM:
+        return "stdin"
+    if file_format(metadata) not in _engine.FORMS:
+        return "form"
+    reason = _engine_input_reason(metadata)
+    if reason is not None:
+        return reason
+    if output != STANDARD_STREAM and is_compressed_path(output):
+        return "bgzf-output"
+    return None
+
+
+def _combine_engine(args, kind, sequence, data, output):
+    """``combine`` of a regular-file sequence with the opt-in Rust engine
+    (Project 14, Tools#214 W2 slice D): the engine stamps the checksum,
+    validates the stamped record and streams the combined file into
+    ``write_to``'s file object, so the output keeps the Python writer's
+    all-or-nothing replacement. The required-value warnings are printed
+    just before the first byte, where the Python path prints them. A
+    rejection replays the Python path for its exception."""
+
+    def python_header():
+        lead, rest = split_lead(_stripped(sequence, kind), kind)
+        return lead, combined_header(data, rest, kind, lead)
+
+    opened = []
+
+    def combine_into(stream):
+        return _engine.combine(
+            args.metadata,
+            file_format(args.metadata),
+            sequence,
+            kind,
+            stream,
+            lambda: _warn_required_values(data),
+            python_header,
+        )
+
+    def write(stream):
+        opened.append(True)
+        header = combine_into(stream)
+        if header is not None:  # an engine limit: write the Python way
+            _warn_required_values(data)
+            lead, rest = split_lead(_stripped(sequence, kind), kind)
+            stream.write(lead)
+            stream.write(header[1])
+            stream.writelines(rest)
+
+    try:
+        write_to(output, write)
+    except OSError:
+        if not opened:
+            # The output could not be created. The Python path stamps the
+            # header (raising its errors, then printing the warnings) before
+            # it opens the output, so do the same before reporting it.
+            try:
+                if combine_into(_HeaderStamped()) is not None:
+                    _warn_required_values(data)
+            except _HeaderStamped.Ready:
+                pass
+        raise
+
+
+class _HeaderStamped:
+    """An output whose first write stops ``combine``: the header has been
+    stamped and validated (and the warnings printed) by then."""
+
+    class Ready(Exception):
+        pass
+
+    def write(self, data):
+        raise self.Ready()
 
 
 def _strip_arguments(args_parser):
@@ -1642,9 +1838,7 @@ def _metadata(args):
     typed_metadata.check_record(typed_metadata.build_record(args))
     vital_stats = None
     if args.stats_from is not None:
-        vital_stats, warnings = typed_metadata.fasta_stats(
-            _stripped(args.stats_from, "fasta")
-        )
+        vital_stats, warnings = _vital_stats(args.stats_from)
         for warning in warnings:
             print(f"FHR: warning: {warning}", file=sys.stderr)
     record = typed_metadata.build_record(args, vital_stats)
@@ -1663,6 +1857,24 @@ def _metadata(args):
         )
     content = typed_metadata.render(record, output_format).encode("utf-8")
     write_to(args.output, lambda output: output.write(content))
+
+
+def _vital_stats(path):
+    """``(vitalStats, warnings)`` of the ``--stats-from`` FASTA: with the
+    opt-in Rust engine (Tools#214 W2 slice D) read by name in the engine,
+    else (and for standard input) by the Python path."""
+
+    def python():
+        return typed_metadata.fasta_stats(_stripped(path, "fasta"))
+
+    if _engine.active():
+        # Only a regular file: on a failure the Python path is replayed, and a
+        # FIFO, pipe or process substitution cannot be read again.
+        reason = _engine_input_reason(path)
+        if reason is None:
+            return _engine.vital_stats(path, python)
+        _engine.trace_fallback("metadata", reason)
+    return python()
 
 
 IDENTITY_NOTICE = (

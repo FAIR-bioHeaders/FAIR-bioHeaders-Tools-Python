@@ -88,16 +88,25 @@ The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` s
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
 The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
 `bioheaders.set_engine("rust")` selects the engine and raises `ImportError` when it is missing or
-has another ABI (no silent fallback). With the engine (ABI 0.2), `strip` and `verify-links` also
+has another ABI (no silent fallback). With the engine (ABI 0.3), `strip` and `verify-links` also
 run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
 the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
 and a `genomeReference` target (D-08), a legacy `/fhr.json` parent, stdin, unreadable inputs and
 runs over 256 MiB (`BIOHEADERS_ENGINE_LINKS_LIMIT`, bytes) stay on the Python path. Each such
 fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; the `Engine mode` workflow fails only
-on divergences (`python-accepted`, `scripts/check_engine_trace.py`). `.github/engine-pin.json`
+on divergences (`python-accepted`, `scripts/check_engine_trace.py`). Since ABI 0.3 the writers
+run through it too (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
+specs/007-engine-writers): `combine`'s stamped output (streamed into the toolkit's writer),
+`convert`'s JSON/YAML/header text (from the metadata file, or only the leading header block of a
+sequence file) and `metadata --stats-from`'s statistics. Stdin, non-regular inputs (a FIFO or
+process substitution, including `--stats-from`), BGZF outputs, JSON-LD/HTML forms, `convert` input
+over 64 MiB (`BIOHEADERS_ENGINE_CONVERT_LIMIT`) and engine limits the Python path lacks fall back,
+traced. The pin names a Tools `main` commit until the next `core-v*` release (`core-v0.3.0` for
+ABI 0.3), then that tag's commit. `.github/engine-pin.json`
 names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
-tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`) skip there with a NOT_RUN
+tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,
+`tests/engine_writers_test.py`) skip there with a NOT_RUN
 reason. To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
 (`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`), install it,
 then run `BIOHEADERS_ENGINE=rust poetry run pytest`. Engine changes go to FAIR-bioHeaders-Tools;
