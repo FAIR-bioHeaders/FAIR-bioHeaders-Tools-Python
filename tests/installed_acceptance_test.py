@@ -26,7 +26,7 @@ import os
 import subprocess
 import sys
 import sysconfig
-from importlib import metadata, resources
+from importlib import metadata, resources, util
 from pathlib import Path
 
 import pytest
@@ -34,43 +34,44 @@ import pytest
 _env_root = os.environ.get("FHR_TOOLS_PYTHON_ROOT")
 ROOT = Path(_env_root).resolve() if _env_root else Path(__file__).resolve().parents[1]
 
-# The retained Tools source checkout (if available).  Used to exclude
-# imports from that tree as well, so a Tools checkout cannot masquerade as
-# an installed package.
-_tools_root_env = os.environ.get("FHR_TOOLS_ROOT")
-TOOLS_ROOT = Path(_tools_root_env).resolve() if _tools_root_env else None
-# Auto-detect common Tools checkout locations when no env var is set.
-if TOOLS_ROOT is None:
-    for candidate in (
-        Path("/Users/molik/Code/FHR/FAIR-bioHeaders-Tools"),
-        Path("/home/runner/work/FAIR-bioHeaders-Tools/FAIR-bioHeaders-Tools"),
-    ):
-        if candidate.is_dir():
-            TOOLS_ROOT = candidate.resolve()
-            break
-
-
-def _is_inside_checkout(path):
-    """Return True if *path* lies inside any known source checkout tree."""
-    try:
-        resolved = path.resolve()
-    except (OSError, ValueError):
-        return False
-    for root in (ROOT, TOOLS_ROOT):
-        if root is None:
-            continue
-        try:
-            resolved.relative_to(root)
-            return True
-        except ValueError:
-            pass
-    return False
-
-
 def _unavailable(reason):
     if os.environ.get("FHR_REQUIRE_INSTALLED") == "1":
         pytest.fail(reason)
     pytest.skip(reason)
+
+
+@pytest.fixture
+def installed_distribution():
+    """Find Toolkit metadata only in this interpreter's install locations."""
+    roots = sorted(
+        {Path(sysconfig.get_path(kind)).resolve() for kind in ("purelib", "platlib")}
+    )
+    matches = [
+        dist
+        for dist in metadata.Distribution.discover(
+            name="fair-bioheaders", path=[str(root) for root in roots]
+        )
+        if Path(dist.locate_file("")).resolve() in roots
+    ]
+    if len(matches) != 1 or matches[0].files is None:
+        _unavailable("expected one installed fair-bioheaders wheel file manifest")
+    return matches[0]
+
+
+def _check_wheel_path(dist, name, path):
+    """Match the precise wheel file, not just a path outside known checkouts."""
+    install_root = Path(dist.locate_file("")).resolve()
+    expected = Path(dist.locate_file(name)).resolve()
+    if (
+        path is None
+        or name not in {entry.as_posix() for entry in dist.files}
+        or not expected.is_relative_to(install_root)
+        or Path(path).resolve() != expected
+        or not expected.is_file()
+    ):
+        _unavailable(
+            f"not a file from the installed fair-bioheaders wheel: {name}: {path}"
+        )
 
 
 def _run_cli(*args, cwd):
@@ -78,7 +79,7 @@ def _run_cli(*args, cwd):
     script = Path(sysconfig.get_path("scripts")) / (
         "bioheaders.exe" if os.name == "nt" else "bioheaders"
     )
-    if not script.is_file() or _is_inside_checkout(script):
+    if not script.is_file():
         _unavailable(f"installed bioheaders CLI unavailable: {script}")
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
@@ -92,16 +93,17 @@ def _run_cli(*args, cwd):
 
 
 @pytest.fixture
-def installed_package_guard():
-    """The imported package must not come from any source checkout."""
-    try:
-        import bioheaders
-    except ImportError as exc:
-        _unavailable(f"installed bioheaders package unavailable: {exc}")
+def installed_package_guard(installed_distribution):
+    """Reject unexpected origins before using the package in the tests."""
+    spec = util.find_spec("bioheaders")
+    origin = spec.origin if spec is not None else None
+    _check_wheel_path(installed_distribution, "bioheaders/__init__.py", origin)
 
-    pkg_file = Path(bioheaders.__file__).resolve()
-    if _is_inside_checkout(pkg_file):
-        _unavailable(f"bioheaders imported from source checkout: {pkg_file}")
+    import bioheaders
+
+    _check_wheel_path(
+        installed_distribution, "bioheaders/__init__.py", bioheaders.__file__
+    )
     return bioheaders
 
 
@@ -112,14 +114,20 @@ def example():
     return path
 
 
-def test_installed_package_location(installed_package_guard):
-    assert not _is_inside_checkout(Path(installed_package_guard.__file__))
+def test_installed_package_location(installed_package_guard, installed_distribution):
+    _check_wheel_path(
+        installed_distribution,
+        "bioheaders/__init__.py",
+        installed_package_guard.__file__,
+    )
 
 
-def test_installed_cli_version(installed_package_guard, tmp_path):
+def test_installed_cli_version(
+    installed_package_guard, installed_distribution, tmp_path
+):
     result = _run_cli("--version", cwd=tmp_path)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.decode().strip() == metadata.version("fair-bioheaders")
+    assert result.stdout.decode().strip() == installed_distribution.version
 
 
 def test_installed_cli_help(installed_package_guard, tmp_path):
@@ -146,7 +154,12 @@ def test_installed_cli_convert_roundtrip(installed_package_guard, example, tmp_p
     assert result.returncode == 0, result.stderr
 
 
-def test_installed_api_real_operation(installed_package_guard, example):
+def test_installed_api_real_operation(
+    installed_package_guard, installed_distribution, example
+):
+    spec = util.find_spec("bioheaders.cli")
+    origin = spec.origin if spec is not None else None
+    _check_wheel_path(installed_distribution, "bioheaders/cli.py", origin)
     from bioheaders.cli import read_metadata
 
     data = read_metadata(example)
@@ -154,7 +167,7 @@ def test_installed_api_real_operation(installed_package_guard, example):
     assert data.schema.startswith("https://w3id.org/fair-bioheaders/fhr/")
 
 
-def test_installed_bundled_resources(installed_package_guard):
+def test_installed_bundled_resources(installed_package_guard, installed_distribution):
     root = resources.files(installed_package_guard)
     for name in (
         "fhr_schema.json",
@@ -170,72 +183,33 @@ def test_installed_bundled_resources(installed_package_guard):
             resource = resource.joinpath(component)
         assert resource.is_file(), f"resource missing: {name}"
         with resources.as_file(resource) as path:
-            assert not _is_inside_checkout(path), f"resource inside checkout: {path}"
+            _check_wheel_path(installed_distribution, f"bioheaders/{name}", path)
             assert isinstance(json.loads(path.read_text(encoding="utf-8")), dict), name
 
 
 def test_negative_control_editable_install_detection(tmp_path):
-    """Negative control: the guard detects checkout-sourced imports.
-
-    Simulates an accidental dependency on a source checkout by:
-    1. Setting PYTHONPATH to the Tools-Python checkout and verifying the guard rejects it.
-    2. Setting PYTHONPATH to the Tools checkout (if available) and verifying the guard rejects it.
-    3. Verifying the guard accepts a genuinely outside path.
-    """
-    # Test 1: Tools-Python checkout poisoning
-    if ROOT.exists():
-        env = {
-            **os.environ,
-            "PYTHONPATH": str(ROOT),
-            "FHR_TOOLS_PYTHON_ROOT": str(ROOT),
-            "FHR_REQUIRE_INSTALLED": "1",
-        }
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                f"{Path(__file__).resolve()}::test_installed_package_location",
-            ],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode != 0, "Tools-Python checkout not detected"
-        assert "bioheaders imported from source checkout:" in (
-            result.stdout + result.stderr
-        ), "Tools-Python guard message missing"
-
-    # Test 2: Tools checkout poisoning (if available)
-    if TOOLS_ROOT is not None and TOOLS_ROOT.exists():
-        env = {
-            **os.environ,
-            "PYTHONPATH": str(TOOLS_ROOT),
-            "FHR_TOOLS_ROOT": str(TOOLS_ROOT),
-            "FHR_REQUIRE_INSTALLED": "1",
-        }
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                f"{Path(__file__).resolve()}::test_installed_package_location",
-            ],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode != 0, "Tools checkout not detected"
-        assert "bioheaders imported from source checkout:" in (
-            result.stdout + result.stderr
-        ), "Tools guard message missing"
-
-    # Test 3: Verify guard accepts a genuinely outside path
-    outside_path = Path("/tmp") / "site-packages" / "bioheaders" / "__init__.py"
-    assert not _is_inside_checkout(outside_path), "outside path misclassified"
+    """A synthetic source tree not listed by any checkout hint is rejected."""
+    if os.environ.get("FHR_REQUIRE_INSTALLED") != "1":
+        pytest.skip("source-origin control runs in isolated wheel CI")
+    worktree = tmp_path / "alternate-source"
+    package = worktree / "bioheaders"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("# uninstalled fixture\n", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(worktree)}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            f"{Path(__file__).resolve()}::test_installed_package_location",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "not a file from the installed fair-bioheaders wheel:" in result.stdout
+    assert str(package / "__init__.py") in result.stdout
