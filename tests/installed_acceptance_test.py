@@ -24,7 +24,7 @@ environment (e.g. via ``pip install .``), the tests execute real operations.
 import os
 import subprocess
 import sys
-from pathlib import Path
+
 
 import pytest
 
@@ -162,7 +162,7 @@ def test_installed_cli_convert_roundtrip(installed_package_guard):
 def test_installed_api_real_operation(installed_package_guard):
     """Exercise representative real API operations from the installed package."""
     from bioheaders.cli import read_metadata
-    from pathlib import Path
+    
 
     example = ROOT / "examples" / "example.fhr.yaml"
     if not example.exists():
