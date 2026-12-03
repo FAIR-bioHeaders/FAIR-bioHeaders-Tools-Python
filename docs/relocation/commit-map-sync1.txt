@@ -1,0 +1,17 @@
+# Post-import sync 1: FAIR-bioHeaders-Tools c7abb7358bbe09796051caa663000cd43bd605f6..b8e7ca9826c4ca1de55661b78d20cad0acb5695b
+# Columns: tools-commit  filtered-commit  tools-python-commit  disposition
+#   filtered-commit: the same filter-repo run as the import, with python-paths-sync1.txt and a
+#     second pass removing specs/006-rust-core-read-verify/ (see README.md, "Post-import sync 1").
+#     It reproduces the import head bfd73ddc6d6037f9842f4bb95d4ebaf2fab72dc9 for the cut, and its
+#     390 earlier rows are identical to commit-map.txt.
+#   tools-python-commit: the commit carried onto this repository's main (cherry-pick of the
+#     filtered commit, original author and date kept); 0000... = not carried.
+# Listed in Tools first-parent order.
+e20d3797bd9a46433b692c4b85edb2bb1c949738 b5aa508e3faa65bab48af1404b9fe63b703df03d 0000000000000000000000000000000000000000 not-carried: Tools#218, Galaxy-only (filtered to a CHANGELOG entry describing the Tools-only Galaxy wrapper)
+1c38b322643f255c42c6785408be52d378f8df6f a9ba12dd8774badfaf5454fff5a320f3419d97cb 689567ca559aa5d6e991f8c33a5d857f7d95b7df carried-adapted: Tools#217 Python side (engine adapter, tests, wiring); CHANGELOG/AGENTS reworded, .gitignore Rust lines dropped
+39afc03fc417109dc506136553f336067a945862 e3a799038665787eef9cab0b83ad79339a2cafca 00fc980bb622a952a02d0611354512a44eb53995 carried: Tools#219
+a5b55e969c569c3592de7129eef59ab1df18ed99 e7eafdc8e8226bb87292d2eb523843e8eb69927f 0000000000000000000000000000000000000000 not-carried: Tools#220 AGENTS.md licensing guidance, already adapted here by Tools-Python#6 (and #7)
+9b28af1fc27773bdeef381c7a38551215709b65d 0419b35441900b9dda1ba89f04f03417eb9db870 1d676166d6b1c2062a583474a78650b5472e4eaa carried: Tools#221 (CHANGELOG conflict resolved by insertion)
+982c2e22c4c00856b61ced3a470af477dae39e89 dc18a79fc263f6cc5ec885c3870850dcea2e0c4b f76a7a355fbea97b6bc57917c97d994e97f8da8a carried: Tools#222
+365f5696ee88e79d434ef38d32f700abb46f3df6 8b10950a01ebf2f6f354724908e696b9ac7c19fa 5a8b8ee2f370ac2c5ac4887a1a426ef9cbad614d carried: Tools#223
+b8e7ca9826c4ca1de55661b78d20cad0acb5695b a76ea2823b27feb353904203a40ce51a52d4d69e 6456a739adce5f2f44e6cf6197fd4a6eb226eb5d carried: Tools#224

@@ -1,5 +1,164 @@
 # Changelog
 
+## Unreleased
+
+- **`gff3.header_report` through the engine (opt-in, ABI 0.4;
+  FAIR-bioHeaders-Tools#214 W3).**
+  - With `BIOHEADERS_ENGINE=rust`, the report gff3-validator's `headers`
+    extra uses (HDR-004..010) comes from the engine's port
+    (`Engine.gff3_header_report`), whenever its result is this function's in
+    full.
+  - Otherwise the Python path runs, recorded as a `fallback` trace event:
+    - arguments it refuses itself (`argument-type`: a bytes path, a tuple genome);
+    - a GFF3 read from standard input, or a GFF3 or genome (a genome only
+      when it would be read) that is non-regular (a FIFO) or unreadable;
+    - a GFF3 or genome over 256 MiB (`BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT`);
+    - a message whose text is the engine's (`inexact-message`, a PyYAML syntax error);
+    - inputs the Python path raises on (`python-raises`);
+    - engine limits.
+  - Memory: in engine mode the GFF3 and the genome are each read whole, so the
+    limit bounds memory where the Python path streams. A genome path costs a
+    second scan of the GFF3.
+  - Both backends return the same dict, or raise the same exception
+    (`tests/engine_header_report_test.py`).
+  - `REQUIRED_ABI` is now `0.4`. The engine pin moves to the
+    FAIR-bioHeaders-Tools `main` commit `f2e67d2` with the 0.4 exports (no
+    release has ABI 0.4 yet, so engine mode needs an engine built from that
+    commit). It moves to the next `core-v*` tag commit once that is released.
+  - Python stays the default.
+- Fixed: `gff3.header_report(path, genome)` with a `PathLike` genome whose
+  header records a `seqcol_id` raised `TypeError` (`", ".join` of a path in
+  `genome_reference_result`). The genome label is now the path's text.
+
+- **Breaking:** Python 3.9 is no longer supported (end of life October 2025);
+  3.10 or later is required. `fair-bioheaders` and the `fhr` compatibility
+  distribution now declare `>=3.10`, CI tests 3.10 and 3.13, and the dev
+  dependencies resolve to black 26.10.1 and pytest 9.0.3 on every supported
+  interpreter. The next release needs a version bump that reflects this (decided
+  in the release PR).
+
+- The engine pin moves to the released `core-v0.3.0` (`5ce10bd`;
+  `fair-bioheaders-tools` 0.3.0 on PyPI, ABI 0.3), so the pin names a released
+  commit; the Engine mode workflow still builds that commit from source.
+
+- `-o /dev/stdout` and other descriptor outputs: closed standard streams
+  (`1>&-`, which makes `sys.stdout` None) no longer break the flush before
+  writing, and an unopened or out-of-range descriptor (`/dev/fd/N`) is an
+  error naming the output. Descriptor and non-regular outputs are written in
+  place and are not all-or-nothing (documented).
+
+- `-o /dev/stdout` (and `/dev/stderr`, `/dev/fd/N`, `/proc/self/fd/N`) is
+  written through a duplicate of that descriptor, in place, in both backends:
+  to a pipe it used to fail (the writer tried to resolve and replace it), and
+  a redirected file (`> out`, `>> out`) used to be replaced, losing what it
+  already held.
+
+- Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders combine` (and
+  the `fhr-*-combine` commands), `convert` and `metadata --stats-from` now run
+  through the `fair-bioheaders-tools` engine's ABI 0.3 writers
+  (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
+  FAIR-bioHeaders-Tools#214, W2 slice D). The engine stamps and validates
+  `combine`'s header and streams the combined file (hashing the sequence once)
+  into the toolkit's all-or-nothing writer, writes `convert`'s JSON, YAML and
+  FASTA/GFA/GFF3 header text, and computes the `--stats-from` statistics.
+  Output, warnings, exit statuses and error messages are unchanged: an engine
+  rejection or I/O error replays the Python path for its message. These runs
+  keep the Python path, each traced as a `fallback` event with its reason:
+  standard input (`stdin`); `combine` metadata or a `convert` input that is
+  not a regular file (`non-regular`); JSON-LD and HTML inputs or outputs
+  (`form`); `.gz`/`.bgz` outputs (`bgzf-output`, the toolkit's BGZF writer);
+  a `--stats-from` FASTA that is not a regular file (`non-regular`: a FIFO,
+  pipe or process substitution cannot be read again for an error message);
+  a YAML/JSON `convert` input, or a FASTA/GFA/GFF3 input's leading header
+  block, over 64 MiB (`size-limit`; the engine holds about two to three
+  times what it is given; `BIOHEADERS_ENGINE_CONVERT_LIMIT` in bytes
+  changes it); and inputs an engine limit refuses that the Python path
+  accepts (`engine-limit`). A header-sourced `convert` hands the engine only
+  the bytes before the first record (decompressed as a stream), never the
+  body; the record itself is still read from the whole file, as before. `REQUIRED_ABI` is now `0.3`; the engine pin names the
+  released `core-v0.3.0` (see above).
+
+- Engine mode (`BIOHEADERS_ENGINE=rust`, opt-in): `bioheaders strip` and
+  `verify-links` (and the `fhr-*-strip` commands) now run through the
+  `fair-bioheaders-tools` engine's ABI 0.2 exports `Engine.strip` and
+  `Engine.verify_parent_links` (FAIR-bioHeaders-Tools#214, W1 slice D). Output,
+  exit statuses and error messages are unchanged: an engine rejection or I/O
+  error replays the Python reader for its message, and a parent the engine
+  could not check gets the Python reader's reason. `strip` output keeps the
+  toolkit's all-or-nothing writer and BGZF for `.gz`/`.bgz` paths. These runs
+  keep the Python path and give exactly its result:
+  - `strip` from stdin;
+  - `verify-links` from stdin or with a non-regular input;
+  - `verify-links` with an input the toolkit cannot read (the Python path's
+    error text and header-type label);
+  - `verify-links` runs over 256 MiB in total on disk (the engine holds its
+    inputs in memory, at about four times their size). Set
+    `BIOHEADERS_ENGINE_LINKS_LIMIT` (bytes) to change the limit;
+  - `verify-links` with more than 4096 parents, or a parent file name over
+    4096 UTF-8 bytes or not decodable (the engine's parent-set limits);
+  - a target recording a `genomeReference` (D-08);
+  - a parent typed FHR only by the legacy `/fhr.json` URL (Tools#215);
+  - a target whose only engine errors are header-family (R17) errors, which
+    `verify-links` has never checked (`verify` does). Whether it should is
+    an open decision, recorded on FAIR-bioHeaders-Tools#214.
+
+  Each fallback is written to `BIOHEADERS_ENGINE_TRACE` as a `fallback`
+  event with its reason (`stdin`, `non-regular`, `unreadable`, `size-limit`,
+  `parent-limit`, `label-limit`, `d08`, `legacy-fhr-json`, `r17-only`).
+  Divergences stay `python-accepted` events, and the `Engine mode` workflow
+  now fails only on those (`scripts/check_engine_trace.py`). The Python
+  backend stays the default. `REQUIRED_ABI` is now `0.2`, so engine mode needs
+  `fair-bioheaders-tools` 0.2.0 or the pinned Tools commit, and refuses an
+  ABI 0.1 engine (PyPI `fair-bioheaders-tools` 0.1.0). The engine pin moves
+  to the released `core-v0.2.0` (`4fab39a`; `fair-bioheaders-tools` 0.2.0 on
+  PyPI, ABI 0.2).
+
+- CI: the new `Engine mode` workflow builds the `fair-bioheaders-tools` engine
+  from the FAIR-bioHeaders-Tools commit pinned in `.github/engine-pin.json` and
+  runs the suite with `BIOHEADERS_ENGINE=rust`; `FHR_REQUIRE_ENGINE=1` makes an
+  absent engine fail instead of reporting NOT_RUN. The toolkit still declares
+  no dependency on the engine. `scripts/check_engine_pin.py` checks the
+  installed toolkit and engine (outside the checkout) against the pin.
+  The pin now follows the released `core-v0.1.0` (`fair-bioheaders-tools`
+  0.1.0 on PyPI).
+
+- NPP reports hash and scan a single private disk-backed capture, fail initial
+  identity errors and observed source changes, classify genome references with
+  the verifier's comparator, and retain completed layers on subprocess launch
+  failures. Merge current JATS rendering without dropping link classifications.
+
+- NPP identity guards compare DOI case/prefix/resolver spellings using the
+  existing assembly-export resolver parser, without rewriting supplied values.
+  Equivalent article DOIs no longer bypass collision checks or create a false
+  scholarly-article conflict.
+
+- NPP review hardening: require full-string safe-link matches, preserve XML
+  text/attribute whitespace through character references, and load context YAML
+  through the toolkit’s bounded parser. Regression tests cover the earlier
+  provenance, context, XML, link and output-failure review fixes.
+
+- NPP human reports include projection outcome, blocking issues and artifact
+  scope with terminal escaping. Attempted projections no longer appear in
+  `not_run`, whether they pass or are blocked (FAIR-bioHeaders-Tools#221).
+
+- NPP projection now refuses unstable reports and changed input revisions; a
+  disk-spooled physical snapshot is hash/size-bound to the report and rescanned
+  for its logical checksum before rendering the captured header (FAIR-bioHeaders-Tools#221).
+
+- NPP JATS projection: render L50/L90 and scaffold L50/L90 as counts, without
+  incorrect bp labels. Preserve historical fixture/provenance bytes and record
+  the four-row correction explicitly in parity checks (FAIR-bioHeaders-Tools#221).
+
+- Opt-in Rust engine backend (Project 14 Phase 1; carried from
+  FAIR-bioHeaders-Tools#217, specs/006-rust-core-read-verify there):
+  `bioheaders/_engine.py` routes the Phase 1 read/validate/verify paths through
+  the separate `fair-bioheaders-tools` engine distribution when it is selected
+  with `BIOHEADERS_ENGINE=rust` or `bioheaders.set_engine("rust")`. The default
+  stays the pure-Python reader and no public name changes. The engine is built
+  in FAIR-bioHeaders-Tools and is not yet published, so this repository's CI
+  runs the default mode only; the engine-mode tests skip with a NOT_RUN reason
+  when the engine is not installed. No schema change.
+
 ## 0.14.0 (2026-11-26)
 
 - Relocation release. The Python toolkit (the `fair-bioheaders` and `fhr`

@@ -68,3 +68,32 @@ the three assessment schemas, whose `$id`s point there (decision 25), and the
 - Tests that read release tags from Git (for example the v0.3.1 examples in
   `tests/fhr1_compat_test.py`) skip here because the tags stayed in Tools; the
   same files are at the commit given for `v0.3.1` in `tag-map.txt`.
+
+## Post-import sync 1 (Tools `c7abb735..b8e7ca98`)
+
+After the import, eight more commits landed on FAIR-bioHeaders-Tools `main`
+(Tools#217–#224), six of which changed Python-toolkit paths. They were carried
+here as a filtered patch series on 2026-11-28, so that the NPP report, JATS,
+HTML preview and offline JATS 1.4 work (Tools#219, #221–#224, for Tools#169) and
+the opt-in Rust engine adapter `bioheaders/_engine.py` (Tools#217) are not lost.
+
+| Item | Value |
+| --- | --- |
+| Source range | Tools `c7abb7358bbe09796051caa663000cd43bd605f6..b8e7ca9826c4ca1de55661b78d20cad0acb5695b` (8 squash-merged commits) |
+| Path list | [`python-paths-sync1.txt`](python-paths-sync1.txt): `python-paths.txt` plus section 9 (`tests/data/` and five new test modules, which section 3's per-file `tests/` entries do not match) |
+| Command | on a fresh `git clone --mirror`: `git filter-repo --paths-from-file python-paths-sync1.txt --refs main`, then `git filter-repo --path specs/006-rust-core-read-verify/ --invert-paths --refs main --force` (the Rust-core design record stays in Tools) |
+| Check | the filtered cut is again `bfd73ddc` and the 390 earlier commit-map rows are unchanged, so the filtered commits sit on this repository's import head; reproduced from a second fresh mirror with a byte-identical commit map |
+| Carry | the filtered commits were cherry-picked onto `main` (authors and author dates kept; each message gains a `Carried from FAIR-bioHeaders/FAIR-bioHeaders-Tools@<sha>` note). Of the 70 source paths actually changed by #8, 64 have the same blob ID as Tools `b8e7ca98`. The six intentional adaptations are `CHANGELOG.md`, `AGENTS.md`, `bioheaders/__init__.py`, `pyproject.toml`, `docs/CAPABILITY-MATRIX.md` (the recorded 0.14.0 version/URL lines), and `tests/engine_backend_test.py` (the `ENGINE_NOT_RUN`/`require_engine()` adaptation). `.gitignore` was the 71st classified source path but was deliberately not changed, so it is not one of the 70 carried changes. |
+| Historical #8 accounting (clarified 2026-11-29) | Tools `c7abb735..b8e7ca98` changed 155 paths: 71 classified for carry + 84 Tools-only. The 71 comprised the 70 source paths actually changed by #8 plus `.gitignore`, whose Rust-only delta was deliberately dropped. #8 changed 73 files: those 70 source paths plus three relocation-document changes (`README.md` modified; `commit-map-sync1.txt` and `python-paths-sync1.txt` added). These are historical #8 diff counts, not current repository totals. |
+| Commit map | [`commit-map-sync1.txt`](commit-map-sync1.txt): Tools commit → filtered commit → commit here, with the disposition of each. `commit-map.txt` is the import record and is not changed |
+
+Not carried: Tools#218 (Galaxy only) and Tools#220 (AGENTS.md licensing text,
+adapted separately here by #6). Stayed in Tools: `crates/`, `fuzz/`, the Cargo
+files, `deny.toml`, `rust-toolchain.toml`, `rust.yml`, `engine-python.yml` and
+`specs/006-rust-core-read-verify/`.
+
+The commit IDs in the third column hold only if the sync PR is merged with a
+merge commit (not squashed or rebased). Later syncs append the same way: a new
+`python-paths-syncN.txt` and `commit-map-syncN.txt` for the next range. From
+this sync on, Python-toolkit changes go to this repository directly, and
+a check proposed in FAIR-bioHeaders-Tools#226 flags Tools PRs that change these paths there.

@@ -1,4 +1,4 @@
-# FAIR-bioHeaders Tools
+# FAIR-bioHeaders Tools Python
 
 [![Tests](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/workflows/pytest.yaml/badge.svg?branch=main)](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/workflows/pytest.yaml)
 [![Specification DOI](https://img.shields.io/badge/Specification_DOI-10.5281%2Fzenodo.6762549-blue)](https://doi.org/10.5281/zenodo.6762549)
@@ -67,7 +67,7 @@ For a published release:
 python -m pip install fair-bioheaders==0.13.1
 ```
 
-For this checkout and its development checks (Python 3.9 or later):
+For this checkout and its development checks (Python 3.10 or later):
 
 ```bash
 python -m pip install poetry

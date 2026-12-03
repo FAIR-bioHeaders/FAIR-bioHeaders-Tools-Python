@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import errno
 import hashlib
 import os
 import re
@@ -17,6 +18,7 @@ from datetime import date
 from functools import partial
 from itertools import chain
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 from jsonschema.exceptions import ValidationError
@@ -29,6 +31,7 @@ from . import (
     MAX_METADATA_BYTES,
     NonFiniteValueError,
     __version__,
+    _engine,
     cross_check,
     extensions,
     fhgm,
@@ -310,14 +313,24 @@ def read_metadata(path, content=None, format_name=None, ignore_unknown_terms=Fal
     return data
 
 
-def write_metadata(data, path, format_name=None, **options):
-    format_name = format_name or file_format(path)
+def metadata_text(data, format_name, **options):
+    """``data`` written in ``format_name`` as ``convert`` writes it."""
     content = getattr(data, "output_" + format_name)(**options)
     if format_name == "gff3":
         # A GFF3 file must begin with ##gff-version 3, and its FHR header lines
         # must follow it (docs/FHGFF3.md G1). output_gff3 writes only the header,
         # so convert adds the version line that combine puts before it.
         content = GFF3_VERSION.decode("ascii") + "\n" + content
+    return content
+
+
+def write_metadata(data, path, format_name=None, **options):
+    format_name = format_name or file_format(path)
+    write_text(metadata_text(data, format_name, **options), path)
+
+
+def write_text(content, path):
+    """Write metadata text ``content`` to ``path`` as ``write_metadata`` does."""
     if path == STANDARD_STREAM or is_compressed_path(path):
         write_to(path, lambda output: output.write(content.encode("utf-8")))
     else:
@@ -351,8 +364,35 @@ def write_output(path, write, mode="wb", **options):
     A temporary file in the destination directory receives the output and only
     replaces the destination once ``write`` has succeeded, so a failure never
     leaves partial output. Existing non-regular files such as ``/dev/null`` are
-    written directly.
+    written directly, and so are descriptor paths (``/dev/stdout``,
+    ``/dev/stderr``, ``/dev/fd/N``, ``/proc/self/fd/N``), through a duplicate
+    of the descriptor even when it is a redirected regular file; these two
+    are not all-or-nothing (a failure can leave partial output).
     """
+    number = _descriptor_number(path)
+    if number is not None:
+        # /dev/stdout, /dev/fd/N, /proc/self/fd/N: write through a duplicate
+        # of the descriptor, in place (a pipe has no real path to resolve, and
+        # a redirected file must keep what it already holds, for > and >>).
+        # Written in place: not all-or-nothing (a failure part-way leaves
+        # the bytes already written, as for any stream).
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None and not getattr(stream, "closed", False):
+                try:
+                    stream.flush()
+                except (OSError, ValueError):
+                    pass
+        try:
+            descriptor = os.dup(number)
+        except (OSError, OverflowError) as error:
+            raise OSError(
+                getattr(error, "errno", None) or errno.EBADF,
+                f"cannot write to {os.fspath(path)}: "
+                f"{getattr(error, 'strerror', None) or error}",
+            ) from None
+        with os.fdopen(descriptor, mode, **options) as output:
+            write(output)
+        return
     target = os.path.realpath(path)
     try:
         status = os.stat(target)
@@ -387,12 +427,42 @@ def write_output(path, write, mode="wb", **options):
         raise
 
 
+def _descriptor_number(path):
+    """The descriptor ``path`` names on POSIX systems (``/dev/stdout`` 1,
+    ``/dev/stderr`` 2, ``/dev/fd/N``, ``/proc/self/fd/N``), else None."""
+    if os.name == "nt":
+        return None
+    text = os.fspath(path)
+    if text in ("/dev/stdout", "/dev/stderr"):
+        return 1 if text == "/dev/stdout" else 2
+    for prefix in ("/dev/fd/", "/proc/self/fd/"):
+        rest = text[len(prefix) :]
+        if text.startswith(prefix) and rest.isascii() and rest.isdigit():
+            return int(rest)
+    return None
+
+
 def _output_is_input(output, inputs):
     if output == STANDARD_STREAM:
         return False
     output = Path(output)
     inputs = [Path(path) for path in inputs if path != STANDARD_STREAM]
     if any(output.resolve() == path.resolve() for path in inputs):
+        return True
+    # case-folded realpath aliasing: on case-insensitive filesystems two
+    # ABSENT destinations (Preview.xml / preview.xml) are the SAME future
+    # file and resolve() cannot know that; over-rejecting case-variants on
+    # case-sensitive systems is the safe bias (review #224 High)
+    # casefold ALONE still misses Unicode-equivalent spellings (composed e+
+    # acute vs e+combining) that APFS resolves to one file: normalize to a
+    # common form as well (review #224 closing round, High)
+    import unicodedata
+
+    def _folded(text):
+        return unicodedata.normalize("NFD", os.path.realpath(str(text)).casefold())
+
+    folded = _folded(output)
+    if any(folded == _folded(path) for path in inputs):
         return True
     return output.exists() and any(
         output.samefile(path) for path in inputs if path.exists()
@@ -997,7 +1067,85 @@ def _convert(args):
                     f"missing: {', '.join(missing)}",
                     file=sys.stderr,
                 )
+    if _engine.active():
+        reason = _convert_engine_reason(
+            args.input, input_format, output_format, args.output
+        )
+        if reason is None:
+            return _convert_engine(args, data, input_format, output_format)
+        _engine.trace_fallback("convert", reason)
     write_metadata(data, args.output, output_format, **options)
+
+
+def _engine_input_reason(path):
+    """Why the engine cannot read ``path`` by name (None when it can): standard
+    input, and descriptors or files that are not regular (already read once)."""
+    if path == STANDARD_STREAM:
+        return "stdin"
+    try:
+        regular = stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return "unreadable"
+    if _stream_path(path) or not regular:
+        return "non-regular"
+    return None
+
+
+def _convert_engine_reason(path, input_format, output_format, output):
+    """Why ``convert`` keeps the Python writer in engine mode (None: it does
+    not). The engine writes the JSON, YAML and FASTA/GFA/GFF3 header forms
+    from a regular file of at most CONVERT_BUFFER_LIMIT bytes."""
+    if input_format not in _engine.FORMS or output_format not in _engine.FORMS:
+        return "form"
+    reason = _engine_input_reason(path)
+    if reason is not None:
+        return reason
+    if output != STANDARD_STREAM and is_compressed_path(output):
+        return "bgzf-output"
+    if (
+        input_format in ("yaml", "json")
+        and os.path.getsize(path) > _engine.CONVERT_BUFFER_LIMIT
+    ):
+        return "size-limit"
+    return None
+
+
+def _convert_input(path, input_format):
+    """The bytes ``convert`` hands the engine: a metadata file whole, or only
+    the leading header block of a FASTA/GFA/GFF3 file (every byte before its
+    first record, decompressed), read as a stream that stops there. The
+    record was already read from the whole file, so the body is never
+    needed. None when that is over CONVERT_BUFFER_LIMIT."""
+    if input_format in ("yaml", "json"):
+        with open(path, "rb") as stream:
+            return stream.read()
+    lead = bytearray()
+    with open_input(path) as stream:
+        for part, data in _parts(read_chunks(stream), input_format):
+            if part is END:
+                break
+            lead += data
+            if len(lead) > _engine.CONVERT_BUFFER_LIMIT:
+                return None
+    return bytes(lead)
+
+
+def _convert_engine(args, data, input_format, output_format):
+    """``convert``'s output with the opt-in Rust engine (Project 14, Tools#214
+    W2 slice D): the record was read and validated as in the Python path
+    (through the engine hooks); the engine writes its text, which the
+    toolkit's writer stores as ``write_metadata`` does."""
+    source = _convert_input(args.input, input_format)
+    if source is None:
+        _engine.trace_fallback("convert", "size-limit")
+        return write_text(metadata_text(data, output_format), args.output)
+    content = _engine.convert(
+        source,
+        input_format,
+        output_format,
+        lambda: metadata_text(data, output_format),
+    )
+    write_text(content, args.output)
 
 
 def _validate_arguments(args_parser):
@@ -1143,6 +1291,11 @@ def _combine_from(args, kind, sequence):
         note_header_type(data.header_type())
     _warn_schema(data)
     validate_header_family(data, kind)
+    if _engine.active():
+        reason = _combine_engine_reason(args.metadata, sequence, output)
+        if reason is None:
+            return _combine_engine(args, kind, sequence, data, output)
+        _engine.trace_fallback("combine", reason)
     if sequence != STANDARD_STREAM:
         # Hash the stripped sequence, then read it again to write it.
         lead, rest = split_lead(_stripped(sequence, kind), kind)
@@ -1179,6 +1332,84 @@ def _combine_from(args, kind, sequence):
         write_to(output, write)
 
 
+def _combine_engine_reason(metadata, sequence, output):
+    """Why ``combine`` keeps the Python path in engine mode (None: it does
+    not). The engine reads both inputs by name (the sequence twice) and
+    writes plain output."""
+    if sequence == STANDARD_STREAM:
+        return "stdin"
+    if file_format(metadata) not in _engine.FORMS:
+        return "form"
+    reason = _engine_input_reason(metadata)
+    if reason is not None:
+        return reason
+    if output != STANDARD_STREAM and is_compressed_path(output):
+        return "bgzf-output"
+    return None
+
+
+def _combine_engine(args, kind, sequence, data, output):
+    """``combine`` of a regular-file sequence with the opt-in Rust engine
+    (Project 14, Tools#214 W2 slice D): the engine stamps the checksum,
+    validates the stamped record and streams the combined file into
+    ``write_to``'s file object, so the output keeps the Python writer's
+    all-or-nothing replacement. The required-value warnings are printed
+    just before the first byte, where the Python path prints them. A
+    rejection replays the Python path for its exception."""
+
+    def python_header():
+        lead, rest = split_lead(_stripped(sequence, kind), kind)
+        return lead, combined_header(data, rest, kind, lead)
+
+    opened = []
+
+    def combine_into(stream):
+        return _engine.combine(
+            args.metadata,
+            file_format(args.metadata),
+            sequence,
+            kind,
+            stream,
+            lambda: _warn_required_values(data),
+            python_header,
+        )
+
+    def write(stream):
+        opened.append(True)
+        header = combine_into(stream)
+        if header is not None:  # an engine limit: write the Python way
+            _warn_required_values(data)
+            lead, rest = split_lead(_stripped(sequence, kind), kind)
+            stream.write(lead)
+            stream.write(header[1])
+            stream.writelines(rest)
+
+    try:
+        write_to(output, write)
+    except OSError:
+        if not opened:
+            # The output could not be created. The Python path stamps the
+            # header (raising its errors, then printing the warnings) before
+            # it opens the output, so do the same before reporting it.
+            try:
+                if combine_into(_HeaderStamped()) is not None:
+                    _warn_required_values(data)
+            except _HeaderStamped.Ready:
+                pass
+        raise
+
+
+class _HeaderStamped:
+    """An output whose first write stops ``combine``: the header has been
+    stamped and validated (and the warnings printed) by then."""
+
+    class Ready(Exception):
+        pass
+
+    def write(self, data):
+        raise self.Ready()
+
+
 def _strip_arguments(args_parser):
     args_parser.add_argument("input", help="input file, or - for stdin")
     args_parser.add_argument(
@@ -1192,10 +1423,32 @@ def _strip(args, kind):
         _drain(_stripped(args.input, kind))  # Report input errors first.
         raise ValueError("Output must differ from the input file")
     with _rereadable(args.input) as source:
+        if _engine.active():
+            if source != STANDARD_STREAM:
+                return _strip_engine(source, kind, output)
+            _engine.trace_fallback("strip", "stdin")
         if output == STANDARD_STREAM and source != STANDARD_STREAM:
             # Find input errors before writing anything to stdout.
             _drain(_stripped(source, kind))
         write_to(output, lambda stream: stream.writelines(_stripped(source, kind)))
+
+
+def _strip_engine(source, kind, output):
+    """``strip`` of a regular file with the opt-in Rust engine (Project 14,
+    Tools#214 W1 slice D): the engine finds and removes the header block and
+    streams the payload into ``write_to``'s file object, so the output keeps
+    the Python writer's all-or-nothing replacement and BGZF for ``.gz`` and
+    ``.bgz`` paths. A rejection or an I/O error replays the Python reader for
+    its message."""
+
+    def replay():
+        _drain(_stripped(source, kind))
+
+    if output == STANDARD_STREAM:
+        # Find input errors before writing anything to stdout (a first pass in
+        # the engine, path to the null device, without the GIL).
+        _engine.strip(source, kind, os.devnull, replay)
+    write_to(output, lambda stream: _engine.strip(source, kind, stream, replay))
 
 
 def _verify_arguments(args_parser):
@@ -1228,6 +1481,30 @@ def _verify(args, kind):
     # than reading without limit.
     _fhgm_gate(args, kind)
     lane = fhgm.draft_support_enabled() and kind == "gff3"
+    if _engine.active() and not lane:
+        return _verify_engine(args, kind)
+    return _verify_python(args, kind, lane)
+
+
+def _verify_engine(args, kind):
+    """``verify`` with the opt-in Rust engine (Project 14): the engine scans,
+    parses, validates and checks the checksum; the advisory warnings and the
+    output are the Python reader's."""
+    metadata, engine_warnings = _engine.verify(
+        args.input, kind, open_input, lambda: _verify_python(args, kind, False)
+    )
+    data = fhr()
+    data.__dict__.update(metadata)
+    note_header_type(data.header_type())
+    _warn_schema(data)
+    _warn_required_values(data)
+    for warning in engine_warnings:
+        print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
+    print("Checksum verified.")
+    return None
+
+
+def _verify_python(args, kind, lane):
     sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES) if lane else None
     with open_input(args.input) as stream:
         scan = SequenceScan(
@@ -1579,9 +1856,7 @@ def _metadata(args):
     typed_metadata.check_record(typed_metadata.build_record(args))
     vital_stats = None
     if args.stats_from is not None:
-        vital_stats, warnings = typed_metadata.fasta_stats(
-            _stripped(args.stats_from, "fasta")
-        )
+        vital_stats, warnings = _vital_stats(args.stats_from)
         for warning in warnings:
             print(f"FHR: warning: {warning}", file=sys.stderr)
     record = typed_metadata.build_record(args, vital_stats)
@@ -1600,6 +1875,24 @@ def _metadata(args):
         )
     content = typed_metadata.render(record, output_format).encode("utf-8")
     write_to(args.output, lambda output: output.write(content))
+
+
+def _vital_stats(path):
+    """``(vitalStats, warnings)`` of the ``--stats-from`` FASTA: with the
+    opt-in Rust engine (Tools#214 W2 slice D) read by name in the engine,
+    else (and for standard input) by the Python path."""
+
+    def python():
+        return typed_metadata.fasta_stats(_stripped(path, "fasta"))
+
+    if _engine.active():
+        # Only a regular file: on a failure the Python path is replayed, and a
+        # FIFO, pipe or process substitution cannot be read again.
+        reason = _engine_input_reason(path)
+        if reason is None:
+            return _engine.vital_stats(path, python)
+        _engine.trace_fallback("metadata", reason)
+    return python()
 
 
 IDENTITY_NOTICE = (
@@ -1694,6 +1987,18 @@ def genome_reference_result(reference, parents):
 
 def _verify_links(args, kind):
     """Compare recorded derivedFrom parents with files; never write anything."""
+    if _engine.active():
+        result = _verify_links_engine(args, kind)
+        if result is not None:
+            return result
+    data, scan = _links_target(args, kind)
+    parents = [(path,) + _parent(path) for path in args.parents]
+    warnings = directive_warnings(data, scan, kind)
+    return _links_report(args, data, parents, warnings)
+
+
+def _links_target(args, kind):
+    """Read, validate and checksum the ``verify-links`` target (Python)."""
     with open_input(args.input) as stream:
         scan = SequenceScan(read_chunks(stream), kind)
     data = fhr()
@@ -1703,7 +2008,154 @@ def _verify_links(args, kind):
     data.fhr_validate()
     if data.checksum != scan.checksum():
         raise ValueError("Checksum verification failed")
-    parents = [(path,) + _parent(path) for path in args.parents]
+    return data, scan
+
+
+def _legacy_fhr_schema(schema):
+    """Whether only the legacy ``/fhr.json`` rule types ``schema`` as FHR."""
+    return (
+        selection.parse(schema) is None
+        and isinstance(schema, str)
+        and schema.endswith("/fhr.json")
+    )
+
+
+def _verify_links_engine(args, kind):
+    """``verify-links`` with the opt-in Rust engine (Project 14, Tools#214 W1
+    slice D): the engine verifies the target and decides every ``derivedFrom``
+    claim from the parents' recomputed checksums; the output is the Python
+    path's, line for line. Returns None, before printing anything, for the
+    runs the engine does not cover, which take the Python path (each recorded
+    as a ``fallback`` trace event with the reason in brackets): stdin
+    (``stdin``) or a non-regular input (``non-regular``), an input that cannot
+    be read (``unreadable``; the Python path then fails with its own error
+    text), more data than ``LINKS_BUFFER_LIMIT`` (``size-limit``), more than
+    ``LINKS_PARENT_LIMIT`` parents (``parent-limit``), labels the engine
+    cannot carry (``label-limit``), a target recording a ``genomeReference``
+    (``d08``), a target whose only engine errors are header-family (R17)
+    errors, which ``verify-links`` does not check (``r17-only``), and a parent
+    typed FHR only by the legacy ``/fhr.json`` rule (``legacy-fhr-json``,
+    Tools#215)."""
+    reason = _links_engine_guard(args)
+    if reason is not None:
+        _engine.trace_fallback("verify-links", reason)
+        return None
+    supported = []  # (index into args.parents, path, container)
+    for index, path in enumerate(args.parents):
+        parent_kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
+        if parent_kind in SEQUENCE_KINDS:
+            supported.append((index, path, parent_kind))
+    try:
+        target = Path(args.input).read_bytes()
+        buffers = [
+            (path, Path(path).read_bytes(), container)
+            for _, path, container in supported
+        ]
+    except OSError:
+        # The Python path raises its own error, with the target's type label.
+        _engine.trace_fallback("verify-links", "unreadable")
+        return None
+    report = _engine.verify_parent_links(
+        target, kind, buffers, args.require_all, lambda: _links_target(args, kind)
+    )
+    del target, buffers
+    reason = _links_engine_scope(report)
+    if reason is not None:
+        _engine.trace_fallback("verify-links", reason)
+        return None
+    metadata = report.target.metadata or {}
+    entries = metadata.get("derivedFrom") or []
+    if len(report.claims) != len(entries):
+        return None  # not reachable for a valid target: every entry is a claim
+    data = fhr()
+    data.__dict__.update(metadata)
+    note_header_type(data.header_type())
+    _warn_schema(data)
+    # The Python path's per-parent tuples, from the engine's rows:
+    # (path, checksum, header type, reason, metadata). Unsupported file types
+    # never reach the engine, as the Python path never reads them.
+    parents = [
+        (path, None, None, "unsupported file type", None) for path in args.parents
+    ]
+    for (index, path, _), row in zip(supported, report.parents):
+        checksum = row.report.checksum
+        computed = checksum.computed if checksum is not None else None
+        if row.disposition == "unchecked" or computed is None:
+            parents[index] = (path,) + _unchecked_parent(path, row)
+        else:
+            parents[index] = (path, computed, None, None, None)
+    claims = [
+        (claim.verdict, [supported[i][0] for i in claim.parents])
+        for claim in report.claims
+    ]
+    warnings = [
+        d.message
+        for d in report.target.warnings()
+        if d.code == "FHGFF3.directive-mismatch"
+    ]
+    return _links_report(args, data, parents, warnings, claims)
+
+
+def _links_engine_guard(args):
+    """The fallback reason for a ``verify-links`` run the engine cannot take
+    before reading anything, or None."""
+    paths = [args.input] + list(args.parents)
+    if STANDARD_STREAM in paths:
+        return "stdin"
+    if not all(os.path.isfile(path) for path in paths):
+        return "non-regular"
+    if len(args.parents) > _engine.LINKS_PARENT_LIMIT:
+        return "parent-limit"
+    for path in args.parents:
+        try:
+            if len(path.encode("utf-8")) > _engine.LINKS_LABEL_LIMIT:
+                return "label-limit"
+        except UnicodeEncodeError:  # an undecodable file name (surrogates)
+            return "label-limit"
+    try:
+        size = sum(os.path.getsize(path) for path in paths)
+    except OSError:
+        return "unreadable"
+    if size > _engine.LINKS_BUFFER_LIMIT:
+        return "size-limit"
+    return None
+
+
+def _links_engine_scope(report):
+    """The fallback reason for an engine ``verify-links`` report whose run the
+    engine does not cover, or None."""
+    if report is None:  # a header-family error only: not a verify-links rule
+        return "r17-only"
+    if (report.target.metadata or {}).get("genomeReference"):
+        return "d08"
+    for row in report.parents:
+        if _legacy_fhr_schema((row.report.metadata or {}).get("schema")):
+            return "legacy-fhr-json"
+    return None
+
+
+def _unchecked_parent(path, row):
+    """The Python path's ``_parent`` tuple tail for a parent the engine could
+    not check, with the Python reader's reason. Where the Python reader does
+    compute a checksum, the engine's reason stands and the divergence is
+    traced (``BIOHEADERS_ENGINE_TRACE``)."""
+    computed, _, reason, _ = _parent(path)
+    if computed is None:
+        return None, None, reason, None
+    diagnostic = row.report.first_error() or SimpleNamespace(
+        code=row.code, rule=None, message=row.message
+    )
+    _engine._trace("python-accepted", diagnostic)
+    return None, None, row.message or row.code, None
+
+
+def _links_report(args, data, parents, warnings, claims=None):
+    """Print the ``verify-links`` report and return its exit status.
+
+    ``parents`` are ``(path, checksum, header type, reason, metadata)`` tuples
+    (checksum None when none could be computed). ``claims``, from the engine,
+    gives each ``derivedFrom`` entry's verdict and parent indices; without it
+    the entries are compared here (the Python path)."""
     entries = data.__dict__.get("derivedFrom") or []
     reference = data.__dict__.get("genomeReference")
     used, explained = set(), set()
@@ -1712,14 +2164,22 @@ def _verify_links(args, kind):
         print("no parent files recorded")
     for index, entry in enumerate(entries):
         label = f"derivedFrom[{index}] {entry['headerType']} {entry['relationship']}"
-        matches = [p for p in parents if p[1] is not None and p[1] == entry["checksum"]]
+        if claims is None:
+            matches = [
+                p for p in parents if p[1] is not None and p[1] == entry["checksum"]
+            ]
+            same_type = [
+                p for p in parents if p[1] is not None and p[2] == entry["headerType"]
+            ]
+        else:
+            verdict, indices = claims[index]
+            chosen = [parents[i] for i in sorted(indices)]
+            matches = chosen if verdict == "checked-pass" else []
+            same_type = chosen if verdict == "checked-fail" else []
         if matches:
             used.update(p[0] for p in matches)
             print(f"{label}: matched ({', '.join(p[0] for p in matches)})")
             continue
-        same_type = [
-            p for p in parents if p[1] is not None and p[2] == entry["headerType"]
-        ]
         if same_type:
             mismatch = True
             detail = "; ".join(f"{p[0]} has checksum {p[1]}" for p in same_type)
@@ -1744,7 +2204,7 @@ def _verify_links(args, kind):
             print(f"{path}: not a recorded parent")
         elif computed is None and path not in explained:
             print(f"{path}: not checked ({reason})")
-    for warning in directive_warnings(data, scan, kind):
+    for warning in warnings:
         print(f"warning: {warning}")
     print(ANNOTATION_NOTICE if data.header_type() == "FHGFF3" else IDENTITY_NOTICE)
     if mismatch or (args.require_all and unchecked):
@@ -2195,6 +2655,322 @@ def _export_dcmi(args):
     return 0 if report["status"] == "exported" else 1
 
 
+def _npp_arguments(parser):
+    parser.add_argument(
+        "input",
+        help="FASTA, GFA or GFF3 file to verify (its exact bytes are bound into "
+        "the report)",
+    )
+    parser.add_argument(
+        "--parent",
+        dest="parents",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="candidate parent file for the header's recorded parents; repeat "
+        "per candidate. With no candidate the parent-link layer reports not-run",
+    )
+    parser.add_argument(
+        "--no-require-all",
+        action="store_true",
+        help="do not treat a recorded parent that could not be checked as a "
+        "failure (default: require-all, mirroring verify-links)",
+    )
+    parser.add_argument(
+        "--text",
+        action="store_true",
+        help="render a human-readable summary instead of the JSON report",
+    )
+    parser.add_argument(
+        "--html-out",
+        metavar="FILE",
+        help="write the FHR HTML microdata preview (the same rendering as "
+        "bioheaders convert); the html_preview layer reports its own outcome "
+        "and never overrides the verification layers",
+    )
+    parser.add_argument(
+        "--context",
+        metavar="FILE",
+        help="publication context YAML for the JATS projection layer (validated "
+        "against the accepted slice's context contract; the projection is a "
+        "separate outcome and never overrides integrity or schema results)",
+    )
+    parser.add_argument(
+        "--jats-out",
+        metavar="FILE",
+        help="where to write the JATS table fragment (required with --context)",
+    )
+
+
+def _npp_projection(args, report):
+    """Add the SEPARATE projection layer; never touches schema/integrity results.
+
+    Prerequisites enforced here, not assumed: a fragment is only produced over
+    a record whose schema AND integrity layers passed, with the digest taken
+    from the verified recomputation. Identity guards from the accepted slice
+    (agency pinned, no DOI conflation, declared-vs-verified checksum) can only
+    BLOCK the projection; blocked states are explicit outcomes. The artifact is
+    an offline deliverable: no registration, no deposit, no publication.
+    """
+    import hashlib
+
+    from . import npp_jats
+
+    # An attempted projection is an executed layer, including when blocked.
+    report["not_run"].pop("jats_projection", None)
+    integrity = report["layers"]["integrity"]
+    schema = report["layers"]["schema"]
+    if (
+        schema["outcome"] != "valid"
+        or integrity["outcome"] != "pass"
+        or report["input"].get("stable_during_report") is not True
+    ):
+        report["layers"]["projection"] = {
+            "outcome": "blocked",
+            "issues": [
+                "PREREQUISITE: schema and integrity must pass and the input must "
+                "be stable during verification before any projection is claimed"
+            ],
+        }
+    else:
+        try:
+            with Path(args.context).open("rb") as context_input:
+                context_bytes = context_input.read(MAX_METADATA_BYTES + 1)
+            if len(context_bytes) > MAX_METADATA_BYTES:
+                raise ValueError("publication context exceeds metadata size limit")
+            context = load_yaml(context_bytes.decode("utf-8"))
+        except Exception as error:
+            report["layers"]["projection"] = {
+                "outcome": "blocked",
+                "issues": [f"CONTEXT_UNREADABLE: {type(error).__name__}: {error}"],
+            }
+        else:
+            fragment, issues = npp_jats.project_file(
+                args.input,
+                context,
+                integrity["recomputed_sha512_256"],
+                expected_physical_sha256=report["input"]["sha256_physical"],
+                expected_physical_bytes=report["input"]["bytes"],
+            )
+            if issues:
+                report["layers"]["projection"] = {
+                    "outcome": "blocked",
+                    "issues": issues,
+                }
+            else:
+                out = Path(args.jats_out)
+                try:
+                    write_output(
+                        out,
+                        lambda output: output.write(fragment),
+                        "w",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                except OSError as error:
+                    report["layers"]["projection"] = {
+                        "outcome": "blocked",
+                        "issues": [
+                            f"OUTPUT_UNWRITABLE: {type(error).__name__}: {error}"
+                        ],
+                    }
+                    report["outcome"] = "fail"
+                    return
+                report["layers"]["projection"] = {
+                    "outcome": "pass",
+                    "artifact": str(out),
+                    "artifact_sha256": hashlib.sha256(
+                        fragment.encode("utf-8")
+                    ).hexdigest(),
+                    "disclaimer": (
+                        "offline artifact only: not registration, deposit, publication, "
+                        "JATS-schema validation or production compatibility"
+                    ),
+                }
+    if report["layers"]["projection"]["outcome"] != "pass":
+        report["outcome"] = "fail"
+
+
+def _npp_html_preview(args, report):
+    """HTML microdata preview as its own independent layer (PR-C).
+
+    Reuses the SUPPORTED convert path (FHR microdata binding, docs/MICRODATA.md);
+    a preview is a rendering, not a verification: its outcome can neither raise
+    nor soften schema/integrity/parent results. FHGFF3/FHT microdata stay
+    experimental/refused per the matrix - this layer targets FHR, the accepted
+    slice's source type.
+    """
+    import hashlib
+    import subprocess
+
+    schema = report["layers"]["schema"]
+    if schema["outcome"] != "valid" or report["input"].get("header_type") != "FHR":
+        report["layers"]["html_preview"] = {
+            "outcome": "blocked",
+            "reason": "a microdata preview requires a schema-valid FHR record",
+        }
+        report["outcome"] = "fail"
+        return
+    if args.html_out == STANDARD_STREAM:
+        report["layers"]["html_preview"] = {
+            "outcome": "blocked",
+            "reason": "--html-out requires a file path, not stdout",
+        }
+        report["outcome"] = "fail"
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix="bioheaders-npp-html-") as directory:
+            snapshot = Path(directory) / "input"
+            physical = hashlib.sha256()
+            size = 0
+            with Path(args.input).open("rb") as source, snapshot.open("wb") as saved:
+                for chunk in iter(lambda: source.read(1 << 20), b""):
+                    physical.update(chunk)
+                    size += len(chunk)
+                    saved.write(chunk)
+            if (
+                physical.hexdigest() != report["input"]["sha256_physical"]
+                or size != report["input"]["bytes"]
+            ):
+                report["layers"]["html_preview"] = {
+                    "outcome": "blocked",
+                    "reason": (
+                        "preview input differs from the physical revision bound by "
+                        "the verification report"
+                    ),
+                }
+                report["outcome"] = "fail"
+                return
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "bioheaders",
+                    "convert",
+                    "--from",
+                    file_format(args.input),
+                    "--to",
+                    "html",
+                    "--",
+                    str(snapshot),
+                    args.html_out,
+                ],
+                capture_output=True,
+                env=dict(os.environ, PYTHONUTF8="1"),
+            )
+    except OSError as error:
+        report["layers"]["html_preview"] = {
+            "outcome": "fail",
+            "reason": selection.escape_controls(f"{type(error).__name__}: {error}")[
+                :300
+            ],
+        }
+        report["outcome"] = "fail"
+        return
+    if done.returncode == 0 and not Path(args.html_out).is_file():
+        # /dev/null and friends "succeed" without producing an artifact a
+        # venue could consume: a passing preview REQUIRES a regular file
+        # (review #224 Medium)
+        report["layers"]["html_preview"] = {
+            "outcome": "fail",
+            "reason": "converter exited 0 but the destination is not a "
+            "regular file; no artifact to report",
+        }
+        report["outcome"] = "fail"
+        return
+    if done.returncode == 0:
+        try:
+            raw = Path(args.html_out).read_bytes()
+        except OSError as error:
+            report["layers"]["html_preview"] = {
+                "outcome": "fail",
+                "reason": selection.escape_controls(
+                    f"artifact unreadable: {type(error).__name__}: {error}"
+                )[:300],
+            }
+            report["outcome"] = "fail"
+            return
+        report["layers"]["html_preview"] = {
+            "outcome": "pass",
+            "artifact": str(args.html_out),
+            "artifact_sha256": hashlib.sha256(raw).hexdigest(),
+            "disclaimer": (
+                "rendering preview only: microdata carries header values, it "
+                "verifies nothing and publishes nothing"
+            ),
+        }
+    else:
+        err = (done.stderr or b"").decode("utf-8", "replace").strip()
+        report["layers"]["html_preview"] = {
+            "outcome": "fail",
+            "reason": selection.escape_controls(err)[:300],
+        }
+        report["outcome"] = "fail"
+
+
+def _npp(args):
+    """Layered verification report for the adopted NPP slice (prototype)."""
+    import json
+
+    from . import npp_report
+
+    if args.context and not args.jats_out:
+        print("ERROR: --jats-out is required with --context", file=sys.stderr)
+        return 2
+    if args.context and _output_is_input(
+        args.jats_out, [args.input, args.context, *args.parents]
+    ):
+        print("ERROR: --jats-out must differ from all input files", file=sys.stderr)
+        return 2
+    try:
+        report = npp_report.build_report(
+            args.input, args.parents, require_all=not args.no_require_all
+        )
+    except (OSError, ValueError) as error:
+        # the error string embeds the caller-supplied path: escape controls AND
+        # collapse newlines so diagnostics cannot forge extra stderr lines
+        # (review #221/#222 P3: escape_controls preserves LF by design)
+        safe = " ".join(str(error).split())
+        print(f"ERROR: {selection.escape_controls(safe)}", file=sys.stderr)
+        return 1
+    for destination in (args.html_out, args.jats_out):
+        if (
+            destination
+            and destination != STANDARD_STREAM
+            and os.path.exists(destination)
+            and not os.path.isfile(destination)
+        ):
+            # opening a FIFO/socket destination (even through the converter's
+            # own writer) can block forever: reject existing non-regular
+            # destinations BEFORE any child runs (review #224 Medium); the
+            # in-layer is_file check remains as the creation-race fallback
+            print(
+                f"ERROR: output destination {destination!r} is not a regular file",
+                file=sys.stderr,
+            )
+            return 2
+    if getattr(args, "html_out", None):
+        if _output_is_input(
+            args.html_out,
+            [args.input, *args.parents]
+            + ([args.context] if args.context else [])
+            + ([args.jats_out] if args.jats_out else []),
+        ):
+            print(
+                "ERROR: --html-out must differ from all inputs and --jats-out",
+                file=sys.stderr,
+            )
+            return 2
+        _npp_html_preview(args, report)
+    if args.context:
+        _npp_projection(args, report)
+    if args.text:
+        print(npp_report.render_text(report))
+    else:
+        print(json.dumps(report, indent=1, sort_keys=True))
+    return npp_report.outcome_exit_code(report)
+
+
 # FHR (reference genome) commands. Commands for other header types can be added
 # as further subcommands or a separate list without changing these.
 SUBCOMMANDS = (
@@ -2291,6 +3067,21 @@ SUBCOMMANDS = (
         "report. Offline; no deposit, reverse conversion or checksum verification.",
         _dcmi_arguments,
         _export_dcmi,
+    ),
+    Subcommand(
+        "npp",
+        "PROTOTYPE layered verification report for the adopted NPP/Janeway FHR slice",
+        "Bind one file's exact bytes to independently decided layers - schema "
+        "validity, SHA-512/256 integrity, parent-file identity (verify-links exit "
+        "codes, never message text) - with unexecuted checks stated as not-run "
+        "and the accepted mapping slice recorded as provenance. Exit codes: 0 all "
+        "executed layers pass (recorded parents may be unchecked without "
+        "--require-all candidates), 1 a layer failed or the input could not be "
+        "read, 2 usage error. Prototype (FAIR-bioHeaders-Tools#169 PR-A): no JATS "
+        "projection, no registration, no biological certification; production "
+        "Janeway compatibility is an open gate (specification #249, Q3b).",
+        _npp_arguments,
+        _npp,
     ),
 )
 
