@@ -116,8 +116,8 @@ returned only when it is the reference's in full. These fall back, traced:
 - engine limits.
 
 The pin names the released `core-v0.4.0` commit (ABI 0.4). Between releases it may name a
-Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released. `.github/engine-pin.json`
-names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
+Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
+`.github/engine-pin.json` names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,
 `tests/engine_writers_test.py`) skip there with a NOT_RUN

@@ -25,8 +25,7 @@
     second scan of the GFF3.
   - Both backends return the same dict, or raise the same exception
     (`tests/engine_header_report_test.py`).
-  - `REQUIRED_ABI` is now `0.4`. The engine pin names the released
-    `core-v0.4.0` (`23c2ccd`; `fair-bioheaders-tools` 0.4.0 on PyPI).
+  - `REQUIRED_ABI` is now `0.4` (engine pin: see above).
   - Python stays the default.
 - Fixed: `gff3.header_report(path, genome)` with a `PathLike` genome whose
   header records a `seqcol_id` raised `TypeError` (`", ".join` of a path in
