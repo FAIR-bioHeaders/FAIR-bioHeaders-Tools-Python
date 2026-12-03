@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The engine pin moves to the released `core-v0.4.0` (`23c2ccd`;
+  `fair-bioheaders-tools` 0.4.0 on PyPI, ABI 0.4); the Engine mode workflow
+  still builds that commit from source.
+
 - **`gff3.header_report` through the engine (opt-in, ABI 0.4;
   FAIR-bioHeaders-Tools#214 W3).**
   - With `BIOHEADERS_ENGINE=rust`, the report gff3-validator's `headers`
@@ -21,10 +25,8 @@
     second scan of the GFF3.
   - Both backends return the same dict, or raise the same exception
     (`tests/engine_header_report_test.py`).
-  - `REQUIRED_ABI` is now `0.4`. The engine pin moves to the
-    FAIR-bioHeaders-Tools `main` commit `f2e67d2` with the 0.4 exports (no
-    release has ABI 0.4 yet, so engine mode needs an engine built from that
-    commit). It moves to the next `core-v*` tag commit once that is released.
+  - `REQUIRED_ABI` is now `0.4`. The engine pin names the released
+    `core-v0.4.0` (`23c2ccd`; `fair-bioheaders-tools` 0.4.0 on PyPI).
   - Python stays the default.
 - Fixed: `gff3.header_report(path, genome)` with a `PathLike` genome whose
   header records a `seqcol_id` raised `TypeError` (`", ".join` of a path in
