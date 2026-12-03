@@ -35,10 +35,11 @@ engine when it is not installed, or is an incompatible version, raises
 import io
 import json
 import os
+import stat
 from collections import deque
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.3"
+REQUIRED_ABI = "0.4"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -72,6 +73,11 @@ LINKS_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_LINKS_LIMIT", 256 * 2
 #: inputs stay on the Python path (``size-limit``).
 #: ``BIOHEADERS_ENGINE_CONVERT_LIMIT`` (bytes, read at import) overrides the
 #: default of 64 MiB, the toolkit's metadata size limit.
+#: Largest GFF3 file ``gff3.header_report`` hands to the engine; it is read
+#: into memory once. A larger one takes the Python path (``size-limit``).
+HEADER_REPORT_BUFFER_LIMIT = _environment_bytes(
+    "BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT", 256 * 2**20
+)
 CONVERT_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_CONVERT_LIMIT", 64 * 2**20)
 #: The toolkit formats the engine writers read and write, and their engine
 #: containers. JSON-LD and HTML microdata stay in Python.
@@ -278,6 +284,8 @@ FALLBACK_REASONS = (
     "form",  # a JSON-LD or HTML microdata input or output
     "bgzf-output",  # a .gz/.bgz output (the toolkit's BGZF writer)
     "engine-limit",  # an engine limit refused what the Python path accepts
+    "inexact-message",  # a header report whose message is the engine's text
+    "python-raises",  # the Python path raises (an unreadable genome)
 )
 
 
@@ -551,6 +559,55 @@ def vital_stats(path, python):
         }
     )
     raise ValueError(f"--stats-from: {result.message}")
+
+
+def header_report(path, genome, python):
+    """``gff3.header_report(path, genome)`` through the engine (ABI 0.4): the
+    reference's dict, or ``python()`` (the Python report) with a traced
+    ``fallback`` where the engine's result would not be the reference's in
+    full: standard input (``stdin``), a non-regular or unreadable target
+    (``non-regular``, ``unreadable``; the Python path then raises its own
+    error), a target over ``HEADER_REPORT_BUFFER_LIMIT`` (``size-limit``), a
+    message that is the engine's text (``inexact-message``: a PyYAML syntax
+    error, a deflate-data failure), an input the Python path raises on
+    (``python-raises``, so the caller gets Python's exception: an unreadable
+    genome, or a report the engine marks ``reference_raises``), and an engine
+    limit (``engine-limit``)."""
+    command = "gff3-header-report"
+    if os.fspath(path) == "-":
+        trace_fallback(command, "stdin")
+        return python()
+    try:
+        info = os.stat(path)
+    except OSError:
+        trace_fallback(command, "unreadable")
+        return python()
+    if not stat.S_ISREG(info.st_mode):
+        trace_fallback(command, "non-regular")
+        return python()
+    if info.st_size > HEADER_REPORT_BUFFER_LIMIT:
+        trace_fallback(command, "size-limit")
+        return python()
+    try:
+        result = _native_engine().gff3_header_report(path, genome)
+    except OSError:
+        # The genome could not be read: the Python path raises its own error.
+        trace_fallback(command, "unreadable")
+        return python()
+    if result.exact:
+        return result.report
+    if result.reference_raises is not None:
+        # The engine reports where Python raises (a truthy non-iterable
+        # derivedFrom): Python's exception is the toolkit's behaviour.
+        reason = "python-raises"
+    else:
+        reason = {
+            "report": "inexact-message",
+            "raised": "python-raises",
+            "limit": "engine-limit",
+        }[result.status]
+    trace_fallback(command, reason)
+    return python()
 
 
 _initial()
