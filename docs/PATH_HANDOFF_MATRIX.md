@@ -1,6 +1,6 @@
 # Path-Level Handoff Matrix for Tools #266: Retire Final Python Components
 
-This matrix tracks the disposition of Python components in `FAIR-bioHeaders-Tools` and their migration to `FAIR-bioHeaders-Tools-Python` or Rust replacements.
+This **partial inventory** tracks the disposition of Python components in `FAIR-bioHeaders-Tools` and their migration to `FAIR-bioHeaders-Tools-Python` or Rust replacements.
 
 ## Python Shims and Tests
 
@@ -60,9 +60,9 @@ This matrix tracks the disposition of Python components in `FAIR-bioHeaders-Tool
 | Path | Type | Owner | Disposition | Blocker |
 |------|------|-------|-------------|---------|
 | `crates/fair-bioheaders-tools-python/src/` | Rust PyO3 bindings | Rust (Tools) | Keep as Rust code | — |
-| `crates/fair-bioheaders-tools-python/python/fair_bioheaders_tools/__init__.py` | Python shim/wrapper | Tools-Python | Migrate to Tools-Python or replace | Tools #206, #210 |
-| `crates/fair-bioheaders-tools-python/tests/*.py` | Python tests | Tools-Python | Migrate to Tools-Python | Tools #206, #208 |
-| `crates/fair-bioheaders-tools-python/bench/verify_bench.py` | Python benchmark | Tools-Python | Migrate or replace | Tools #206 |
+| `crates/fair-bioheaders-tools-python/python/fair_bioheaders_tools/__init__.py` | Python shim/wrapper | Tools-Python | Migrate to Tools-Python or replace | Tools #266, #206, #210 |
+| `crates/fair-bioheaders-tools-python/tests/*.py` | Python tests | Tools-Python | Migrate to Tools-Python | Tools #266, #206, #208 |
+| `crates/fair-bioheaders-tools-python/bench/verify_bench.py` | Python benchmark | Tools-Python | Migrate or replace | Tools #266, #206 |
 | `crates/fair-bioheaders-tools-python/Cargo.toml` | Rust manifest | Rust (Tools) | Keep as Rust code | — |
 | `crates/fair-bioheaders-tools-python/pyproject.toml` | Python packaging | Tools-Python | Migrate to Tools-Python | Tools #210 |
 
@@ -123,15 +123,24 @@ test does not establish that Janeway, Galaxy, or another consumer has migrated.
 
 ## Negative Control Verification
 
-The installed acceptance test includes a guard that verifies the imported package
-location is outside the source checkout. An editable install or manipulated
-PYTHONPATH that points to the checkout will be detected and the test will fail.
+The positive guard discovers distribution metadata only in this interpreter's
+`purelib`/`platlib` directories. Package and CLI module origins and every named
+resource must match files in that installed wheel's manifest. Being outside a
+known checkout is insufficient; the guard uses no source-root blacklist.
+
+Required isolated-wheel CI runs three poisoning controls: the actual
+Tools-Python source, the retained Tools `bioheaders/__init__.py` at the immutable
+engine pin, and an unrelated temporary worktree without a location hint. The
+Tools source file is a negative-test fixture only and is refused before its code
+executes; positive API/resource checks use the installed wheel exclusively.
+`FHR_RETAINED_TOOLS_ROOT` selects that negative fixture, never trusted origins.
+The child probes remove both Tools-location hints before invoking the guard.
 
 The test file: `tests/installed_acceptance_test.py`
-- `test_installed_package_location`: Verifies package is outside checkout
-- `test_negative_control_editable_install_detection`: Verifies the guard logic
+- `test_installed_package_location`: Requires the installed wheel's package file
+- `test_negative_control_editable_install_detection`: Three source-origin controls
 - `test_installed_cli_version`: Real CLI operation
 - `test_installed_cli_validate_real_operation`: Real validation
 - `test_installed_cli_convert_roundtrip`: Real conversion
-- `test_installed_api_real_operation`: Real API usage
-- `test_installed_bundled_resources`: Resource loading from installed package
+- `test_installed_api_real_operation`: API module origin and real API usage
+- `test_installed_bundled_resources`: Manifest-bound schemas, contexts and pins

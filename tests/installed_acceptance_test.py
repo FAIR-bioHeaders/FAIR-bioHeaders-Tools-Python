@@ -34,6 +34,7 @@ import pytest
 _env_root = os.environ.get("FHR_TOOLS_PYTHON_ROOT")
 ROOT = Path(_env_root).resolve() if _env_root else Path(__file__).resolve().parents[1]
 
+
 def _unavailable(reason):
     if os.environ.get("FHR_REQUIRE_INSTALLED") == "1":
         pytest.fail(reason)
@@ -187,15 +188,35 @@ def test_installed_bundled_resources(installed_package_guard, installed_distribu
             assert isinstance(json.loads(path.read_text(encoding="utf-8")), dict), name
 
 
-def test_negative_control_editable_install_detection(tmp_path):
-    """A synthetic source tree not listed by any checkout hint is rejected."""
+@pytest.mark.parametrize(
+    "source", ["tools-python", "retained-tools", "alternate-worktree"]
+)
+def test_negative_control_editable_install_detection(tmp_path, source):
+    """Both real source repositories and an unlisted tree must be rejected.
+
+    Source paths configure poisoning fixtures only: the positive origin guard
+    accepts exclusively manifest files in this interpreter's installation.
+    """
     if os.environ.get("FHR_REQUIRE_INSTALLED") != "1":
         pytest.skip("source-origin control runs in isolated wheel CI")
-    worktree = tmp_path / "alternate-source"
+    if source == "tools-python":
+        worktree = ROOT
+    elif source == "retained-tools":
+        retained = os.environ.get("FHR_RETAINED_TOOLS_ROOT")
+        assert retained, "retained-Tools poisoning fixture must be supplied"
+        worktree = Path(retained).resolve()
+    else:
+        worktree = tmp_path / "unlisted-worktree"
+        (worktree / "bioheaders").mkdir(parents=True)
+        (worktree / "bioheaders" / "__init__.py").write_text(
+            "# uninstalled fixture\n", encoding="utf-8"
+        )
     package = worktree / "bioheaders"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("# uninstalled fixture\n", encoding="utf-8")
+    assert (package / "__init__.py").is_file(), f"poisoning fixture missing: {package}"
     env = {**os.environ, "PYTHONPATH": str(worktree)}
+    # The guard must not need to know the other checkout's location to reject it.
+    env.pop("FHR_TOOLS_ROOT", None)
+    env.pop("FHR_RETAINED_TOOLS_ROOT", None)
     result = subprocess.run(
         [
             sys.executable,
