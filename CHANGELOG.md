@@ -9,16 +9,22 @@
     (`Engine.gff3_header_report`), whenever its result is this function's in
     full.
   - Otherwise the Python path runs, recorded as a `fallback` trace event:
-    standard input, non-regular or unreadable files, files over 256 MiB
-    (`BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT`), a message whose text is the
-    engine's (`inexact-message`, a PyYAML syntax error), inputs the Python
-    path raises on (`python-raises`), and engine limits.
+    - arguments it refuses itself (`argument-type`: a bytes path, a tuple genome);
+    - a GFF3 read from standard input, or a GFF3 or genome (a genome only
+      when it would be read) that is non-regular (a FIFO) or unreadable;
+    - a GFF3 or genome over 256 MiB (`BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT`);
+    - a message whose text is the engine's (`inexact-message`, a PyYAML syntax error);
+    - inputs the Python path raises on (`python-raises`);
+    - engine limits.
+  - Memory: in engine mode the GFF3 and the genome are each read whole, so the
+    limit bounds memory where the Python path streams. A genome path costs a
+    second scan of the GFF3.
   - Both backends return the same dict, or raise the same exception
     (`tests/engine_header_report_test.py`).
   - `REQUIRED_ABI` is now `0.4`. The engine pin moves to the
     FAIR-bioHeaders-Tools `main` commit `f2e67d2` with the 0.4 exports (no
     release has ABI 0.4 yet, so engine mode needs an engine built from that
-    commit).
+    commit). It moves to the next `core-v*` tag commit once that is released.
   - Python stays the default.
 - Fixed: `gff3.header_report(path, genome)` with a `PathLike` genome whose
   header records a `seqcol_id` raised `TypeError` (`", ".join` of a path in

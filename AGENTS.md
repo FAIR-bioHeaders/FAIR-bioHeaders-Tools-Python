@@ -103,12 +103,21 @@ process substitution, including `--stats-from`), BGZF outputs, JSON-LD/HTML form
 over 64 MiB (`BIOHEADERS_ENGINE_CONVERT_LIMIT`) and engine limits the Python path lacks fall back,
 traced. Since ABI 0.4 `gff3.header_report` (gff3-validator's `headers` extra) runs through
 it too (`Engine.gff3_header_report`; specs/008-engine-header-report): the engine's report is
-returned only when it is the reference's in full, and stdin, non-regular or unreadable inputs,
-inputs over 256 MiB (`BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT`), messages whose text is the
-engine's (`inexact-message`), inputs the Python path raises on (`python-raises`, including the
-engine's `reference_raises` marker) and engine limits fall back, traced. The pin names Tools
-`main` commit `f2e67d2` (ABI 0.4; no release has it yet); between releases it may name a Tools
-`main` commit, then moves to the next `core-v*` tag. `.github/engine-pin.json`
+returned only when it is the reference's in full. These fall back, traced:
+- arguments the Python path refuses (`argument-type`: a bytes path, a tuple genome);
+- a GFF3 read from stdin, or a GFF3 or genome (a genome only when it would be read) that is
+  non-regular (a FIFO) or unreadable;
+- a GFF3 or genome over 256 MiB (`BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT`). Each is read into
+  memory whole, where the Python path streams, and a genome path costs a second scan of the
+  GFF3, because the first decides whether the genome is read;
+- messages whose text is the engine's (`inexact-message`);
+- inputs the Python path raises on (`python-raises`, including the engine's `reference_raises`
+  marker);
+- engine limits.
+
+The pin names Tools `main` commit `f2e67d2` (ABI 0.4; no release has it yet). Between releases
+it may name a Tools `main` commit, then it moves to the next `core-v*` tag commit once that is
+released. `.github/engine-pin.json`
 names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,

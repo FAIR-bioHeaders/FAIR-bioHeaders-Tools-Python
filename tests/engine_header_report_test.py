@@ -12,10 +12,12 @@ import base64
 import gzip
 import hashlib
 import json
+import os
+import threading
 from pathlib import Path
 
 import pytest
-from engine_backend_test import require_engine
+from engine_backend_test import FHR, fasta, require_engine
 
 import bioheaders
 from bioheaders import _engine
@@ -166,3 +168,92 @@ def test_size_limit_fallback(trace, tmp_path, monkeypatch):
     path.write_bytes((ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes())
     monkeypatch.setattr(_engine, "HEADER_REPORT_BUFFER_LIMIT", 10)
     assert [e["reason"] for e in both(path, None, trace)] == ["size-limit"]
+
+
+def test_pathlike_genome_with_a_seqcol_id(trace, tmp_path):
+    # The headline fix: a PathLike genome recording a seqcol_id used to make
+    # genome_reference_result raise TypeError (", ".join of a path).
+    seqcol = "aVzHaGFlUDUNF2IEmNdzS_A8lCY0LFeE"
+    target = tmp_path / "reference.gff3"
+    target.write_bytes(
+        stamp(
+            HEADER
+            + "#~genomeReference:\n#~  accession: GCF_1\n"
+            + f"#~  seqcol_id: {seqcol}\n"
+        )
+    )
+    genome = tmp_path / "genome.fa"
+    genome.write_bytes(fasta(FHR + f";~seqcol_id: {seqcol}\n"))
+    both(target, genome, trace)
+    for mode in ("python", "rust"):
+        kind, report = outcome(mode, target, genome)
+        assert kind == "report"
+        assert (report["genome_match"], report["genome_detail"]) == (
+            "matched",
+            str(genome),
+        )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+def test_genome_fifo_is_read_once_by_python(trace, tmp_path):
+    # A FIFO genome must reach the Python path unread (non-regular): reading
+    # it in the engine first would leave Python waiting forever.
+    target = tmp_path / "valid.gff3"
+    target.write_bytes((ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes())
+    results = {}
+    for mode in ("python", "rust"):
+        fifo = tmp_path / f"{mode}.fasta"
+        os.mkfifo(fifo)
+
+        def write(path=fifo):
+            with open(path, "wb") as stream:
+                stream.write(b";~a: b: c\n>s\nACGT\n")
+
+        writer = threading.Thread(target=write, daemon=True)
+        writer.start()
+        done = {}
+        worker = threading.Thread(
+            target=lambda: done.update(result=outcome(mode, target, fifo)),
+            daemon=True,
+        )
+        worker.start()
+        worker.join(30)
+        assert not worker.is_alive(), f"{mode}: header_report hung on a FIFO genome"
+        results[mode] = done["result"]
+        results[mode] = (results[mode][0], results[mode][1])
+    assert results["rust"] == results["python"]
+    assert results["python"][0] == "raises"
+    assert [e["reason"] for e in events(trace) if e["event"] == "fallback"] == [
+        "non-regular"
+    ]
+
+
+def test_stdin_genome_and_argument_types(trace, tmp_path):
+    target = tmp_path / "valid.gff3"
+    target.write_bytes((ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes())
+    # "-" as a genome is a name the reference does not read ("unsupported
+    # file type"), not standard input: neither path opens it.
+    assert both(target, "-", trace) == []
+    assert (
+        outcome("rust", target, "-")[1]["genome_detail"] == "-: unsupported file type"
+    )
+    # Arguments the Python path refuses keep Python's own error.
+    for path, genome in (
+        (os.fsencode(str(target)), None),
+        (target, os.fsencode(str(GENOME))),
+        (target, ("g.fa", b">s\nACGT\n")),
+    ):
+        recorded = both(path, genome, trace)
+        assert [e["reason"] for e in recorded] == ["argument-type"]
+        assert outcome("python", path, genome)[0] == "raises"
+
+
+def test_oversized_genome_falls_back(trace, tmp_path, monkeypatch):
+    target = tmp_path / "valid.gff3"
+    target.write_bytes((ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes())
+    monkeypatch.setattr(
+        _engine, "HEADER_REPORT_BUFFER_LIMIT", target.stat().st_size + 1
+    )
+    big = tmp_path / "big.fhr.fasta"
+    big.write_bytes(GENOME.read_bytes() + b"A" * (target.stat().st_size + 10))
+    assert [e["reason"] for e in both(target, big, trace)] == ["size-limit"]
