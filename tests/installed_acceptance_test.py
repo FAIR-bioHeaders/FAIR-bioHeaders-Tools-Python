@@ -174,8 +174,9 @@ def test_installed_api_real_operation(installed_package_guard):
 
 def test_installed_bundled_resources(installed_package_guard):
     """Bundled schemas and resources must be loadable from the installed package."""
-    import bioheaders
     import json
+
+    import bioheaders
 
     for attr in ("SCHEMA", "FHR_SCHEMA", "FHP_SCHEMA", "FHGFF3_SCHEMA"):
         if hasattr(bioheaders, attr):
