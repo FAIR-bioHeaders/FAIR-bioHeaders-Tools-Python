@@ -47,11 +47,27 @@ This matrix tracks the disposition of Python components in `FAIR-bioHeaders-Tool
 | `.github/workflows/` | CI workflows | Tools-Python | Retire Python-specific | Tools #206 |
 | `plugins/` | Claude plugin | Tools-Python | Migrate or replace | Tools #206 |
 
-## Rust-Written Adapters (Rust, not Python)
+## Rust-Written Adapters (Rust core, not Python)
 
 | Path | Type | Owner | Disposition |
 |------|------|-------|-------------|
-| `crates/fair-bioheaders-tools-python/` | PyO3 bindings | Rust (Tools) | Keep as Rust code; directory name is historical |
+| `crates/fair-bioheaders-tools/` | Rust core engine | Rust (Tools) | Keep as Rust code |
+| `crates/fair-bioheaders-tools-capi/` | C ABI adapter | Rust (Tools) | Keep as Rust code |
+| `crates/fair-bioheaders-tools-bundles/` | Schema bundles | Rust (Tools) | Keep as Rust code |
+
+## PyO3 Crate (mixed-language: Rust adapter + Python shim)
+
+| Path | Type | Owner | Disposition | Blocker |
+|------|------|-------|-------------|---------|
+| `crates/fair-bioheaders-tools-python/src/` | Rust PyO3 bindings | Rust (Tools) | Keep as Rust code | — |
+| `crates/fair-bioheaders-tools-python/python/fair_bioheaders_tools/__init__.py` | Python shim/wrapper | Tools-Python | Migrate to Tools-Python or replace | Tools #206, #210 |
+| `crates/fair-bioheaders-tools-python/tests/*.py` | Python tests | Tools-Python | Migrate to Tools-Python | Tools #206, #208 |
+| `crates/fair-bioheaders-tools-python/bench/verify_bench.py` | Python benchmark | Tools-Python | Migrate or replace | Tools #206 |
+| `crates/fair-bioheaders-tools-python/Cargo.toml` | Rust manifest | Rust (Tools) | Keep as Rust code | — |
+| `crates/fair-bioheaders-tools-python/pyproject.toml` | Python packaging | Tools-Python | Migrate to Tools-Python | Tools #210 |
+
+### PyO3 Crate Inventory Status
+This is a **partial map**. The PyO3 crate contains both Rust-written adapter code (which stays in Tools) and Python shim/tests/benchmarks (which are in scope for Tools #266 final retirement). The Python components must receive explicit move/replacement dispositions before the Tools repository can be declared entirely Rust. The Rust adapter source remains in Tools regardless of the Python shim's disposition.
 
 ## Movable Python Integration vs. Shared Semantics
 

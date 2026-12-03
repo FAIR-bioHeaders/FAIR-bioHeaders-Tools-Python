@@ -34,13 +34,37 @@ import pytest
 _env_root = os.environ.get("FHR_TOOLS_PYTHON_ROOT")
 ROOT = Path(_env_root).resolve() if _env_root else Path(__file__).resolve().parents[1]
 
+# The retained Tools source checkout (if available).  Used to exclude
+# imports from that tree as well, so a Tools checkout cannot masquerade as
+# an installed package.
+_tools_root_env = os.environ.get("FHR_TOOLS_ROOT")
+TOOLS_ROOT = Path(_tools_root_env).resolve() if _tools_root_env else None
+# Auto-detect common Tools checkout locations when no env var is set.
+if TOOLS_ROOT is None:
+    for candidate in (
+        Path("/Users/molik/Code/FHR/FAIR-bioHeaders-Tools"),
+        Path("/home/runner/work/FAIR-bioHeaders-Tools/FAIR-bioHeaders-Tools"),
+    ):
+        if candidate.is_dir():
+            TOOLS_ROOT = candidate.resolve()
+            break
+
 
 def _is_inside_checkout(path):
+    """Return True if *path* lies inside any known source checkout tree."""
     try:
-        path.resolve().relative_to(ROOT)
-        return True
-    except ValueError:
+        resolved = path.resolve()
+    except (OSError, ValueError):
         return False
+    for root in (ROOT, TOOLS_ROOT):
+        if root is None:
+            continue
+        try:
+            resolved.relative_to(root)
+            return True
+        except ValueError:
+            pass
+    return False
 
 
 def _unavailable(reason):
@@ -69,7 +93,7 @@ def _run_cli(*args, cwd):
 
 @pytest.fixture
 def installed_package_guard():
-    """The imported package must not come from the source checkout."""
+    """The imported package must not come from any source checkout."""
     try:
         import bioheaders
     except ImportError as exc:
@@ -151,27 +175,67 @@ def test_installed_bundled_resources(installed_package_guard):
 
 
 def test_negative_control_editable_install_detection(tmp_path):
-    if os.environ.get("FHR_REQUIRE_INSTALLED") != "1":
-        pytest.skip("checkout guard control runs in isolated wheel CI")
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(ROOT),
-        "FHR_TOOLS_PYTHON_ROOT": str(ROOT),
-        "FHR_REQUIRE_INSTALLED": "1",
-    }
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            f"{Path(__file__).resolve()}::test_installed_package_location",
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "bioheaders imported from source checkout:" in result.stdout
+    """Negative control: the guard detects checkout-sourced imports.
+
+    Simulates an accidental dependency on a source checkout by:
+    1. Setting PYTHONPATH to the Tools-Python checkout and verifying the guard rejects it.
+    2. Setting PYTHONPATH to the Tools checkout (if available) and verifying the guard rejects it.
+    3. Verifying the guard accepts a genuinely outside path.
+    """
+    # Test 1: Tools-Python checkout poisoning
+    if ROOT.exists():
+        env = {
+            **os.environ,
+            "PYTHONPATH": str(ROOT),
+            "FHR_TOOLS_PYTHON_ROOT": str(ROOT),
+            "FHR_REQUIRE_INSTALLED": "1",
+        }
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                f"{Path(__file__).resolve()}::test_installed_package_location",
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode != 0, "Tools-Python checkout not detected"
+        assert "bioheaders imported from source checkout:" in (
+            result.stdout + result.stderr
+        ), "Tools-Python guard message missing"
+
+    # Test 2: Tools checkout poisoning (if available)
+    if TOOLS_ROOT is not None and TOOLS_ROOT.exists():
+        env = {
+            **os.environ,
+            "PYTHONPATH": str(TOOLS_ROOT),
+            "FHR_TOOLS_ROOT": str(TOOLS_ROOT),
+            "FHR_REQUIRE_INSTALLED": "1",
+        }
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                f"{Path(__file__).resolve()}::test_installed_package_location",
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode != 0, "Tools checkout not detected"
+        assert "bioheaders imported from source checkout:" in (
+            result.stdout + result.stderr
+        ), "Tools guard message missing"
+
+    # Test 3: Verify guard accepts a genuinely outside path
+    outside_path = Path("/tmp") / "site-packages" / "bioheaders" / "__init__.py"
+    assert not _is_inside_checkout(outside_path), "outside path misclassified"
