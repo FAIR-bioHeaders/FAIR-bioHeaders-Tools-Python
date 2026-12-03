@@ -68,24 +68,29 @@ This matrix tracks the disposition of Python components in `FAIR-bioHeaders-Tool
 - Assessment logic (`bioheaders/assess/`)
 - Exporters and serializers
 
-## Exact Package/Core/ABI Identities
+## Release and development identities
 
-| Component | Version | Identity |
-|-----------|---------|----------|
-| fair-bioheaders (PyPI) | 0.14.0 | `fair_bioheaders-0.14.0-py3-none-any.whl` |
-| fair-bioheaders-tools (PyPI) | 0.3.0 | `fair_bioheaders_tools-0.3.0-cp39-abi3-macosx_11_0_arm64.whl` |
-| Rust core ABI | 0.3 | `fhcore.h` ABI 0.3 |
-| Rust core version | 0.2.0 | `Cargo.toml` workspace version |
-| Bundled schemas | v0.6.0 | FHR 2.1, FHP 1.2, FHGFF3 1.2 |
+The versions below describe different artifacts. An installed Toolkit wheel
+test does not establish that Janeway, Galaxy, or another consumer has migrated.
+
+| Artifact | Identity |
+|-----------|----------|
+| Published Toolkit | `fair-bioheaders` 0.14.0; consult its [PyPI metadata](https://pypi.org/project/fair-bioheaders/0.14.0/) for the published Python floor |
+| Published engine | `fair-bioheaders-tools` 0.3.0, ABI 0.3, Tools tag `core-v0.3.0` at `5ce10bdf21f98224a35bfa8fa4f745e83e3bef2b` |
+| Toolkit development pin after #28 | Tools commit `f2e67d230d1725a588a2b0c43b2e8002681f371f`, package version 0.3.0 and ABI 0.4. It is not the PyPI 0.3.0 wheel |
+| Bundled schema release | `v0.8.0` in [bundled.json](../bioheaders/schemas/bundled.json); check the corresponding release and file map |
 
 ## Current Support Boundaries
 
-- **Python**: $\ge 3.9$
-- **CPython**: 3.9+ (abi3)
-- **Platforms**: Linux (glibc/musl), macOS (arm64/x86_64), Windows (x86_64)
-- **Engine mode**: Opt-in via `BIOHEADERS_ENGINE=rust`
-- **Default mode**: Python (not yet Rust)
-- **Supported CLI**: 13 commands (bioheaders + 12 fhr-*)
+- **Toolkit source**: Python 3.10+ on current main; the installed wheel tests
+  cover Python 3.10 and 3.13. The engine's separately built cp39-abi3 wheels
+  do not lower the Toolkit source floor.
+- **Commands**: `bioheaders`, eleven compatibility `fhr-*` commands and
+  `bioheaders-pin-audit` as listed in [pyproject.toml](../pyproject.toml).
+- **Engine mode**: opt-in via `BIOHEADERS_ENGINE=rust`; default remains Python.
+  Exact engine commit and ABI must accompany any installed evidence.
+- **Platform scope**: this Toolkit wheel check runs on Linux CI. It neither
+  qualifies every engine wheel nor proves downstream installed compatibility.
 
 ## Rollback Dependencies
 
@@ -97,7 +102,8 @@ This matrix tracks the disposition of Python components in `FAIR-bioHeaders-Tool
 - Tools #214: Shared Rust API and C ABI
 - Tools #215: Parent cutover controls
 - Tools #260: Toolkit-pin movement (landed)
-- Tools-Python #26: Engine pin to released core-v0.3.0 (pending)
+- Tools-Python #26: Published ABI 0.3 pin (merged)
+- Tools-Python #28: Development ABI 0.4 pin (merged); Tools #272 tracks the corresponding repin
 
 ## Negative Control Verification
 
