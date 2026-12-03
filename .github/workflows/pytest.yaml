@@ -71,6 +71,19 @@ jobs:
           python -m pip install build
           python -m build compat/fhr --outdir dist
 
+      - name: Require isolated wheel acceptance
+        env:
+          FHR_REQUIRE_INSTALLED: '1'
+          FHR_TOOLS_PYTHON_ROOT: ${{ github.workspace }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/wheel-acceptance.XXXXXX")"
+          python -m venv "$scratch/venv"
+          py="$scratch/venv/bin/python"
+          "$py" -m pip install dist/fair_bioheaders-*.whl "pytest>=8.4.2,<10"
+          cp tests/installed_acceptance_test.py "$scratch/"
+          cd "$scratch"
+          env -u PYTHONPATH "$py" -m pytest -q -rs installed_acceptance_test.py
+
   fht-conformance:
     # The FHT draft acceptance suite at the revision pinned in
     # bioheaders/schemas/bundled.json (drafts.FHT.suite), with the opt-in draft
