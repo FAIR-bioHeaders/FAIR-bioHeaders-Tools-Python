@@ -94,7 +94,9 @@ def installed_package_guard():
                 f"bioheaders imported from source checkout: {pkg_file}. "
                 "Installed-package acceptance requires an installed copy."
             )
-        pytest.skip("bioheaders imported from source checkout; skipping installed acceptance")
+        pytest.skip(
+            "bioheaders imported from source checkout; skipping installed acceptance"
+        )
     # Also check that bundled resources are not loaded from the checkout.
     for attr in ("SCHEMA", "FHR_SCHEMA", "FHP_SCHEMA", "FHGFF3_SCHEMA"):
         if hasattr(bioheaders, attr):
@@ -103,7 +105,9 @@ def installed_package_guard():
                 p = Path(val)
                 if p.exists() and _is_inside_checkout(p):
                     if os.environ.get("FHR_REQUIRE_INSTALLED"):
-                        pytest.fail(f"Bundled resource {attr} loaded from checkout: {p}")
+                        pytest.fail(
+                            f"Bundled resource {attr} loaded from checkout: {p}"
+                        )
                     pytest.skip(f"Bundled resource {attr} inside checkout")
     return bioheaders
 
@@ -113,9 +117,9 @@ def test_installed_package_location(installed_package_guard):
     import bioheaders
 
     pkg_dir = Path(bioheaders.__file__).resolve().parent
-    assert not _is_inside_checkout(pkg_dir), (
-        f"bioheaders package directory is inside checkout: {pkg_dir}"
-    )
+    assert not _is_inside_checkout(
+        pkg_dir
+    ), f"bioheaders package directory is inside checkout: {pkg_dir}"
 
 
 def test_installed_cli_version(installed_package_guard):
@@ -150,7 +154,9 @@ def test_installed_cli_convert_roundtrip(installed_package_guard):
         pytest.skip("example file not found in ROOT")
     out = Path("/tmp") / "installed_test_out.json"
     try:
-        result = _run_cli("convert", str(example), str(out), "--to", "json", cwd=Path("/tmp"))
+        result = _run_cli(
+            "convert", str(example), str(out), "--to", "json", cwd=Path("/tmp")
+        )
         assert result.returncode == 0, result.stderr
         assert out.exists()
         result = _run_cli("validate", str(out), cwd=Path("/tmp"))
@@ -162,7 +168,6 @@ def test_installed_cli_convert_roundtrip(installed_package_guard):
 def test_installed_api_real_operation(installed_package_guard):
     """Exercise representative real API operations from the installed package."""
     from bioheaders.cli import read_metadata
-    
 
     example = ROOT / "examples" / "example.fhr.yaml"
     if not example.exists():
@@ -211,7 +216,9 @@ def test_negative_control_editable_install_detection():
         fake_pkg = Path(td) / "bioheaders" / "__init__.py"
         fake_pkg.parent.mkdir(parents=True)
         fake_pkg.write_text('__version__ = "0.0.0-fake"\n')
-        assert not _is_inside_checkout(fake_pkg), "fake package misclassified as checkout"
+        assert not _is_inside_checkout(
+            fake_pkg
+        ), "fake package misclassified as checkout"
 
     # Verify the guard would reject a checkout-sourced import by checking
     # that the actual installed package (if available) is outside.
