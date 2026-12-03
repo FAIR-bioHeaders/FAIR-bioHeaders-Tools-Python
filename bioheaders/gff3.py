@@ -6,11 +6,14 @@ writes. Every result is ``{"ok": bool, "message": str}``; a check that could not
 run because an earlier one failed is ``{"ok": None, "message": ...}``.
 """
 
+import os
+
 import yaml
 from jsonschema.exceptions import ValidationError
 
 from . import (
     UnsupportedSchemaVersion,
+    _engine,
     _extension_message,
     fhr,
     schema_for,
@@ -76,7 +79,20 @@ def header_report(path, genome=None):
     ``yaml``, ``checksum``, ``schema``, ``genome_link``, ``genome_match``
     (``"matched"``, ``"not matched"``, ``"not checked"`` or ``None`` without
     ``genome``), ``genome_detail`` and ``warnings`` (directive disagreements).
+
+    With ``BIOHEADERS_ENGINE=rust`` the engine computes it (Tools#214 W3);
+    where its result would differ from this function's in any text, this
+    function runs instead (a traced fallback), so both backends return the
+    same dict.
     """
+    if _engine.active():
+        return _engine.header_report(
+            path, genome, lambda: _header_report_python(path, genome)
+        )
+    return _header_report_python(path, genome)
+
+
+def _header_report_python(path, genome=None):
     report = {
         "present": False,
         "header_type": None,
@@ -176,7 +192,9 @@ def header_report(path, genome=None):
 
 def _genome_match(metadata, genome):
     """Compare the genome link with ``genome`` (spec 007 D-03, D-08)."""
-    parent = (genome,) + _parent(genome)
+    # The label is the path as text: a PathLike genome used to reach
+    # genome_reference_result, whose ", ".join failed on it (TypeError).
+    parent = (os.fspath(genome),) + _parent(genome)
     annotates = [
         item
         for item in metadata.get("derivedFrom") or []
