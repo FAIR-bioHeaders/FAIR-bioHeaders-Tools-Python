@@ -796,7 +796,9 @@ compared instead. `verify-links` checks the `annotates` checksum
 against a supplied genome. A `genomeReference` is matched only against a supplied
 FHR genome whose header records the same `seqcol_id`; the tools never compute
 SeqCol digests. The gff3-validator uses `bioheaders.gff3.header_report(path,
-genome)` for its header rules. FHGFF3 HTML microdata is implemented, and stays
+genome)` for its header rules. A `derivedFrom` that is present but not a YAML
+sequence is reported by the schema layer (the FHGFF3 contract types it as an
+array), never raised. FHGFF3 HTML microdata is implemented, and stays
 experimental pending FHGFF3#16 (as above): `convert`
 writes a standalone page — the typed item scope under the raw-main `fhgff3.json`
 itemtype plus the readable annotation table the reviewed binding

@@ -13,6 +13,7 @@ from jsonschema.exceptions import ValidationError
 
 from . import (
     UnsupportedSchemaVersion,
+    _derived_from_items,
     _engine,
     _extension_message,
     fhr,
@@ -57,12 +58,28 @@ def _is_link_error(error):
     )
 
 
+def _is_vacuous_annotates_error(error, metadata):
+    """Whether ``error`` is the ``not``/``contains`` cardinality check applied
+    to a ``derivedFrom`` that is not a sequence.
+
+    ``contains`` passes vacuously on a non-array, so the "at most one
+    annotates item" rule fails for every malformed ``derivedFrom``. Reporting
+    that as well as the schema's type error describes a second item that is
+    not there; only the type error is a finding.
+    """
+    return (
+        error.validator == "not"
+        and "Annotates" in str(error.validator_value)
+        and not isinstance(metadata.get("derivedFrom"), (list, tuple))
+    )
+
+
 def _link_form(metadata):
     checksum = any(
         isinstance(item, dict)
         and item.get("relationship") == "annotates"
         and item.get("headerType") == "FHR"
-        for item in metadata.get("derivedFrom") or []
+        for item in _derived_from_items(metadata)
     )
     reference = isinstance(metadata.get("genomeReference"), dict)
     return {
@@ -79,6 +96,9 @@ def header_report(path, genome=None):
     ``yaml``, ``checksum``, ``schema``, ``genome_link``, ``genome_match``
     (``"matched"``, ``"not matched"``, ``"not checked"`` or ``None`` without
     ``genome``), ``genome_detail`` and ``warnings`` (directive disagreements).
+    A malformed ``derivedFrom`` — any present value other than a YAML
+    sequence — is reported by ``schema`` (the FHGFF3 contract types it as an
+    array) and never raises from this function.
 
     With ``BIOHEADERS_ENGINE=rust`` the engine computes it (Tools#214 W3);
     where its result would differ from this function's in any text, this
@@ -149,9 +169,13 @@ def _header_report_python(path, genome=None):
         report["warnings"] = directive_warnings(data, scan, "gff3")
         return report
     validator = schema_validator.validator(schema)
-    errors = sorted(
-        validator.iter_errors(metadata), key=lambda e: list(e.absolute_path)
-    )
+    errors = [
+        error
+        for error in sorted(
+            validator.iter_errors(metadata), key=lambda e: list(e.absolute_path)
+        )
+        if not _is_vacuous_annotates_error(error, metadata)
+    ]
     checksum_error = None
     try:
         # Frozen schema patterns intentionally do not encode runtime R4. Keep
@@ -182,7 +206,15 @@ def _header_report_python(path, genome=None):
             False, "; ".join(validation_message(e) for e in link_errors)
         )
     else:
-        report["genome_link"] = _result(True, f"genome link by {_link_form(metadata)}")
+        form = _link_form(metadata)
+        if form is None:
+            # A malformed derivedFrom can pass the schema's ``contains``
+            # cardinality checks vacuously and still name no link form; the
+            # schema result above reports the malformed value, so this layer
+            # is not checked rather than claiming a link with no form.
+            report["genome_link"] = _skipped("no genome link form recorded")
+        else:
+            report["genome_link"] = _result(True, f"genome link by {form}")
     report["warnings"] = directive_warnings(data, scan, "gff3")
     if genome is not None and report["genome_link"]["ok"]:
         status, detail = _genome_match(metadata, genome)
@@ -197,7 +229,7 @@ def _genome_match(metadata, genome):
     parent = (os.fspath(genome),) + _parent(genome)
     annotates = [
         item
-        for item in metadata.get("derivedFrom") or []
+        for item in _derived_from_items(metadata)
         if isinstance(item, dict) and item.get("relationship") == "annotates"
     ]
     if annotates:  # The checksum is authoritative when both forms are given.

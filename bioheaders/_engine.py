@@ -417,6 +417,37 @@ FALLBACK_REASONS = (
     "surrogate",  # a string with a lone UTF-16 surrogate, which the engine cannot hold
 )
 
+#: The reference text for the ``not``/``contains`` "at most one annotates"
+#: rule. The engine's port also emits it for a non-sequence ``derivedFrom``,
+#: where the bundled contract's ``contains`` does not constrain the value.
+VACUOUS_ANNOTATES_MESSAGE = (
+    "more than one derivedFrom item has the relationship annotates"
+)
+
+
+def _vacuous_annotates_report(report):
+    """Whether ``report`` carries the engine port's vacuous ``derivedFrom``
+    cardinality finding for a non-sequence value (Tools-Python#31).
+
+    The bundled FHGFF3 contract types ``derivedFrom`` as an array, so
+    ``contains`` does not constrain a scalar and the enclosing ``not`` reports
+    a second annotates item that is not there. The engine can call that report
+    exact; the Python path reports the schema type finding instead and keeps an
+    independent ``genomeReference`` link or no link form, so this report is
+    the engine's text, not the reference's (``inexact-message``).
+    """
+    schema = report.get("schema") or {}
+    link = report.get("genome_link") or {}
+    message = schema.get("message") or ""
+    return (
+        schema.get("ok") is False
+        and "derivedFrom" in message
+        and "is not of type 'array'" in message
+        and link.get("ok") is False
+        and link.get("message") == VACUOUS_ANNOTATES_MESSAGE
+    )
+
+
 #: Python's default limit on integer string conversion
 #: (``sys.get_int_max_str_digits()``), the one the engine models where it
 #: reads as the Python reader does (``verify-links`` parents, FHGM number
@@ -1146,11 +1177,16 @@ def header_report(path, genome, python):
     path then raises its own error or reads the stream itself), a GFF3 or
     genome over ``HEADER_REPORT_BUFFER_LIMIT`` (``size-limit``), a
     message that is the engine's text (``inexact-message``: a PyYAML syntax
-    error, a deflate-data failure), an input the Python path raises on
+    error, a deflate-data failure, the port's vacuous ``derivedFrom``
+    cardinality finding for a non-sequence value — see
+    ``_vacuous_annotates_report``), an input the Python path raises on
     (``python-raises``, so the caller gets Python's exception: an unreadable
-    genome, or a report the engine marks ``reference_raises``), and an engine
-    limit (``engine-limit``), and an interpreter whose integer limit is not
-    the default the engine models (``integer-limit``, ``int_limit_modelled``)."""
+    genome), a report the engine marks ``reference_raises`` (the same
+    ``python-raises`` trace, but the Python path's own outcome is returned,
+    which may be its exception or, since Tools-Python#31, the structured
+    report for a malformed ``derivedFrom``), and an engine limit
+    (``engine-limit``), and an interpreter whose integer limit is not the
+    default the engine models (``integer-limit``, ``int_limit_modelled``)."""
     command = "gff3-header-report"
 
     def text_path(value):
@@ -1199,11 +1235,12 @@ def header_report(path, genome, python):
         # The genome could not be read: the Python path raises its own error.
         trace_fallback(command, "unreadable")
         return python()
-    if result.exact:
+    if result.exact and not _vacuous_annotates_report(result.report):
         return result.report
     if result.reference_raises is not None:
-        # The engine reports where Python raises (a truthy non-iterable
-        # derivedFrom): Python's exception is the toolkit's behaviour.
+        # The pinned engine marks where its reference model raises (a truthy
+        # non-iterable derivedFrom). The Python path is authoritative and may
+        # now report instead; either way its outcome is returned.
         reason = "python-raises"
     else:
         reason = {
