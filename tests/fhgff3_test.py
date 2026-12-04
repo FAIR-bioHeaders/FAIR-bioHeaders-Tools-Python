@@ -957,6 +957,125 @@ def test_header_report_returns_a_schema_failure_for_malformed_derived_from(
     assert report["genome_match"] == match
 
 
+@pytest.mark.parametrize(
+    "value",
+    [1, 1.5, True, 0, False, "", {"headerType": "FHR"}, "not a list"],
+    ids=[
+        "integer",
+        "float",
+        "true",
+        "zero",
+        "false",
+        "empty-string",
+        "mapping",
+        "string",
+    ],
+)
+def test_header_report_reports_non_sequence_derived_from(record, tmp_path, value):
+    # Tools-Python#31: a truthy non-iterable derivedFrom raised TypeError
+    # instead of producing the structured schema finding. Falsy scalars did
+    # not raise only because ``or []`` hid them; they are equally malformed.
+    metadata = copy.deepcopy(record)
+    metadata["derivedFrom"] = value
+    version = b"##gff-version 3\n"
+    path = tmp_path / "derived-from-scalar.gff3"
+    path.write_bytes(
+        version + fhr(**metadata).output_gff3().encode("utf-8") + BODY[len(version) :]
+    )
+    report = header_report(path, EXAMPLES / "genome.fhr.fasta")
+    assert report["present"] and report["yaml"]["ok"] is True
+    assert report["schema"]["ok"] is False
+    assert "derivedFrom" in report["schema"]["message"]
+    assert "array" in report["schema"]["message"]
+    # The malformed value cannot name a link form; that layer is not checked
+    # rather than claiming a link, and the schema finding above is reported.
+    assert report["genome_link"]["ok"] is None
+    assert "no genome link form recorded" in report["genome_link"]["message"]
+    assert report["genome_match"] is None
+
+
+@pytest.mark.parametrize("value", [1, 1.5, True, {"headerType": "FHR"}, "x"])
+def test_cross_check_ignores_non_sequence_derived_from(record, value):
+    metadata = dict(record, derivedFrom=value)
+    assert cross_check(metadata, {}) == []
+    # Unrelated directive comparisons still run.
+    warnings = cross_check(
+        metadata, {"##species": "https://identifiers.org/taxonomy:10090"}
+    )
+    assert len(warnings) == 1 and "taxonomy ID 9606" in warnings[0]
+
+
+def test_header_report_empty_derived_from_is_a_link_finding(record, tmp_path):
+    metadata = copy.deepcopy(record)
+    metadata["derivedFrom"] = []
+    version = b"##gff-version 3\n"
+    path = tmp_path / "derived-from-empty.gff3"
+    path.write_bytes(
+        version + fhr(**metadata).output_gff3().encode("utf-8") + BODY[len(version) :]
+    )
+    report = header_report(path)
+    assert report["present"] and report["yaml"]["ok"] is True
+    assert report["schema"]["ok"] is True
+    assert report["genome_link"]["ok"] is False
+    assert "no genome link" in report["genome_link"]["message"]
+    assert report["genome_match"] is None
+
+
+def test_header_report_empty_derived_from_keeps_a_reference_link(record, tmp_path):
+    metadata = copy.deepcopy(record)
+    metadata["derivedFrom"] = []
+    metadata["genomeReference"] = {
+        "accession": "GCF_000001405.40",
+        "seqcol_id": "S" * 32,
+        "assemblyName": "GRCh38.p14",
+    }
+    version = b"##gff-version 3\n"
+    path = tmp_path / "derived-from-empty-reference.gff3"
+    path.write_bytes(
+        version + fhr(**metadata).output_gff3().encode("utf-8") + BODY[len(version) :]
+    )
+    report = header_report(path)
+    assert report["schema"]["ok"] is True
+    assert report["genome_link"] == {"ok": True, "message": "genome link by reference"}
+
+
+def test_header_report_non_sequence_derived_from_keeps_a_reference_link(
+    record, tmp_path
+):
+    metadata = copy.deepcopy(record)
+    metadata["derivedFrom"] = 1
+    metadata["genomeReference"] = {
+        "accession": "GCF_000001405.40",
+        "seqcol_id": "S" * 32,
+        "assemblyName": "GRCh38.p14",
+    }
+    version = b"##gff-version 3\n"
+    path = tmp_path / "derived-from-scalar-reference.gff3"
+    path.write_bytes(
+        version + fhr(**metadata).output_gff3().encode("utf-8") + BODY[len(version) :]
+    )
+    report = header_report(path)
+    # The malformed derivedFrom is still a schema finding; the independent
+    # genomeReference link layer is preserved.
+    assert report["schema"]["ok"] is False
+    assert "$.derivedFrom" in report["schema"]["message"]
+    assert report["genome_link"] == {"ok": True, "message": "genome link by reference"}
+
+
+def test_header_report_valid_derived_from_parent_is_preserved(record, tmp_path):
+    metadata = copy.deepcopy(record)
+    metadata["derivedFrom"] = [dict(metadata["derivedFrom"][0])]
+    version = b"##gff-version 3\n"
+    path = tmp_path / "derived-from-valid.gff3"
+    path.write_bytes(
+        version + fhr(**metadata).output_gff3().encode("utf-8") + BODY[len(version) :]
+    )
+    report = header_report(path, EXAMPLES / "genome.fhr.fasta")
+    assert report["schema"]["ok"] is True
+    assert report["genome_link"] == {"ok": True, "message": "genome link by checksum"}
+    assert report["genome_match"] == "matched"
+
+
 # FHR and FHP are unchanged.
 
 

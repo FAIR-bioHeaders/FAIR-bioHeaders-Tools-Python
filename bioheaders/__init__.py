@@ -1678,6 +1678,18 @@ def _taxon_id(value):
     return match.group(1) if match else None
 
 
+def _derived_from_items(metadata):
+    """The ``derivedFrom`` entries of ``metadata`` when it is a YAML sequence.
+
+    A malformed value (a truthy scalar, mapping, or string) yields no items
+    here; the schema layer still receives and reports the original value.
+    Ancillary readers such as ``cross_check`` run on untrusted headers from
+    ``gff3.header_report`` and must not raise on that value.
+    """
+    value = metadata.get("derivedFrom") if isinstance(metadata, dict) else None
+    return value if isinstance(value, (list, tuple)) else []
+
+
 def cross_check(metadata, directives):
     """Warnings where an FHGFF3 header and native directives disagree.
 
@@ -1707,7 +1719,7 @@ def cross_check(metadata, directives):
     if accession is None:
         annotates = [
             item
-            for item in metadata.get("derivedFrom") or []
+            for item in _derived_from_items(metadata)
             if isinstance(item, dict) and item.get("relationship") == "annotates"
         ]
         # Invalid metadata can hold several; prefer the first with a checksum.

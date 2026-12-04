@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **`gff3.header_report` reports a malformed `derivedFrom` instead of raising
+  (Tools-Python#31).** A present, truthy value that is not a YAML sequence
+  (`#~derivedFrom: 1`, `1.5`, `true`, a mapping or a string) raised
+  `TypeError` from the native-directive cross-check, so the gff3-validator's
+  optional FHGFF3 header report crashed on an untrusted file. The schema
+  layer now reports the contract's own finding: FHGFF3
+  `properties.derivedFrom` is `{"type": "array"}` (bundled v0.6.0), so
+  `schema.ok` is `False` with the type message. Ancillary readers
+  (`cross_check`, link-form and genome-match) treat a non-sequence as no
+  parent entries; the schema still receives the original value, never a
+  repaired one. With no link form recorded, `genome_link` is `not checked`
+  rather than claiming one; a valid independent `genomeReference` link, a
+  valid parent list and `[]` keep their own results. The engine-backed path
+  takes its existing traced Python fallback (the pinned engine still marks
+  `reference_raises`) and returns the same report; no core change is made
+  here. Tests cover the reported scalars, falsy values, mapping and string
+  values, the empty list and a valid parent.
 - **`verify-links`' `genomeReference` comparison and `fhgm.check_models`
   through the engine (opt-in, ABI 0.5; FAIR-bioHeaders-Tools#214 W6,
   specs/009-engine-w6-routing).**

@@ -1148,9 +1148,12 @@ def header_report(path, genome, python):
     message that is the engine's text (``inexact-message``: a PyYAML syntax
     error, a deflate-data failure), an input the Python path raises on
     (``python-raises``, so the caller gets Python's exception: an unreadable
-    genome, or a report the engine marks ``reference_raises``), and an engine
-    limit (``engine-limit``), and an interpreter whose integer limit is not
-    the default the engine models (``integer-limit``, ``int_limit_modelled``)."""
+    genome), a report the engine marks ``reference_raises`` (the same
+    ``python-raises`` trace, but the Python path's own outcome is returned,
+    which may be its exception or, since Tools-Python#31, the structured
+    report for a malformed ``derivedFrom``), and an engine limit
+    (``engine-limit``), and an interpreter whose integer limit is not the
+    default the engine models (``integer-limit``, ``int_limit_modelled``)."""
     command = "gff3-header-report"
 
     def text_path(value):
@@ -1202,8 +1205,9 @@ def header_report(path, genome, python):
     if result.exact:
         return result.report
     if result.reference_raises is not None:
-        # The engine reports where Python raises (a truthy non-iterable
-        # derivedFrom): Python's exception is the toolkit's behaviour.
+        # The pinned engine marks where its reference model raises (a truthy
+        # non-iterable derivedFrom). The Python path is authoritative and may
+        # now report instead; either way its outcome is returned.
         reason = "python-raises"
     else:
         reason = {
