@@ -74,8 +74,10 @@
   - **CI.** `python -B -W error -c "import bioheaders"` runs before the tests,
     so an invalid escape (a SyntaxWarning from Python 3.12) fails CI.
   - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the
-    FAIR-bioHeaders-Tools `main` merge commit of #279, `6d31b9b` (package
-    version 0.4.0, ABI 0.5). The next `core-v*` release replaces it.
+    FAIR-bioHeaders-Tools `main` merge commit of #280, `167c040` (package
+    version 0.4.0, ABI 0.5; it carries #279's W6 exports and #280's
+    follow-up: `ParentRow.reference`, `fhgm_bundle`, the PyYAML flow and
+    block reader fixes). The next `core-v*` release replaces it.
   - Python stays the default.
 
 - The engine pin moves to the released `core-v0.4.0` (`23c2ccd`;

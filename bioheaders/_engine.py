@@ -46,7 +46,7 @@ from collections import deque
 REQUIRED_ABI = "0.5"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "6d31b9b345e5c24fa7a48e3877be913a3870f42c"
+ENGINE_COMMIT = "167c040e981dc1b3fa5e9e8d80104b1f2d0b86d6"
 #: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``.
 #: Until one does (PyPI's 0.4.0 has ABI 0.4), the hint says to build the
 #: engine from ``ENGINE_COMMIT``.

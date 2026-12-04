@@ -50,7 +50,7 @@ An independent review found engine-mode output that differed from the Python pat
 
 ## Requirements *(mandatory)*
 
-- **FR-001**: `REQUIRED_ABI` is `"0.5"`. `.github/engine-pin.json` names the FAIR-bioHeaders-Tools `main` merge commit of #279, `6d31b9b345e5c24fa7a48e3877be913a3870f42c` (package version 0.4.0, ABI 0.5).
+- **FR-001**: `REQUIRED_ABI` is `"0.5"`. `.github/engine-pin.json` names the FAIR-bioHeaders-Tools `main` merge commit of #280 (which carries #279), `167c040e981dc1b3fa5e9e8d80104b1f2d0b86d6` (package version 0.4.0, ABI 0.5).
 - **FR-002**: `verify-links` with a `genomeReference` target gives the same output and exit status in both modes (`tests/engine_commands_test.py`).
 - **FR-003**: `fhgm.check_models` gives the same outcome in both modes, under both contracts (`tests/engine_fhgm_test.py`). The outcome is either the layers, the label, the printed block and the warnings, or the same exception.
 - **FR-004**: Every fallback is a traced `fallback` event. `FALLBACK_REASONS` drops `d08` and `legacy-fhr-json`, and gains `divergence`, `bundle-mismatch`, `integer-limit`, `python-number` (a `verify`/`verify-links` rejection only of numbers Python reads otherwise; review of FAIR-bioHeaders-Tools#280, finding 2) and `missing-feature` (an engine without `fhgm_bundle` or `ParentRow.reference`, which report the same ABI and version as one with them; review of FAIR-bioHeaders-Tools#280, finding 7).

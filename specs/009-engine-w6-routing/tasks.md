@@ -9,4 +9,7 @@
   - D-08 falls back on any `TypeError`/`ValueError`, and a reference limit is `engine-limit`;
   - a seeded differential test over tricky characters, which passes under Python 3.13 and 3.14.
 - [x] T004 `REQUIRED_ABI` 0.5 and `.github/engine-pin.json` to #279's merge commit; docs and changelog.
+- [x] T004a Fold in the independent review of #30 (Claude Fable 5.2, 8 findings + 1 pre-existing): engine fixes in FAIR-bioHeaders-Tools#280; parent rows from `ParentRow.reference`; the whole FHGM bundle compared (`fhgm_bundle`); `python-number` divergences; install hint; warning-free import in CI.
+- [x] T004b Fold in #280's reviews: `integer-limit` and `python-number` fallbacks, `missing-feature` detection.
+- [x] T004c Re-pin to #280's merge commit `167c040`.
 - [ ] T005 PR, CI green (Engine mode and pytest).
