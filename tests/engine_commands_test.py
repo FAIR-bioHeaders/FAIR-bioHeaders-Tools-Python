@@ -55,21 +55,29 @@ class Spy:
 
     def __init__(self, monkeypatch):
         self.strips = 0
-        self.reports = []  # True: engine claims; False: the Python path
-        self.references = []  # the engine's genomeReference result, or None
+        self.reports = []  # True: the engine's parent rows; False: the Python path
+        self.inside = False  # within the engine route
         real_strip, real_report = _engine.strip, cli._links_report
+        real_route = cli._verify_links_engine
 
         def strip(*args, **kwargs):
             self.strips += 1
             return real_strip(*args, **kwargs)
 
-        def report(args, data, parents, warnings, claims=None, reference=None):
-            self.reports.append(claims is not None)
-            self.references.append(reference)
-            return real_report(args, data, parents, warnings, claims, reference)
+        def report(args, data, parents, warnings):
+            self.reports.append(self.inside)
+            return real_report(args, data, parents, warnings)
+
+        def route(args, kind):
+            self.inside = True
+            try:
+                return real_route(args, kind)
+            finally:
+                self.inside = False
 
         monkeypatch.setattr(_engine, "strip", strip)
         monkeypatch.setattr(cli, "_links_report", report)
+        monkeypatch.setattr(cli, "_verify_links_engine", route)
 
 
 def run_cli(monkeypatch, capsys, mode, *argv):
@@ -447,7 +455,6 @@ def test_links_genome_reference_through_the_engine(
         monkeypatch, capsys, "verify-links", *extra, "ref.gff3", *files
     )
     assert spy.reports == [True]
-    assert spy.references[0] is not None
     assert f"genomeReference {reference['accession']}: " in out
     assert fallbacks(trace) == []
 
@@ -488,34 +495,57 @@ def test_links_genome_reference_python_raises(
     assert fallbacks(trace) == [("verify-links", "python-raises")]
 
 
-def test_genome_reference_unrepresentable_value():
-    """A value that is not plain JSON is left to the Python path."""
-    require_engine()
-    assert _engine.genome_reference_result({1: "x"}, []) == (None, "unrepresentable")
-    assert _engine.genome_reference_result({"seqcol_id": float("nan")}, []) == (
-        None,
-        "unrepresentable",
-    )
+def _refused_genome(metadata, line):
+    """A genome recording the reference's SeqCol digest with one more header
+    ``line`` (raw bytes) that the Python reader refuses; the reader stops
+    before the checksum, so it is left as it was."""
+    data = _genome(metadata, seqcol_id=SEQCOL)
+    end = data.index(b"\n") + 1
+    return data[:end] + b";~x-junk: " + line + b"\n" + data[end:]
 
 
-def test_genome_reference_result_shape(metadata):
-    """Matched genomes come back as their labels, as the Python path's."""
-    require_engine()
-    genome = _genome(metadata, seqcol_id=SEQCOL)
-    reference = {"accession": "PBARC", "seqcol_id": SEQCOL}
-    result, reason = _engine.genome_reference_result(
-        reference, [("x.txt", b""), ("g.fa", genome)]
-    )
-    assert reason is None
-    assert result == ("matched", "g.fa", ["g.fa"])
+#: Header values the engine reads but the Python reader refuses (its
+#: ``not checked`` reason), each in a genome that would otherwise match.
+REFUSED_GENOMES = {
+    "inf": b".inf",
+    "nan": b".nan",
+    "non-string-key": b"{1: x}",
+    "invalid-utf8": b"\xff",
+    "nel": "a\u0085b".encode(),
+    "line-separator": "a\u2028b".encode(),
+    "decimal-int-over-limit": b"9" * 4301,
+    "hex-int-over-limit": b"0x" + b"f" * 4000,
+}
 
 
-def test_links_legacy_fhr_json_parent_stays_on_the_python_path(
-    metadata, family, monkeypatch, capsys, trace
+@pytest.mark.parametrize("name", sorted(REFUSED_GENOMES))
+@pytest.mark.parametrize("extra", [(), ("--require-all",)])
+def test_links_parent_the_python_reader_refuses(
+    name, extra, metadata, tmp_path, monkeypatch, capsys, trace
 ):
-    """A parent typed FHR only by the legacy ``/fhr.json`` rule (the recorded
-    divergence, Tools#215) takes the Python path, so its verdict is the
-    reference's ``not matched``."""
+    """A parent the Python reader cannot read is ``not checked``, with the
+    reader's reason, in both modes: the engine reads every parent as the
+    Python reader does (ABI 0.5 ``ParentRow.reference``), for ``derivedFrom``
+    and ``genomeReference`` alike, or falls back with a traced reason."""
+    monkeypatch.chdir(tmp_path)
+    _reference_target(tmp_path)
+    (tmp_path / "g.fa").write_bytes(_refused_genome(metadata, REFUSED_GENOMES[name]))
+    (code, out, err), spy = both(
+        monkeypatch, capsys, "verify-links", *extra, "ref.gff3", "g.fa"
+    )
+    reasons = fallbacks(trace)
+    if code == 1:  # the Python reader raises (a YAML error)
+        assert out == "" and err and reasons == [("verify-links", "python-raises")]
+        return
+    assert "g.fa: not checked (" in out and "matched (g.fa)" not in out
+    assert reasons in ([], [("verify-links", "inexact-message")])
+    assert spy.reports == [not reasons]
+
+
+def test_links_legacy_fhr_json_parent(metadata, family, monkeypatch, capsys, trace):
+    """A parent typed FHR only by the legacy ``/fhr.json`` rule (Tools#215) is
+    typed FHR by the engine's reading of it too, so the engine's run gives the
+    reference's ``not matched`` and nothing falls back."""
     monkeypatch.chdir(family)
     legacy = copy.deepcopy(metadata)
     legacy["schema"] = (
@@ -527,12 +557,12 @@ def test_links_legacy_fhr_json_parent_stays_on_the_python_path(
     (code, out, _), spy = both(
         monkeypatch, capsys, "verify-links", "target.fhp.fa", "legacy.fhr.fa"
     )
-    assert spy.reports == [False]
+    assert spy.reports == [True]
     assert code == 3
     assert out.startswith(
         "derivedFrom[0] FHR translatedFrom: not matched (legacy.fhr.fa"
     )
-    assert fallbacks(trace) == [("verify-links", "legacy-fhr-json")]
+    assert fallbacks(trace) == []
 
 
 def _legacy_file(record):
@@ -552,20 +582,28 @@ def _legacy_file(record):
     return (header + f";~checksum: {digest}\n>s\nACGT\n").encode()
 
 
-def test_links_unchecked_parent_divergence_is_traced(
+def test_links_parent_reasons_are_the_python_readers(
     family, monkeypatch, capsys, trace
 ):
-    """Where the Python reader computes a checksum for a parent the engine
-    could not check, the engine's reason stands and the divergence is traced."""
+    """Each parent's checksum, type and reason come from the engine's reading
+    of it, not from replaying the Python reader: a patched ``_parent`` changes
+    only the Python path."""
     require_engine()
     monkeypatch.chdir(family)
-    monkeypatch.setattr(cli, "_parent", lambda path: ("X" * 43 + "=", "FHR", None, {}))
-    status, out, _ = run_cli(
+    expected = run_cli(
         monkeypatch, capsys, "rust", "verify-links", "target.fhp.fa", "plain.fa"
     )
-    assert status == 0
-    assert out.startswith("derivedFrom[0] FHR translatedFrom: not checked (plain.fa: ")
-    assert [e["event"] for e in events(trace)] == ["python-accepted"]
+    monkeypatch.setattr(cli, "_parent", lambda path: ("X" * 43 + "=", "FHR", None, {}))
+    assert (
+        run_cli(
+            monkeypatch, capsys, "rust", "verify-links", "target.fhp.fa", "plain.fa"
+        )
+        == expected
+    )
+    assert expected[1].startswith(
+        "derivedFrom[0] FHR translatedFrom: not checked (plain.fa: "
+    )
+    assert events(trace) == []
 
 
 @pytest.mark.parametrize("over", [0, 1])
@@ -809,3 +847,157 @@ def test_links_header_family_mismatch_stays_on_the_python_path(
     assert events(trace) == [
         {"event": "fallback", "command": "verify-links", "reason": "r17-only"}
     ]
+
+
+# ----------------------------------------------- Python's integer limit
+
+#: A decimal literal Python's ``int()`` refuses, and a hex literal it reads
+#: but cannot print, both over the default 4,300-digit conversion limit.
+OVER_LIMIT = {"decimal": "9" * 4301, "hex": "0x" + "f" * 3572}
+
+
+def with_header_line(data, line):
+    """DATA with LINE added as its second FHR header line (the checksum
+    covers the sequence only, so it still holds)."""
+    first = data.index(b"\n") + 1
+    return data[:first] + b";~" + line.encode() + b"\n" + data[first:]
+
+
+@pytest.mark.parametrize("value", sorted(OVER_LIMIT))
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("verify", "t.fhr.fa"),
+        ("verify", "--type", "fasta", "-"),
+        ("verify-links", "t.fhr.fa"),
+        ("validate", "t.fhr.fa"),
+        ("convert", "t.fhr.fa", "out.yaml"),
+        ("combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", "out.fa"),
+    ],
+    ids=["verify", "verify-stdin", "verify-links", "validate", "convert", "combine"],
+)
+def test_integers_over_pythons_limit_take_the_python_path(
+    metadata, tmp_path, monkeypatch, capsys, trace, argv, value
+):
+    """#280 review finding 5: the engine keeps integers of any length
+    exactly, while the Python reader refuses a long decimal literal and
+    cannot print a long value. A record holding one runs the Python path,
+    so the output and exit status are the reference's."""
+    data = with_header_line(build(metadata), f"x-other: {OVER_LIMIT[value]}")
+    stamped = checksum_of(build(metadata))
+    limit = getattr(sys, "get_int_max_str_digits", None)
+    if limit is not None:  # Python 3.11+: lift the limit to stamp the checksum
+        previous = limit()
+        sys.set_int_max_str_digits(0)
+    try:
+        from bioheaders.cli import checksum
+
+        data = data.replace(stamped.encode(), checksum(data, "fasta").encode())
+    finally:
+        if limit is not None:
+            sys.set_int_max_str_digits(previous)
+    (tmp_path / "t.fhr.fa").write_bytes(data)
+    (tmp_path / "seq.fa").write_bytes(FASTA)
+    (tmp_path / "meta.yaml").write_text(
+        "".join(
+            line[2:] + "\n" for line in data.decode().splitlines() if line[:2] == ";~"
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+
+    def before():
+        (tmp_path / "out.yaml").unlink(missing_ok=True)
+        (tmp_path / "out.fa").unlink(missing_ok=True)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+
+    (code, _, err), _ = both(monkeypatch, capsys, *argv, before=before)
+    if limit is not None:
+        assert code != 0, err
+        assert not (tmp_path / "out.yaml").exists()
+        assert not (tmp_path / "out.fa").exists()
+    else:  # no limit before Python 3.10.7: both backends read the record
+        assert code == 0, err
+    assert [reason for _, reason in fallbacks(trace)] == ["integer-limit"]
+    assert [e for e in events(trace) if e["event"] != "fallback"] == []
+    assert [e for e in events(trace) if e["event"] != "fallback"] == []
+
+
+# ------------------------------------------------- engine feature detection
+
+
+def test_engine_features_are_detected(monkeypatch):
+    """#280 review finding 7: an engine built before ``fhgm_bundle`` and
+    ``ParentRow.reference`` reports the same ABI and version, so each is
+    detected by name, not by the pin alone."""
+    require_engine()
+    import dataclasses
+
+    import fair_bioheaders_tools as fht
+
+    assert _engine.has_feature("fhgm_bundle")
+    assert _engine.has_feature("parent_reference")
+    monkeypatch.delattr(fht, "fhgm_bundle")
+    fields = [
+        (f.name, f.type)
+        for f in dataclasses.fields(fht.ParentRow)
+        if f.name != "reference"
+    ]
+    monkeypatch.setattr(
+        fht, "ParentRow", dataclasses.make_dataclass("ParentRow", fields)
+    )
+    assert not _engine.has_feature("fhgm_bundle")
+    assert not _engine.has_feature("parent_reference")
+    with pytest.raises(ValueError):
+        _engine.has_feature("unknown")
+
+
+def test_links_without_parent_reference_take_the_python_path(
+    family, monkeypatch, capsys, trace
+):
+    """An engine without ``ParentRow.reference`` leaves verify-links to the
+    Python path (a traced ``missing-feature`` fallback)."""
+    monkeypatch.chdir(family)
+    monkeypatch.setattr(_engine, "has_feature", lambda name: name != "parent_reference")
+    argv = ["verify-links", "target.fhp.fa", "genome.fhr.fa", "other.fhr.fa"]
+    (code, out, _), spy = both(monkeypatch, capsys, *argv)
+    assert spy.reports == [False]
+    assert fallbacks(trace) == [("verify-links", "missing-feature")]
+
+
+# ----------------------- numbers Python reads as another value (python-number)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("verify", "t.fhr.fa"),
+        ("verify", "--type", "fasta", "-"),
+        ("verify-links", "t.fhr.fa"),
+    ],
+    ids=["verify", "verify-stdin", "verify-links"],
+)
+def test_numbers_python_reads_otherwise_keep_the_python_verdict(
+    metadata, tmp_path, monkeypatch, capsys, trace, argv
+):
+    """Review of #280 (``hr.py``): ``0.99999999999999999999`` is not an
+    integer, but Python reads it as ``1.0``, which is. The engine rejects
+    only what Python accepts, so the Python path's verdict stands (a traced
+    ``python-number`` fallback) rather than the engine's error."""
+    data = build(metadata).replace(
+        b";~  L50: 1\n", b";~  L50: 0.99999999999999999999\n"
+    )
+    assert b"0.999" in data
+    data = data.replace(
+        checksum_of(build(metadata)).encode(),
+        cli.checksum(data, "fasta").encode(),
+    )
+    (tmp_path / "t.fhr.fa").write_bytes(data)
+    monkeypatch.chdir(tmp_path)
+
+    def before():
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+
+    (code, _, err), _ = both(monkeypatch, capsys, *argv, before=before)
+    assert code == 0, err
+    assert [reason for _, reason in fallbacks(trace)] == ["python-number"]
+    assert [e for e in events(trace) if e["event"] != "fallback"] == []

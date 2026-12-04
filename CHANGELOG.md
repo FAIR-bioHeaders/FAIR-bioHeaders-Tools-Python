@@ -5,37 +5,74 @@
 - **`verify-links`' `genomeReference` comparison and `fhgm.check_models`
   through the engine (opt-in, ABI 0.5; FAIR-bioHeaders-Tools#214 W6,
   specs/009-engine-w6-routing).**
-  - **D-08.** With `BIOHEADERS_ENGINE=rust`, a `verify-links` target that
-    records a `genomeReference` no longer falls back (`d08` is gone).
-    - The engine compares the value with the supplied genomes'
-      recorded `seqcol_id` and `accessionID.name`
-      (`Engine.genome_reference_result`). It works on the bytes already
-      read for the parent links, so the output and exit status are the
-      Python path's.
+  - **D-08 and parent rows.** With `BIOHEADERS_ENGINE=rust`, a
+    `verify-links` target that records a `genomeReference` no longer falls
+    back (`d08` is gone), and neither does a parent typed FHR only by the
+    legacy `/fhr.json` rule (`legacy-fhr-json` is gone).
+    - The engine reads each parent once and gives the Python reader's view
+      of it (`ParentRow.reference`): its checksum, header type and
+      metadata, or the reason the Python reader cannot read it (such as a
+      non-finite number, a non-string key, invalid UTF-8, a line separator
+      or an integer over Python's 4300-digit limit). The `derivedFrom` and
+      `genomeReference` comparisons are then the Python path's own, over
+      those values, so a parent the Python reader refuses is `not checked`
+      with its reason in both modes, and no genome is scanned twice.
     - These cases fall back, traced:
-      - a genome the Python path raises reading (`python-raises`);
+      - a parent the Python reader raises on (`python-raises`);
       - engine limits;
-      - a value that is not plain JSON (`unrepresentable`).
+      - a reason that is the engine's text, not the reader's
+        (`inexact-message`).
   - **FHGM.** With the engine selected and `BIOHEADERS_EXPERIMENTAL_FHGM`
     open, the model layers come from the engine
     (`Engine.fhgm_check_models`).
     - It runs after the Python path's own contract selection, gate, draft
       warning and digest checks, so those behave exactly as before.
     - The report is used only when it is the reference's in full: the
-      bundled label, contract and disclosure, digest-verified FHGFF3 bases
-      the engine also carries, no inexact text and no pinned divergence.
+      engine's FHGM bundle is this package's (the registry entry, the base
+      registry and every artifact and base file's SHA-256, compared with
+      `fair_bioheaders_tools.fhgm_bundle`), the same label, contract and
+      disclosure, no inexact text and no pinned divergence.
     - Otherwise the Python path runs, traced:
       - `argument-type`;
       - `bundle-mismatch`;
       - `python-raises`;
       - `engine-limit`;
       - `inexact-message`;
-      - `divergence`: decision 9's ECMA-262 whitespace, or K3's Unicode
-        version.
-  - **Tests.** Both backends give the same output, report, warnings or
-    exception (`tests/engine_commands_test.py`, `tests/engine_fhgm_test.py`).
-    This includes a seeded differential test over characters where ECMA-262,
-    Python's `re`, `repr` or Unicode normalisation may disagree.
+      - `divergence`: decision 9's ECMA-262 whitespace, K3's Unicode
+        version, or a header number whose exact value is not the one Python
+        reads (`python-number`: excess precision, an exponent beyond f64,
+        a non-finite float, an integer over Python's 4300-digit limit).
+  - **Tests.** For every case in `tests/engine_commands_test.py` and
+    `tests/engine_fhgm_test.py`, both backends give the same output, report,
+    warnings or exception; where the engine's answer might differ, it falls
+    back, traced, and the Python path gives the output. The cases include a
+    seeded differential test over characters where ECMA-262, Python's `re`,
+    `repr` or Unicode normalisation may disagree, a differential test over
+    header numbers (excess precision, exponents, `inf`/`nan`, big, hex,
+    octal and YAML 1.1 integers), and parents the Python reader refuses.
+  - **Integers over Python's limit.** The engine keeps integers of any
+    length exactly; the Python reader refuses a decimal literal over 4300
+    digits and cannot print a longer value. A record holding one now runs
+    the Python path (`integer-limit`, traced) in `verify` (stdin included),
+    `verify-links`, the read hooks behind `validate`, `convert` and `combine`,
+    and `convert`'s and `combine`'s writers, so the error and exit status
+    are the reference's.
+  - **Numbers Python reads as another value.** When the engine rejects a
+    `verify` or `verify-links` target that the Python reader accepts, and the
+    engine passes the record as Python reads it (its decimals as Python's
+    floats: `0.99999999999999999999` is `1.0`, an integer), the Python
+    path's verdict stands (`python-number`, traced). A deliberate decision-9
+    difference still gives the engine's error (`python-accepted`). A
+    decimal `-0.0` now keeps its sign, as Python's float does (engine fix).
+  - **Feature detection.** An engine built before `fhgm_bundle` or
+    `ParentRow.reference` reports the same ABI and version as one with them,
+    so each route checks for its feature by name as well as by the pin; one
+    without it runs the Python path (`missing-feature`, traced).
+  - **Install hint.** Until an engine release has ABI 0.5 (PyPI's 0.4.0 has
+    ABI 0.4), the engine-missing and ABI-mismatch errors say to build it from
+    the pinned commit.
+  - **CI.** `python -B -W error -c "import bioheaders"` runs before the tests,
+    so an invalid escape (a SyntaxWarning from Python 3.12) fails CI.
   - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the
     FAIR-bioHeaders-Tools `main` merge commit of #279, `6d31b9b` (package
     version 0.4.0, ABI 0.5). The next `core-v*` release replaces it.

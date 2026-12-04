@@ -5,9 +5,11 @@
 
 import base64
 import hashlib
+import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -112,6 +114,25 @@ def test_incompatible_engine_is_refused(monkeypatch):
     monkeypatch.setattr(engine, "ABI_VERSION", "9.9")
     with pytest.raises(ImportError, match="ABI"):
         bioheaders.set_engine("rust")
+
+
+def test_install_hint_names_the_pinned_engine():
+    """The hint names .github/engine-pin.json's commit and ABI; until an
+    engine release has this ABI, it says to build from that commit (PyPI
+    0.4.0 has ABI 0.4)."""
+    pin = json.loads(
+        (Path(__file__).parents[1] / ".github" / "engine-pin.json").read_text()
+    )
+    assert _engine.ENGINE_COMMIT == pin["commit"]
+    assert _engine.REQUIRED_ABI == pin["abi"]
+    hint = _engine.install_hint()
+    if _engine.ENGINE_RELEASED:
+        assert hint == "install it with: pip install fair-bioheaders-tools"
+    else:
+        assert (
+            f"@{pin['commit']}#subdirectory=crates/fair-bioheaders-tools-python" in hint
+        )
+        assert "0.4.0 on PyPI has ABI 0.4" in hint
 
 
 def test_rust_reads_and_validates(rust):

@@ -116,12 +116,16 @@ returned only when it is the reference's in full. These fall back, traced:
 - engine limits.
 
 Since ABI 0.5, two more paths run through the engine.
-- **`verify-links`'s `genomeReference` comparison** (spec 007 D-08;
-  `Engine.genome_reference_result`) runs over the same genome bytes. The
-  fallbacks are:
-  - a genome the Python path raises on (`python-raises`);
+- **`verify-links`'s parent rows and `genomeReference` comparison** (spec 007
+  D-08): the engine reads each parent once and gives the Python reader's view
+  of it (`ParentRow.reference`: checksum, header type and metadata, or the
+  reader's reason); `cli._links_report` compares those values as on the
+  Python path. The fallbacks are:
+  - a parent the Python reader raises on (`python-raises`);
   - engine limits;
-  - a value that is not plain JSON (`unrepresentable`).
+  - a reason that is the engine's text (`inexact-message`);
+  - a target holding an integer over Python's limit (`integer-limit`);
+  - an engine without `ParentRow.reference` (`missing-feature`).
 - **`fhgm.check_models`** (`Engine.fhgm_check_models`; specs/009-engine-w6-routing)
   runs after the Python path's own gate, contract selection, draft warning
   and digest checks. It stays behind `BIOHEADERS_EXPERIMENTAL_FHGM`. The
@@ -130,14 +134,25 @@ Since ABI 0.5, two more paths run through the engine.
   - a carrier or predecessors the Python path reads its own way
     (`argument-type`: not `bytes`/`bytearray`, or predecessors that are not a
     list or tuple);
-  - a contract or FHGFF3 base other than the bundled, digest-verified one (`bundle-mismatch`);
+  - an engine FHGM bundle other than this package's: registry entry, base registry or any
+    artifact or base file's SHA-256 (`bundle-mismatch`, against `fair_bioheaders_tools.fhgm_bundle`);
   - `python-raises`;
   - engine limits;
   - `inexact-message`;
   - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
-    whitespace, or K3's Unicode version).
+    whitespace, K3's Unicode version, or a header number Python reads otherwise,
+    `python-number`);
+  - an engine without `fhgm_bundle` (`missing-feature`).
 
   Every input is held in memory, as on the Python path.
+
+  The engine keeps integers of any length exactly; the Python reader does not
+  (4300 digits). `verify`, `verify-links`, the read hooks, `convert` and
+  `combine` run the Python path (`integer-limit`) for a record holding one.
+  When `verify` or `verify-links` is rejected by the engine but accepted by
+  the Python reader, and the engine passes the record as Python reads it,
+  the rejection came from header numbers only and the Python verdict stands
+  (`python-number`); otherwise the engine's error stands (`python-accepted`).
 
 The pin names the Tools `main` merge commit of #279 (`6d31b9b`, package version 0.4.0, ABI 0.5). Between releases it may name a
 Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.

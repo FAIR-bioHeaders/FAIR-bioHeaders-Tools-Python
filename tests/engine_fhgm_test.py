@@ -171,7 +171,7 @@ def outcome(mode, data, predecessors):
                 result = (
                     "report",
                     report.label,
-                    json.dumps(report.layers(), sort_keys=True),
+                    json.dumps(report.layers()),
                     report.lines(),
                 )
             except Exception as error:  # noqa: BLE001 - the exception is the datum
@@ -331,6 +331,114 @@ def test_base_registry_the_engine_cannot_see_falls_back(
     assert both(carrier(header([record()])), [], trace) == ["bundle-mismatch"]
 
 
+#: Header numbers whose exact value, Python's float or Python's integer limit
+#: (4300 digits) may make the engine's reading differ from the reference's:
+#: excess precision, exponents beyond f64 either way, subnormals, signed
+#: zeros, non-finite floats, big and over-limit integers, and the hex, octal,
+#: underscore and other YAML 1.1 forms (review of #30).
+NUMBERS = [
+    "1",
+    "0",
+    "-0",
+    "1.0",
+    "0.1",
+    "0.5",
+    "-0.0",
+    "1.0e-400",
+    "-1.0e-400",
+    "0.99999999999999999999",
+    "1.00000000000000000001",
+    "4.99999999999999999999999",
+    "9007199254740993.0",
+    "5.0e-324",
+    "2.0e-324",
+    "2.2250738585072011e-308",
+    "1.7976931348623157e+308",
+    "1.7976931348623159e+308",
+    "1.0e+309",
+    "1.0e+400",
+    "-1.0e+400",
+    "1E+400",
+    "1e400",
+    ".1e+310",
+    "1_0.0e+400",
+    "0.0e+400",
+    "123456789012345678901234567890.0",
+    "123456789012345678901234567890",
+    "9007199254740993",
+    "18446744073709551616",
+    "9" * 4300,
+    "9" * 4301,
+    "-" + "9" * 4301,
+    "0x" + "f" * 3571,
+    "0x" + "f" * 3572,
+    "0x10",
+    "0o17",
+    "017",
+    "0b101",
+    "1_000",
+    "1:30",
+    "+5",
+    ".inf",
+    "-.inf",
+    ".nan",
+    ".NaN",
+    "1.5",
+]
+
+#: Where a number is written: the BUSCO-style completeness block (total or
+#: one count) and a feature count, each a value the released schema types.
+NUMBER_PLACES = [
+    "completeness:\n#~  lineageDataset: insecta_odb10\n#~  total: {}\n"
+    "#~  completeSingle: 1\n#~  completeDuplicated: 0\n#~  fragmented: 0\n"
+    "#~  missing: 0",
+    "completeness:\n#~  lineageDataset: insecta_odb10\n#~  total: 5\n"
+    "#~  completeSingle: {}\n#~  completeDuplicated: 0\n#~  fragmented: 0\n"
+    "#~  missing: 0",
+    "featureCount:\n#~- featureType: gene\n#~  count: {}",
+]
+
+
+def _with_line(data, line):
+    """``data`` with one more raw header line before its checksum line and
+    the checksum recomputed; where the Python path cannot compute one (an
+    over-limit integer, a value it refuses to read), the stale checksum is
+    kept."""
+    lead, rest = data.split(b"#~checksum: ", 1)
+    stated, body = rest.split(b"\n", 1)
+    place = b"A" * 43 + b"="
+    whole = lead + b"#~" + line.encode() + b"\n#~checksum: " + place + b"\n" + body
+    try:
+        recomputed = checksum(whole, "gff3")
+    except Exception:  # noqa: BLE001 - the carrier is then refused or stale
+        return whole.replace(place, stated, 1)
+    return whole.replace(place, recomputed.encode(), 1)
+
+
+def _number_cases():
+    base = carrier(header([record()]))
+    for number in NUMBERS:
+        for where, place in enumerate(NUMBER_PLACES):
+            yield f"{where}-{number[:24]}", _with_line(base, place.format(number)), []
+
+
+@pytest.mark.parametrize("contract", ["0.1", "draft"], indirect=True)
+def test_differential_numbers(contract, trace):
+    """Differential test: every header number gives the same outcome in both
+    modes, the engine answering or falling back (``divergence``, for a
+    ``python-number`` mark) wherever its reading might not be Python's."""
+    answered = marked = 0
+    for name, data, predecessors in _number_cases():
+        expected = outcome("python", data, predecessors)
+        events(trace)
+        got = outcome("rust", data, predecessors)
+        assert got == expected, name
+        reasons = fallbacks(trace)
+        answered += not reasons
+        marked += reasons == ["divergence"]
+    assert answered > 40 and marked > 20, (answered, marked)
+
+
 #: Characters where ECMA-262, Python's `re`, `repr` or Unicode normalisation
 #: may disagree: controls and line terminators, every kind of space, format
 #: characters, combining marks, compatibility forms and characters assigned
@@ -455,3 +563,12 @@ def test_differential_tricky_characters(contract, trace):
         assert got == expected, name
         answered += not fallbacks(trace)
     assert answered > 50, answered
+
+
+def test_missing_fhgm_bundle_falls_back(contract, monkeypatch, trace):
+    """An engine without ``fhgm_bundle`` (built before it, with the same ABI
+    and version) cannot prove its FHGM bundle: the Python path runs."""
+    from bioheaders import _engine
+
+    monkeypatch.setattr(_engine, "has_feature", lambda name: name != "fhgm_bundle")
+    assert both(carrier(header([record()])), [], trace) == ["missing-feature"]

@@ -12,13 +12,12 @@ import sys
 import tempfile
 import warnings
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from datetime import date
 from functools import partial
 from itertools import chain
 from pathlib import Path
-from types import SimpleNamespace
 
 import yaml
 from jsonschema.exceptions import ValidationError
@@ -1071,6 +1070,8 @@ def _convert(args):
         reason = _convert_engine_reason(
             args.input, input_format, output_format, args.output
         )
+        if reason is None and _engine.python_int_limit(data.__dict__):
+            reason = "integer-limit"
         if reason is None:
             return _convert_engine(args, data, input_format, output_format)
         _engine.trace_fallback("convert", reason)
@@ -1293,6 +1294,8 @@ def _combine_from(args, kind, sequence):
     validate_header_family(data, kind)
     if _engine.active():
         reason = _combine_engine_reason(args.metadata, sequence, output)
+        if reason is None and _engine.python_int_limit(data.__dict__):
+            reason = "integer-limit"
         if reason is None:
             return _combine_engine(args, kind, sequence, data, output)
         _engine.trace_fallback("combine", reason)
@@ -1490,9 +1493,15 @@ def _verify_engine(args, kind):
     """``verify`` with the opt-in Rust engine (Project 14): the engine scans,
     parses, validates and checks the checksum; the advisory warnings and the
     output are the Python reader's."""
-    metadata, engine_warnings = _engine.verify(
-        args.input, kind, open_input, lambda: _verify_python(args, kind, False)
+    result = _engine.verify(
+        args.input,
+        kind,
+        open_input,
+        lambda replay=None: _verify_python(args, kind, False, replay),
     )
+    if result is None:  # the Python path ran (an integer over Python's limit)
+        return None
+    metadata, engine_warnings = result
     data = fhr()
     data.__dict__.update(metadata)
     note_header_type(data.header_type())
@@ -1504,9 +1513,12 @@ def _verify_engine(args, kind):
     return None
 
 
-def _verify_python(args, kind, lane):
+def _verify_python(args, kind, lane, replay=None):
+    """``verify`` on the Python path; ``replay`` is standard input's bytes
+    (a stream) kept by an engine run that hands over to this path."""
     sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES) if lane else None
-    with open_input(args.input) as stream:
+    source = open_input(args.input) if replay is None else nullcontext(replay)
+    with source as stream:
         scan = SequenceScan(
             read_chunks(stream), kind, observer=sink.feed if sink else None
         )
@@ -2011,35 +2023,31 @@ def _links_target(args, kind):
     return data, scan
 
 
-def _legacy_fhr_schema(schema):
-    """Whether only the legacy ``/fhr.json`` rule types ``schema`` as FHR."""
-    return (
-        selection.parse(schema) is None
-        and isinstance(schema, str)
-        and schema.endswith("/fhr.json")
-    )
-
-
 def _verify_links_engine(args, kind):
     """``verify-links`` with the opt-in Rust engine (Project 14, Tools#214 W1
-    slice D): the engine verifies the target and decides every ``derivedFrom``
-    claim from the parents' recomputed checksums; the output is the Python
-    path's, line for line. Returns None, before printing anything, for the
-    runs the engine does not cover, which take the Python path (each recorded
-    as a ``fallback`` trace event with the reason in brackets): stdin
-    (``stdin``) or a non-regular input (``non-regular``), an input that cannot
-    be read (``unreadable``; the Python path then fails with its own error
-    text), more data than ``LINKS_BUFFER_LIMIT`` (``size-limit``), more than
-    ``LINKS_PARENT_LIMIT`` parents (``parent-limit``), labels the engine
-    cannot carry (``label-limit``), a target whose only engine errors are
-    header-family (R17) errors, which ``verify-links`` does not check
-    (``r17-only``), and a parent typed FHR only by the legacy ``/fhr.json``
-    rule (``legacy-fhr-json``, Tools#215). A target recording a
-    ``genomeReference`` (spec 007 D-08) is compared with the supplied genomes
-    by the engine too (ABI 0.5), except where the Python path raises reading a
-    genome (``python-raises``), an engine limit refuses one
-    (``engine-limit``) or the value is not plain JSON (``unrepresentable``)."""
+    slice D): the engine verifies the target and reads every parent once,
+    giving each the Python reader's own view of it (ABI 0.5
+    ``ParentRow.reference``: its checksum, header type and metadata, or the
+    reason it cannot be read); the ``derivedFrom`` and ``genomeReference``
+    (spec 007 D-08) comparisons are then this module's, over those values, so
+    the output is the Python path's, line for line. Returns None, before
+    printing anything, for the runs the engine does not cover, which take the
+    Python path (each recorded as a ``fallback`` trace event with the reason
+    in brackets): stdin (``stdin``) or a non-regular input (``non-regular``),
+    an input that cannot be read (``unreadable``; the Python path then fails
+    with its own error text), more data than ``LINKS_BUFFER_LIMIT``
+    (``size-limit``), more than ``LINKS_PARENT_LIMIT`` parents
+    (``parent-limit``), labels the engine cannot carry (``label-limit``), a
+    target whose only engine errors are header-family (R17) errors, which
+    ``verify-links`` does not check (``r17-only``), a parent the Python
+    reader raises on (``python-raises``) or an engine limit refuses
+    (``engine-limit``), a parent whose reason is the engine's text
+    rather than the Python reader's (``inexact-message``), a target holding
+    an integer over Python's 4,300-digit limit (``integer-limit``) and an
+    engine without ``ParentRow.reference`` (``missing-feature``)."""
     reason = _links_engine_guard(args)
+    if reason is None and not _engine.has_feature("parent_reference"):
+        reason = "missing-feature"
     if reason is not None:
         _engine.trace_fallback("verify-links", reason)
         return None
@@ -2061,56 +2069,50 @@ def _verify_links_engine(args, kind):
     report = _engine.verify_parent_links(
         target, kind, buffers, args.require_all, lambda: _links_target(args, kind)
     )
-    del target
-    reason = _links_engine_scope(report)
-    if reason is not None:
-        _engine.trace_fallback("verify-links", reason)
+    del target, buffers
+    if isinstance(report, str):  # r17-only or integer-limit
+        _engine.trace_fallback("verify-links", report)
         return None
-    metadata = report.target.metadata or {}
-    reference = metadata.get("genomeReference")
-    reference_result = None
-    if reference:
-        # D-08 over the same genome bytes; a file of a type the Python path
-        # does not read is passed empty, by its name, and never read.
-        read = {index: data for (index, _, _), (_, data, _) in zip(supported, buffers)}
-        genomes = [
-            (path, read.get(index, b"")) for index, path in enumerate(args.parents)
-        ]
-        reference_result, reason = _engine.genome_reference_result(reference, genomes)
-        if reason is not None:
-            _engine.trace_fallback("verify-links", reason)
-            return None
-    del buffers
-    entries = metadata.get("derivedFrom") or []
-    if len(report.claims) != len(entries):
-        return None  # not reachable for a valid target: every entry is a claim
-    data = fhr()
-    data.__dict__.update(metadata)
-    note_header_type(data.header_type())
-    _warn_schema(data)
-    # The Python path's per-parent tuples, from the engine's rows:
+    # The Python path's per-parent tuples, from the engine's reading of each:
     # (path, checksum, header type, reason, metadata). Unsupported file types
     # never reach the engine, as the Python path never reads them.
     parents = [
         (path, None, None, "unsupported file type", None) for path in args.parents
     ]
     for (index, path, _), row in zip(supported, report.parents):
-        checksum = row.report.checksum
-        computed = checksum.computed if checksum is not None else None
-        if row.disposition == "unchecked" or computed is None:
-            parents[index] = (path,) + _unchecked_parent(path, row)
-        else:
-            parents[index] = (path, computed, None, None, None)
-    claims = [
-        (claim.verdict, [supported[i][0] for i in claim.parents])
-        for claim in report.claims
-    ]
+        parent, reason = _engine_parent(path, row.reference)
+        if reason is not None:
+            _engine.trace_fallback("verify-links", reason)
+            return None
+        parents[index] = parent
+    data = fhr()
+    data.__dict__.update(report.target.metadata or {})
+    note_header_type(data.header_type())
+    _warn_schema(data)
     warnings = [
         d.message
         for d in report.target.warnings()
         if d.code == "FHGFF3.directive-mismatch"
     ]
-    return _links_report(args, data, parents, warnings, claims, reference_result)
+    return _links_report(args, data, parents, warnings)
+
+
+def _engine_parent(path, reference):
+    """The Python path's ``_parent`` tuple for one parent from the engine's
+    ``ParentReference``, and None; or None and the fallback reason when the
+    Python reader raises on the parent (``python-raises``), an engine limit
+    refuses it (``engine-limit``) or the reason is not the Python reader's
+    exact text (``inexact-message``)."""
+    if reference.status == "read":
+        metadata = dict(reference.metadata)
+        return (path, reference.checksum, reference.header_type, None, metadata), None
+    if reference.status == "unread":
+        if not reference.exact:
+            return None, "inexact-message"
+        return (path, None, None, reference.reason, None), None
+    if reference.status == "limit":
+        return None, "engine-limit"
+    return None, "python-raises"
 
 
 def _links_engine_guard(args):
@@ -2138,41 +2140,12 @@ def _links_engine_guard(args):
     return None
 
 
-def _links_engine_scope(report):
-    """The fallback reason for an engine ``verify-links`` report whose run the
-    engine does not cover, or None."""
-    if report is None:  # a header-family error only: not a verify-links rule
-        return "r17-only"
-    for row in report.parents:
-        if _legacy_fhr_schema((row.report.metadata or {}).get("schema")):
-            return "legacy-fhr-json"
-    return None
-
-
-def _unchecked_parent(path, row):
-    """The Python path's ``_parent`` tuple tail for a parent the engine could
-    not check, with the Python reader's reason. Where the Python reader does
-    compute a checksum, the engine's reason stands and the divergence is
-    traced (``BIOHEADERS_ENGINE_TRACE``)."""
-    computed, _, reason, _ = _parent(path)
-    if computed is None:
-        return None, None, reason, None
-    diagnostic = row.report.first_error() or SimpleNamespace(
-        code=row.code, rule=None, message=row.message
-    )
-    _engine._trace("python-accepted", diagnostic)
-    return None, None, row.message or row.code, None
-
-
-def _links_report(args, data, parents, warnings, claims=None, reference_result=None):
+def _links_report(args, data, parents, warnings):
     """Print the ``verify-links`` report and return its exit status.
 
     ``parents`` are ``(path, checksum, header type, reason, metadata)`` tuples
-    (checksum None when none could be computed). ``claims``, from the engine,
-    gives each ``derivedFrom`` entry's verdict and parent indices; without it
-    the entries are compared here (the Python path). ``reference_result``,
-    from the engine, is the ``genomeReference`` comparison's ``(status,
-    detail, matched paths)``; without it the comparison is made here."""
+    (checksum None when none could be computed), from the Python reader or
+    from the engine's reading of each parent as the Python reader does."""
     entries = data.__dict__.get("derivedFrom") or []
     reference = data.__dict__.get("genomeReference")
     used, explained = set(), set()
@@ -2181,18 +2154,10 @@ def _links_report(args, data, parents, warnings, claims=None, reference_result=N
         print("no parent files recorded")
     for index, entry in enumerate(entries):
         label = f"derivedFrom[{index}] {entry['headerType']} {entry['relationship']}"
-        if claims is None:
-            matches = [
-                p for p in parents if p[1] is not None and p[1] == entry["checksum"]
-            ]
-            same_type = [
-                p for p in parents if p[1] is not None and p[2] == entry["headerType"]
-            ]
-        else:
-            verdict, indices = claims[index]
-            chosen = [parents[i] for i in sorted(indices)]
-            matches = chosen if verdict == "checked-pass" else []
-            same_type = chosen if verdict == "checked-fail" else []
+        matches = [p for p in parents if p[1] is not None and p[1] == entry["checksum"]]
+        same_type = [
+            p for p in parents if p[1] is not None and p[2] == entry["headerType"]
+        ]
         if matches:
             used.update(p[0] for p in matches)
             print(f"{label}: matched ({', '.join(p[0] for p in matches)})")
@@ -2211,9 +2176,7 @@ def _links_report(args, data, parents, warnings, claims=None, reference_result=N
         )
         print(f"{label}: not checked ({reason})")
     if reference:
-        status, detail, matched = reference_result or genome_reference_result(
-            reference, parents
-        )
+        status, detail, matched = genome_reference_result(reference, parents)
         used.update(matched)
         mismatch = mismatch or status == "not matched"
         unchecked = unchecked or status == "not checked"

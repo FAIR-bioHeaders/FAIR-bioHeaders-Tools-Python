@@ -8,12 +8,14 @@ or ``BIOHEADERS_ENGINE=rust`` (read once, at import) routes reading, validating
 and verifying FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
 through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
 ``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
-0.2). Since ABI 0.5 so is ``verify-links``'s ``genomeReference`` comparison
-(D-08), as are the opt-in FHGM model checks (``fhgm.check_models``).
-Writers (including ``strip``'s atomic and BGZF output), exports, assessment,
-JSON-LD and microdata stay in Python. So do the ``verify-links`` runs the
-engine does not cover, such as a parent typed FHR only by the legacy
-``/fhr.json`` URL rule and runs over ``LINKS_BUFFER_LIMIT``. Since ABI 0.3
+0.2). Since ABI 0.5 ``verify-links`` reads every parent as the Python reader
+does from the engine's single scan of it (``ParentRow.reference``), so its
+``derivedFrom`` and ``genomeReference`` (D-08) comparisons are the Python
+path's own over the same values, and the opt-in FHGM model checks
+(``fhgm.check_models``) run in the engine. Writers (including ``strip``'s
+atomic and BGZF output), exports, assessment, JSON-LD and microdata stay in
+Python. So do the ``verify-links`` runs the engine does not cover, such as
+runs over ``LINKS_BUFFER_LIMIT`` and parents the Python reader raises on. Since ABI 0.3
 the writers go through it too: ``combine``'s checksum stamping and output
 bytes, ``convert``'s JSON, YAML and FASTA/GFA/GFF3 header output, and
 ``metadata --stats-from``'s statistics. They stay in Python for standard
@@ -37,10 +39,18 @@ import io
 import json
 import os
 import stat
+import warnings
 from collections import deque
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.5"
+#: The FAIR-bioHeaders-Tools commit the engine is built from
+#: (``.github/engine-pin.json``), named in the install hint.
+ENGINE_COMMIT = "6d31b9b345e5c24fa7a48e3877be913a3870f42c"
+#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``.
+#: Until one does (PyPI's 0.4.0 has ABI 0.4), the hint says to build the
+#: engine from ``ENGINE_COMMIT``.
+ENGINE_RELEASED = False
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -103,18 +113,32 @@ _backend = "python"
 _engines: dict = {}
 
 
+def install_hint():
+    """How to install an engine with ``REQUIRED_ABI``."""
+    if ENGINE_RELEASED:
+        return "install it with: pip install fair-bioheaders-tools"
+    return (
+        "no fair-bioheaders-tools release has it yet (0.4.0 on PyPI has ABI 0.4), "
+        f"so build it from FAIR-bioHeaders-Tools commit {ENGINE_COMMIT} (a Rust "
+        "toolchain is needed): pip install 'fair-bioheaders-tools @ "
+        "git+https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools"
+        f"@{ENGINE_COMMIT}#subdirectory=crates/fair-bioheaders-tools-python'"
+    )
+
+
 def _check_installed():
     try:
         import fair_bioheaders_tools
     except ImportError as error:
         raise ImportError(
             "the rust backend needs the fair-bioheaders-tools engine "
-            f"(ABI {REQUIRED_ABI}); install it with: pip install fair-bioheaders-tools"
+            f"(ABI {REQUIRED_ABI}); {install_hint()}"
         ) from error
     if fair_bioheaders_tools.ABI_VERSION != REQUIRED_ABI:
         raise ImportError(
             f"fair-bioheaders-tools {fair_bioheaders_tools.__version__} has engine ABI "
-            f"{fair_bioheaders_tools.ABI_VERSION}; this toolkit needs ABI {REQUIRED_ABI}"
+            f"{fair_bioheaders_tools.ABI_VERSION}; this toolkit needs ABI {REQUIRED_ABI}; "
+            f"{install_hint()}"
         )
     return fair_bioheaders_tools
 
@@ -284,18 +308,61 @@ FALLBACK_REASONS = (
     "size-limit",  # more than LINKS_BUFFER_LIMIT bytes
     "parent-limit",  # more than LINKS_PARENT_LIMIT parents
     "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
-    "legacy-fhr-json",  # a parent typed FHR only by the /fhr.json URL rule
     "r17-only",  # a target whose only engine errors are header-family (R17)
     "form",  # a JSON-LD or HTML microdata input or output
     "bgzf-output",  # a .gz/.bgz output (the toolkit's BGZF writer)
     "engine-limit",  # an engine limit refused what the Python path accepts
-    "inexact-message",  # a header report whose message is the engine's text
-    "python-raises",  # the Python path raises (an unreadable genome)
+    "inexact-message",  # a message (or parent reason) that is the engine's text
+    "python-raises",  # the Python path raises (an unreadable parent)
     "argument-type",  # an argument the Python path refuses with its own error
-    "unrepresentable",  # a genomeReference value that is not plain JSON
     "divergence",  # an FHGM run touching a pinned divergence (decision 9, K3)
     "bundle-mismatch",  # the engine's FHGM contract is not the bundled one
+    "integer-limit",  # an integer over Python's 4,300-digit conversion limit
+    "python-number",  # an engine rejection only of numbers Python reads otherwise
+    "missing-feature",  # an engine build without the ABI 0.5 W6 follow-up
 )
+
+#: Python's default limit on integer string conversion (``sys.int_info``).
+PY_INT_DIGITS = 4300
+_INT_LIMIT = []
+
+
+def has_feature(name):
+    """Whether the installed engine has an ABI 0.5 W6 follow-up feature:
+    ``"fhgm_bundle"`` or ``"parent_reference"`` (``ParentRow.reference``).
+    An engine built before them reports the same ABI and version, so the
+    pinned commit is not proof; without one the Python path runs (a traced
+    ``missing-feature`` fallback)."""
+    fht = _check_installed()
+    if name == "fhgm_bundle":
+        return callable(getattr(fht, "fhgm_bundle", None))
+    if name == "parent_reference":
+        row = getattr(fht, "ParentRow", None)
+        return "reference" in getattr(row, "__dataclass_fields__", {})
+    raise ValueError(f"unknown engine feature {name!r}")
+
+
+def python_int_limit(value):
+    """Whether ``value`` (engine metadata) holds an integer Python cannot read
+    or print under its default 4,300-digit conversion limit. The engine keeps
+    such integers exactly; the Python reader raises on a decimal literal while
+    it builds the YAML, and on any such value when it prints one, so the
+    Python path runs instead (a traced ``integer-limit`` fallback)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+        elif isinstance(item, int) and not isinstance(item, bool):
+            # 10**4300 has 14,285 bits: anything shorter is within the limit.
+            if item.bit_length() >= 14285:
+                if not _INT_LIMIT:
+                    _INT_LIMIT.append(10**PY_INT_DIGITS)
+                if abs(item) >= _INT_LIMIT[0]:
+                    return True
+    return False
 
 
 def trace_fallback(command, reason):
@@ -333,7 +400,7 @@ def input_header(record, stream, prefix, gff3, python_reader):
     errors = _errors(report, ("framing", "yaml"))
     if errors:
         _replay(python_reader, replay, errors[0])
-    return _install(record, _metadata(report))
+    return _install_read(record, report, replay, python_reader, "input-header")
 
 
 def input_metadata(record, stream, json_input, python_reader):
@@ -343,7 +410,17 @@ def input_metadata(record, stream, json_input, python_reader):
     errors = _errors(report, ("framing", "yaml"))
     if errors:
         _replay(python_reader, replay, errors[0])
-    return _install(record, _metadata(report))
+    return _install_read(record, report, replay, python_reader, "input-metadata")
+
+
+def _install_read(record, report, replay, python_reader, command):
+    """Install the engine's metadata, or, for an integer over Python's limit
+    with the bytes kept, the Python reader's own reading of them."""
+    metadata = _metadata(report)
+    if replay is not None and python_int_limit(metadata):
+        trace_fallback(command, "integer-limit")
+        return python_reader(replay)
+    return _install(record, metadata)
 
 
 def _install(record, metadata):
@@ -377,13 +454,41 @@ def validate(record, python_validate):
     _raise_engine(error, data.get("schema"))
 
 
+def python_reading_passes(report):
+    """Whether the engine passes, as Python reads it, the record it rejected:
+    every error of ``report`` is in a layer ``validate`` judges, and the
+    engine's ``validate`` of the report's metadata (whose decimals are
+    already Python's floats) as JSON is valid. The rejection
+    then came only from header numbers Python reads as other values
+    (``0.99999999999999999999`` is ``1.0``, an integer; ``1.0e-400`` is
+    ``0.0``), not from a deliberate decision-9 difference, so the Python
+    path's acceptance stands (a traced ``python-number`` fallback)."""
+    record = report.metadata
+    if not isinstance(record, dict) or python_int_limit(record):
+        return False
+    try:
+        text = json.dumps(record, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    again = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")
+    if not again.valid:
+        return False
+    judged = {name for name, layer in again.layers.items() if layer.status == "pass"}
+    errors = [d for d in report.diagnostics if d.severity == "error"]
+    return bool(errors) and all(d.layer in judged for d in errors)
+
+
 def _verify_failed(report, python_verify):
     """Raise for a report that is not ``valid``: the Python reader's exception
     when ``python_verify`` rejects too, else the engine's first error. With
-    no ``python_verify`` (stdin, already consumed) the engine's error stands."""
+    no ``python_verify`` (stdin not kept) the engine's error stands. Returns
+    True instead when Python accepts and the engine passes Python's reading
+    of the record (``python_reading_passes``): the Python path's run stands."""
     error = report.first_error()
     if python_verify is not None:
         python_verify()  # raises the reference exception when Python agrees
+        if python_reading_passes(report):
+            return True
         _trace("python-accepted", error)
     if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
         raise ValueError("Checksum verification failed")
@@ -393,16 +498,32 @@ def _verify_failed(report, python_verify):
 def verify(path, kind, open_input, python_verify):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
-    ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order."""
+    ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order.
+    Returns None when the Python path ran instead (``python_verify``, given
+    the kept standard input or None to read ``path``): a record holding an
+    integer over Python's limit, or a rejection only of numbers Python reads
+    otherwise (``python_reading_passes``)."""
     container = {"fasta": "fasta", "gfa": "gfa", "gff3": "gff3"}[kind]
-    if path != "-" and os.path.isfile(path):
+    replay = None
+    regular = path != "-" and os.path.isfile(path)
+    if regular:
         # The engine reads (and decompresses) the file itself: no Python loop.
         report = _native_engine().verify(path, container=container)
     else:
         with open_input(path) as stream:
-            report, _ = _run(stream, "verify", container)
+            report, replay = _run(stream, "verify", container)
+    # A stream that was not kept whole cannot be read again: the engine's
+    # reading then stands.
+    kept = regular or replay is not None
+    if report.valid and kept and python_int_limit(report.metadata):
+        trace_fallback("verify", "integer-limit")
+        python_verify(replay)
+        return None
     if not report.valid:
-        _verify_failed(report, python_verify if path != "-" else None)
+        python = (lambda: python_verify(replay)) if kept else None
+        if _verify_failed(report, python):
+            trace_fallback("verify", "python-number")
+            return None
     warnings = [
         d.message
         for d in report.warnings()
@@ -440,43 +561,25 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
     container)`` tuples. Returns the engine's ``ParentLinkReport`` when the
     target is valid. When it is not, raises the Python reader's exception
     (``python_target`` repeats the Python target checks and raises it), else
-    the engine's first target error. Returns None when the target's only
-    errors are header-family errors (R17, ``family`` layer): ``verify-links``
-    has never applied that rule (``verify`` does), so the caller keeps the
-    Python path."""
+    the engine's first target error. Returns a fallback reason instead, for
+    the caller to keep the Python path: ``r17-only`` when the target's only
+    errors are header-family errors (R17, ``family`` layer), which
+    ``verify-links`` has never applied (``verify`` does), ``integer-limit``
+    for a target holding an integer over Python's limit, and
+    ``python-number`` for a target the Python reader accepts whose rejection
+    came only from numbers Python reads otherwise."""
     report = _native_engine().verify_parent_links(
         target, parents, require_all=require_all, target_container=kind
     )
     if not report.target.valid:
         errors = [d for d in report.target.diagnostics if d.severity == "error"]
         if errors and all(d.layer == "family" for d in errors):
-            return None
-        _verify_failed(report.target, python_target)
+            return "r17-only"
+        if _verify_failed(report.target, python_target):
+            return "python-number"
+    if python_int_limit(report.target.metadata):
+        return "integer-limit"
     return report
-
-
-def genome_reference_result(reference, genomes):
-    """``cli.genome_reference_result`` (spec 007 D-08) through the engine
-    (ABI 0.5) for ``verify-links``: ``((status, detail, matched labels),
-    None)``, or ``(None, reason)`` when the Python path must decide it.
-
-    ``genomes`` holds ``(label, bytes)`` for every supplied parent, in order;
-    a parent the Python path does not read by its name carries ``b""``. The
-    fallback reasons are ``unrepresentable`` (a value that is not plain JSON,
-    which the engine would not see as Python does), ``python-raises`` (the
-    Python path raises reading a genome; it then raises its own error) and
-    ``engine-limit``."""
-    try:
-        result = _native_engine().genome_reference_result(reference, genomes)
-    except (TypeError, ValueError):
-        # Not strict JSON (a non-str key, a non-finite float, a lone
-        # surrogate, an integer past Python's digit limit): the Python path
-        # compares the value itself.
-        return None, "unrepresentable"
-    if result.status == "report":
-        matched = [genomes[index][0] for index in result.matched]
-        return (result.match, result.detail, matched), None
-    return None, {"raised": "python-raises", "limit": "engine-limit"}[result.status]
 
 
 #: ``FHGMReport`` attributes the engine's FHGM report carries, as the same values.
@@ -498,8 +601,51 @@ FHGM_LAYERS = (
 )
 
 
+def _same_fhgm_bundle(entry, contract):
+    """Whether the engine's FHGM bundle for ``contract`` is the one the Python
+    path would judge with: the same registry entry, the same base registry
+    (every row's ref, schema URLs and digest) and, file by file, the same
+    artifact and base bytes (their SHA-256)."""
+    import hashlib
+
+    from . import fhgm  # local: fhgm imports this module
+
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    try:
+        engine = _check_installed().fhgm_bundle(contract)
+        if engine["entry"] != entry:
+            return False
+        shipped = engine["sha256"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            artifacts = engine["entry"].get("files") or {}
+            for kind, row in artifacts.items():
+                name, raw, _ = fhgm.pinned(kind)
+                if name != row.get("file") or digest(raw) != shipped.get(name):
+                    return False
+            rows = fhgm.base_registry()
+            if rows != (engine["entry"].get("bases") or []):
+                return False
+            for row in rows:
+                raw, _ = fhgm.base_bytes(row)
+                if digest(raw) != shipped.get(row["file"]):
+                    return False
+    except (
+        fhgm.FHGMLaneError,
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OSError,
+    ):
+        return False
+    return True
+
+
 def fhgm_check_models(data, predecessors, report, entry):
-    """``fhgm.check_models`` through the engine (ABI 0.5): ``report`` (the
+    r"""``fhgm.check_models`` through the engine (ABI 0.5): ``report`` (the
     Python path's fresh ``FHGMReport``, its label, contract and disclosure
     set) filled with the engine's layers, or None, with a traced
     ``fallback``, when the Python path must run instead.
@@ -510,15 +656,17 @@ def fhgm_check_models(data, predecessors, report, entry):
     (``entry``). The fallbacks are ``argument-type`` (a carrier or a
     predecessor that is not ``bytes`` or ``bytearray``, or predecessors that
     are not a list or tuple, which the Python path reads in its own way),
-    ``bundle-mismatch`` (the engine's label, contract or disclosure is not the
-    bundled one, a bundled FHGFF3 base's bytes are not the ones its registry
-    row names, or the base that judged the carrier is not a registered one),
+    ``bundle-mismatch`` (the engine's FHGM bundle is not this package's: its
+    registry entry, any artifact or base file's bytes, or the label,
+    contract or disclosure it reports),
     ``python-raises`` (the Python path raises),
     ``engine-limit``, ``inexact-message`` (a message that is the engine's
     text) and ``divergence``. A ``divergence`` is a run touching a pinned
     divergence: decision 9's ECMA-262 ``\s`` or ``.``, K3's Unicode data,
-    or a ``repr`` judged on another Unicode version than this
-    interpreter's."""
+    a ``repr`` judged on another Unicode version than this interpreter's, or
+    a header number whose exact value is not the one Python reads
+    (``python-number``). An engine without ``fhgm_bundle`` falls back as
+    ``missing-feature``."""
     command = "fhgm-check-models"
     blobs = (bytes, bytearray)
     if (
@@ -528,23 +676,18 @@ def fhgm_check_models(data, predecessors, report, entry):
     ):
         trace_fallback(command, "argument-type")
         return None
-    from . import fhgm  # local: fhgm imports this module
-
-    # The Python path judges a carrier by the registered base's bundled bytes
-    # and refuses one that drifted; the engine carries its own copies, so any
-    # drift (or registry the engine cannot see) is the Python path's to report.
-    try:
-        bases = {
-            (f"{row['repository']}@{row['ref']}", str(row["sha256"])): row
-            for row in fhgm.base_registry()
-        }
-        for row in bases.values():
-            fhgm.base_bytes(row)
-    except (fhgm.FHGMLaneError, KeyError, TypeError):
+    if not has_feature("fhgm_bundle"):
+        trace_fallback(command, "missing-feature")
+        return None
+    native = _native_engine()
+    contract = "native" if entry.get("status") == "released" else "draft"
+    # The engine carries its own copy of the registry and of every file it
+    # names; any difference from this package's (a changed or extra row, a
+    # drifted base or schema, a missing file) is the Python path's to report.
+    if not _same_fhgm_bundle(entry, contract):
         trace_fallback(command, "bundle-mismatch")
         return None
-    contract = "native" if entry.get("status") == "released" else "draft"
-    result = _native_engine().fhgm_check_models(
+    result = native.fhgm_check_models(
         data, list(predecessors), enabled=True, contract=contract
     )
     if result.status != "report":
@@ -558,10 +701,6 @@ def fhgm_check_models(data, predecessors, report, entry):
         layers["label"] != report.label
         or layers["contract"] != report.contract
         or layers["disclosure"] != report.disclosure
-        or (
-            layers["base"] is not None
-            and (layers["base"], layers["base_sha256"]) not in bases
-        )
     ):
         trace_fallback(command, "bundle-mismatch")
         return None
