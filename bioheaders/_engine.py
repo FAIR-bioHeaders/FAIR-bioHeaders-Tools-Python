@@ -469,6 +469,9 @@ def genome_reference_result(reference, genomes):
     try:
         result = _native_engine().genome_reference_result(reference, genomes)
     except (TypeError, ValueError):
+        # Not strict JSON (a non-str key, a non-finite float, a lone
+        # surrogate, an integer past Python's digit limit): the Python path
+        # compares the value itself.
         return None, "unrepresentable"
     if result.status == "report":
         matched = [genomes[index][0] for index in result.matched]
@@ -512,8 +515,10 @@ def fhgm_check_models(data, predecessors, report, entry):
     row names, or the base that judged the carrier is not a registered one),
     ``python-raises`` (the Python path raises),
     ``engine-limit``, ``inexact-message`` (a message that is the engine's
-    text) and ``divergence`` (a run touching a pinned divergence: decision 9's
-    ECMA-262 whitespace or K3's Unicode version)."""
+    text) and ``divergence``. A ``divergence`` is a run touching a pinned
+    divergence: decision 9's ECMA-262 ``\s`` or ``.``, K3's Unicode data,
+    or a ``repr`` judged on another Unicode version than this
+    interpreter's."""
     command = "fhgm-check-models"
     blobs = (bytes, bytearray)
     if (
@@ -543,6 +548,8 @@ def fhgm_check_models(data, predecessors, report, entry):
         data, list(predecessors), enabled=True, contract=contract
     )
     if result.status != "report":
+        # Every raise falls back, marked or not: the Python path raises its
+        # own exception (or, after a marked divergence, reports).
         reason = {"limit": "engine-limit"}.get(result.status, "python-raises")
         trace_fallback(command, reason)
         return None
@@ -561,7 +568,10 @@ def fhgm_check_models(data, predecessors, report, entry):
     if result.inexact:
         trace_fallback(command, "inexact-message")
         return None
-    if result.divergences:
+    if result.effective_divergences:
+        # A pinned divergence touched (decision 9's `\s` or `.`, K3's
+        # Unicode data, or a `repr` on another Unicode version): the
+        # reference may decide otherwise.
         trace_fallback(command, "divergence")
         return None
     for name in FHGM_LAYERS:

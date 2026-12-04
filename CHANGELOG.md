@@ -34,6 +34,8 @@
         version.
   - **Tests.** Both backends give the same output, report, warnings or
     exception (`tests/engine_commands_test.py`, `tests/engine_fhgm_test.py`).
+    This includes a seeded differential test over characters where ECMA-262,
+    Python's `re`, `repr` or Unicode normalisation may disagree.
   - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the
     FAIR-bioHeaders-Tools `main` merge commit of #279 (ABI 0.5).
   - Python stays the default.

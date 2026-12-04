@@ -329,3 +329,129 @@ def test_base_registry_the_engine_cannot_see_falls_back(
         row[field] = "0" * 64 if field == "sha256" else "v9.9.9"
     monkeypatch.setattr(fhgm, "base_registry", lambda: rows)
     assert both(carrier(header([record()])), [], trace) == ["bundle-mismatch"]
+
+
+#: Characters where ECMA-262, Python's `re`, `repr` or Unicode normalisation
+#: may disagree: controls and line terminators, every kind of space, format
+#: characters, combining marks, compatibility forms and characters assigned
+#: in recent Unicode versions (review of #279).
+TRICKY = [
+    "\t",
+    "\x0b",
+    "\x0c",
+    "\r",
+    "\x1c",
+    "\x1f",
+    "\x7f",
+    "\x85",
+    "\xa0",
+    "\xad",
+    " ",
+    "᠎",
+    " ",
+    "​",
+    "‏",
+    " ",
+    " ",
+    " ",
+    " ",
+    "⁠",
+    "　",
+    "﻿",
+    "\xe9",
+    "é",
+    "́",
+    "١",
+    "１",
+    "İ",
+    "Ω",
+    "\xdf",
+    "ẞ",
+    "\U0001f600",
+    "\U0001fae8",
+    "\U0001cc00",
+    "᫐",
+    "\U000105c9",
+]
+
+
+def _fuzz_cases(count, seed=279):
+    """Carriers (with an optional predecessor) whose header strings carry
+    tricky characters in the places the rules read: modelId, featureId,
+    modelVersion, identifier, annotation and the genome accession."""
+    import random
+
+    rng = random.Random(seed)
+    for index in range(count):
+        tricky = rng.choice(TRICKY)
+        where = rng.choice(
+            [
+                "modelId",
+                "featureId",
+                "modelVersion",
+                "identifier",
+                "annotation",
+                "accession",
+                "duplicate",
+                "predecessor",
+            ]
+        )
+        fields = {}
+        extra = {}
+        records = None
+        if where in ("modelId", "featureId", "modelVersion"):
+            fields[where] = rng.choice([f"x{tricky}y", f"{tricky}x", f"x{tricky}"])
+        elif where == "identifier":
+            extra["identifier"] = [rng.choice([f"ncbi:a{tricky}b", f"bad {tricky}"])]
+        elif where == "annotation":
+            extra["annotation"] = f"Syn{tricky}thetic"
+        elif where == "accession":
+            weird = {"accession": f"SYN{tricky}X.1", "seqcol_id": "S" * 32}
+            extra["genomeReference"] = weird
+            fields["reference"] = {"genomeReference": dict(weird)}
+        elif where == "duplicate":
+            records = [
+                record(modelId=f"m{tricky}"),
+                record(modelId=f"m{tricky}", featureId="toy-b"),
+            ]
+        if records is None:
+            records = [record(**fields)]
+        if where == "predecessor":
+            old = forced(
+                header(
+                    [record(modelVersion="1")],
+                    schema=V050,
+                    version="1.1",
+                    identifier=[f"ncbi:a{tricky}b"],
+                )
+            )
+            pointer = {
+                "annotationChecksum": checksum(old, "gff3"),
+                "modelId": "model-a",
+                "modelVersion": "1",
+            }
+            new = carrier(
+                header(
+                    [record(modelVersion="2", predecessor=pointer)],
+                    schema=V050,
+                    version="1.1",
+                )
+            )
+            yield f"{index}-{where}", new, [old]
+            continue
+        yield f"{index}-{where}", forced(header(records, **extra)), []
+
+
+@pytest.mark.parametrize("contract", ["0.1"], indirect=True)
+def test_differential_tricky_characters(contract, trace):
+    """Differential test: every generated carrier gives the same outcome in
+    both modes. Wherever the engine's result might not be the reference's,
+    the routing must fall back."""
+    answered = 0
+    for name, data, predecessors in _fuzz_cases(240):
+        expected = outcome("python", data, predecessors)
+        events(trace)
+        got = outcome("rust", data, predecessors)
+        assert got == expected, name
+        answered += not fallbacks(trace)
+    assert answered > 50, answered
