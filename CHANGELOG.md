@@ -51,19 +51,49 @@
     header numbers (excess precision, exponents, `inf`/`nan`, big, hex,
     octal and YAML 1.1 integers), and parents the Python reader refuses.
   - **Integers over Python's limit.** The engine keeps integers of any
-    length exactly; the Python reader refuses a decimal literal over 4300
-    digits and cannot print a longer value. A record holding one now runs
-    the Python path (`integer-limit`, traced) in `verify` (stdin included),
-    `verify-links`, the read hooks behind `validate`, `convert` and `combine`,
-    and `convert`'s and `combine`'s writers, so the error and exit status
-    are the reference's.
-  - **Numbers Python reads as another value.** When the engine rejects a
-    `verify` or `verify-links` target that the Python reader accepts, and the
-    engine passes the record as Python reads it (its decimals as Python's
-    floats: `0.99999999999999999999` is `1.0`, an integer), the Python
-    path's verdict stands (`python-number`, traced). A deliberate decision-9
-    difference still gives the engine's error (`python-accepted`). A
-    decimal `-0.0` now keeps its sign, as Python's float does (engine fix).
+    length exactly; the Python reader refuses a decimal literal over its
+    integer string-conversion limit and cannot print a longer value. The
+    limit is read when each command runs (`sys.get_int_max_str_digits()`,
+    4300 by default, 0 for none, as on Python 3.10.0 to 3.10.6). A record
+    holding such an integer now runs the Python path (`integer-limit`,
+    traced) in `verify`, `verify-links` and the read hooks behind
+    `validate`, `convert`, `combine` and the API (which install the Python
+    reader's reading in the caller's record), so the error and exit status
+    are the reference's. The routes where the engine reads as the Python
+    reader does by the default limit (`verify-links` parents, FHGM number
+    marks, `gff3.header_report`) run the Python path under any other limit
+    (`integer-limit`).
+  - **Scalars Python reads as another value.** When the engine rejects a
+    record that the Python reader accepts, and the rejection comes only from
+    how it reads scalars, the Python path's verdict stands, traced:
+    `python-number` where the engine passes the record as Python reads it
+    (its decimals as Python's floats: `0.99999999999999999999` is `1.0`, an
+    integer) or cannot read an exponent beyond 64 bits
+    (`1.0e-9223372036854775808`, Python's `0.0`), and `surrogate` for a
+    quoted surrogate escape (`"\ud800"`, or a surrogate pair), which Python
+    keeps as lone surrogates and no engine string can hold. This covers
+    `verify`, `verify-links`, the read hooks, `validate`, `convert` and
+    `combine`; the Python path's validation still runs through the engine
+    on its own reading, so a deliberate decision-9 difference still gives
+    the engine's error (`python-accepted`). A decimal `-0.0` now keeps its
+    sign, as Python's float does (engine fix).
+  - **Streams over the replay limit.** `verify` and the read hooks keep up
+    to `REPLAY_LIMIT` (64 MiB) of standard input or a FIFO to run the Python
+    reader again; past it they now keep the leading header block (up to
+    `MAX_HEADER_BYTES` plus 1 MiB of comment, directive and blank lines),
+    which is all the Python reader needs apart from the checksum's digest,
+    taken from the engine. Where even that is not kept, or a framing error
+    lies past it, the engine's verdict stands, traced `unchecked` (a
+    failure in `scripts/check_engine_trace.py`).
+  - **Python path output.** Where the Python path runs again to decide a
+    `verify` or `verify-links` verdict, its output (warnings, `Checksum
+    verified.`) is written only when its verdict stands, or before its own
+    error; a `python-accepted` divergence prints only the engine's error.
+    `verify-links` carries the Python target checks on rather than reading
+    and warning about the target again. `verify` on an unreadable file
+    fails with the Python reader's error text. A `verify-links` parent the
+    engine cannot read but the Python reader may (a U+FEFF, an exponent
+    beyond 64 bits) falls back as `inexact-message`, not `python-raises`.
   - **Feature detection.** An engine built before `fhgm_bundle` or
     `ParentRow.reference` reports the same ABI and version as one with them,
     so each route checks for its feature by name as well as by the pin; one

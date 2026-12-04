@@ -519,9 +519,13 @@ def test_engine_limit_falls_back_to_the_python_writer(tmp_path, record, monkeypa
 
 
 def test_divergence_raises_the_engine_message(tmp_path, monkeypatch):
-    """Where the Python path accepts what the engine rejects (no natural case
-    is known: the W2 parity manifests have none), the engine's message
-    stands and a ``python-accepted`` event is traced."""
+    """Where the Python path accepts what the engine rejects, the engine's
+    message stands and a ``python-accepted`` event is traced. The natural
+    cases known (scalars the engine reads otherwise: an integer over
+    Python's limit, an exponent beyond 64 bits, a surrogate escape) take
+    the Python path instead, as traced fallbacks (engine_commands_test's
+    ``test_scalars_python_reads_keep_the_python_verdict``), so the
+    rejection is stubbed here."""
     require_engine()
     trace = tmp_path / "trace.jsonl"
     monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))

@@ -12,4 +12,5 @@
 - [x] T004a Fold in the independent review of #30 (Claude Fable 5.2, 8 findings + 1 pre-existing): engine fixes in FAIR-bioHeaders-Tools#280; parent rows from `ParentRow.reference`; the whole FHGM bundle compared (`fhgm_bundle`); `python-number` divergences; install hint; warning-free import in CI.
 - [x] T004b Fold in #280's reviews: `integer-limit` and `python-number` fallbacks, `missing-feature` detection.
 - [x] T004c Re-pin to #280's merge commit `167c040`.
+- [x] T004d Fold in the re-review of #30 (Claude Fable 5.2, 8 findings): Python's integer limit read at call time, the `integer-limit` reading installed in the caller's record, stream header blocks kept past `REPLAY_LIMIT` (`unchecked` otherwise), exponents beyond 64 bits and surrogate escapes (`python-number`, `surrogate`), recorded Python-run output, `verify-links` going on from the Python target checks, unreadable `verify` input, parent `inexact-message` labels; follow-up list in spec.md.
 - [ ] T005 PR, CI green (Engine mode and pytest).

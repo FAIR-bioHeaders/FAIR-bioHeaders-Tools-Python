@@ -1070,8 +1070,6 @@ def _convert(args):
         reason = _convert_engine_reason(
             args.input, input_format, output_format, args.output
         )
-        if reason is None and _engine.python_int_limit(data.__dict__):
-            reason = "integer-limit"
         if reason is None:
             return _convert_engine(args, data, input_format, output_format)
         _engine.trace_fallback("convert", reason)
@@ -1294,8 +1292,6 @@ def _combine_from(args, kind, sequence):
     validate_header_family(data, kind)
     if _engine.active():
         reason = _combine_engine_reason(args.metadata, sequence, output)
-        if reason is None and _engine.python_int_limit(data.__dict__):
-            reason = "integer-limit"
         if reason is None:
             return _combine_engine(args, kind, sequence, data, output)
         _engine.trace_fallback("combine", reason)
@@ -1497,9 +1493,14 @@ def _verify_engine(args, kind):
         args.input,
         kind,
         open_input,
-        lambda replay=None: _verify_python(args, kind, False, replay),
+        lambda replay=None, computed=None: _verify_reference(
+            args, kind, replay, computed
+        ),
     )
-    if result is None:  # the Python path ran (an integer over Python's limit)
+    if result is None:
+        # The Python path ran and its output was written: an integer over
+        # Python's limit, or scalars Python reads otherwise (python-number,
+        # surrogate).
         return None
     metadata, engine_warnings = result
     data = fhr()
@@ -1513,30 +1514,29 @@ def _verify_engine(args, kind):
     return None
 
 
-def _verify_python(args, kind, lane, replay=None):
-    """``verify`` on the Python path; ``replay`` is standard input's bytes
-    (a stream) kept by an engine run that hands over to this path."""
-    sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES) if lane else None
+def _verify_reference(args, kind, replay=None, computed=None):
+    """The Python path's ``verify`` (no FHGM lane) for the engine route, with
+    its output; returns the record. It reads ``replay`` (a stream) when
+    given, else the input, and compares the checksum with ``computed`` (the
+    engine's digest of the whole input) when given, for a replay that is
+    only the header block of a stream too large to keep."""
     source = open_input(args.input) if replay is None else nullcontext(replay)
     with source as stream:
+        scan = SequenceScan(read_chunks(stream), kind)
+    data = _verify_checks(scan, kind, computed)
+    _verify_output(data, scan, kind)
+    return data
+
+
+def _verify_python(args, kind, lane):
+    """``verify`` on the Python path."""
+    sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES) if lane else None
+    with open_input(args.input) as stream:
         scan = SequenceScan(
             read_chunks(stream), kind, observer=sink.feed if sink else None
         )
-    data = fhr()
-    data._input_header_lines(scan.header, scan.prefix)
-    note_header_type(data.header_type())
-    _warn_schema(data)
-    data.fhr_validate()
-    validate_header_family(data, kind)
-    if data.checksum != scan.checksum():
-        raise ValueError("Checksum verification failed")
-    _warn_required_values(data)
-    for warning in directive_warnings(data, scan, kind):
-        print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
-    if kind == "fasta":
-        for warning in record_marker_warnings(scan.header, scan.prefix):
-            print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
-    print("Checksum verified.")
+    data = _verify_checks(scan, kind)
+    _verify_output(data, scan, kind)
     if sink is None or not fhgm.carries_models(data.__dict__):
         return None
     if sink.dropped:
@@ -1547,6 +1547,31 @@ def _verify_python(args, kind, lane, replay=None):
         )
         return None
     return _fhgm_report(args, sink.bytes())
+
+
+def _verify_checks(scan, kind, computed=None):
+    """Read and check the scanned header as ``verify`` does; the record.
+    ``computed`` stands in for the scan's digest when given."""
+    data = fhr()
+    data._input_header_lines(scan.header, scan.prefix)
+    note_header_type(data.header_type())
+    _warn_schema(data)
+    data.fhr_validate()
+    validate_header_family(data, kind)
+    if data.checksum != (scan.checksum() if computed is None else computed):
+        raise ValueError("Checksum verification failed")
+    return data
+
+
+def _verify_output(data, scan, kind):
+    """``verify``'s warnings and verdict line for a record that passed."""
+    _warn_required_values(data)
+    for warning in directive_warnings(data, scan, kind):
+        print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
+    if kind == "fasta":
+        for warning in record_marker_warnings(scan.header, scan.prefix):
+            print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
+    print("Checksum verified.")
 
 
 def _fhgm_gate(args, kind):
@@ -2004,6 +2029,11 @@ def _verify_links(args, kind):
         if result is not None:
             return result
     data, scan = _links_target(args, kind)
+    return _links_python(args, kind, data, scan)
+
+
+def _links_python(args, kind, data, scan):
+    """``verify-links`` on the Python path from its checked target."""
     parents = [(path,) + _parent(path) for path in args.parents]
     warnings = directive_warnings(data, scan, kind)
     return _links_report(args, data, parents, warnings)
@@ -2043,11 +2073,19 @@ def _verify_links_engine(args, kind):
     reader raises on (``python-raises``) or an engine limit refuses
     (``engine-limit``), a parent whose reason is the engine's text
     rather than the Python reader's (``inexact-message``), a target holding
-    an integer over Python's 4,300-digit limit (``integer-limit``) and an
-    engine without ``ParentRow.reference`` (``missing-feature``)."""
+    an integer over Python's limit, or an interpreter whose integer limit
+    is not the default the engine reads parents by (``integer-limit``), and
+    an engine without ``ParentRow.reference`` (``missing-feature``).
+
+    A target the engine rejects only for scalars the Python reader reads
+    otherwise (``python-number``, ``surrogate``) also takes the Python path,
+    but after the Python target checks have run (they decided it): their
+    output is written once and the run goes on from their result."""
     reason = _links_engine_guard(args)
     if reason is None and not _engine.has_feature("parent_reference"):
         reason = "missing-feature"
+    if reason is None and not _engine.int_limit_modelled():
+        reason = "integer-limit"
     if reason is not None:
         _engine.trace_fallback("verify-links", reason)
         return None
@@ -2070,9 +2108,13 @@ def _verify_links_engine(args, kind):
         target, kind, buffers, args.require_all, lambda: _links_target(args, kind)
     )
     del target, buffers
-    if isinstance(report, str):  # r17-only or integer-limit
-        _engine.trace_fallback("verify-links", report)
-        return None
+    if isinstance(report, _engine.Fallback):
+        _engine.trace_fallback("verify-links", report.reason)
+        if report.run is None:  # r17-only or integer-limit: nothing ran yet
+            return None
+        # python-number or surrogate: the Python target checks decided.
+        report.run.emit()
+        return _links_python(args, kind, *report.run.result)
     # The Python path's per-parent tuples, from the engine's reading of each:
     # (path, checksum, header type, reason, metadata). Unsupported file types
     # never reach the engine, as the Python path never reads them.
@@ -2101,8 +2143,9 @@ def _engine_parent(path, reference):
     """The Python path's ``_parent`` tuple for one parent from the engine's
     ``ParentReference``, and None; or None and the fallback reason when the
     Python reader raises on the parent (``python-raises``), an engine limit
-    refuses it (``engine-limit``) or the reason is not the Python reader's
-    exact text (``inexact-message``)."""
+    refuses it (``engine-limit``) or the reason or outcome is not known to
+    be the Python reader's (``inexact-message``: an inexact ``unread``
+    reason, or an inexact ``raised`` view, which Python may read)."""
     if reference.status == "read":
         metadata = dict(reference.metadata)
         return (path, reference.checksum, reference.header_type, None, metadata), None
@@ -2112,6 +2155,10 @@ def _engine_parent(path, reference):
         return (path, None, None, reference.reason, None), None
     if reference.status == "limit":
         return None, "engine-limit"
+    if not reference.exact:
+        # The engine could not tell how the Python reader reads it (it may
+        # read it: a U+FEFF, an exponent beyond 64 bits).
+        return None, "inexact-message"
     return None, "python-raises"
 
 

@@ -38,9 +38,12 @@ engine when it is not installed, or is an incompatible version, raises
 import io
 import json
 import os
+import re
 import stat
+import sys
 import warnings
 from collections import deque
+from contextlib import redirect_stderr, redirect_stdout
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.5"
@@ -203,13 +206,19 @@ def _initial():
 
 
 class _Tee:
-    """Read ``stream`` in chunks while keeping up to REPLAY_LIMIT bytes."""
+    """Read ``stream`` in chunks while keeping up to REPLAY_LIMIT bytes, and
+    always its first ``head`` bytes (``_head_limit``: enough for the leading
+    header block, which ``_header_block`` finds in them)."""
 
-    def __init__(self):
+    def __init__(self, head=0):
         self.kept = bytearray()
         self.complete = True
+        self.head = bytearray()
+        self.head_size = head
 
     def keep(self, chunk):
+        if len(self.head) < self.head_size:
+            self.head += chunk[: self.head_size - len(self.head)]
         if self.complete:
             if len(self.kept) + len(chunk) > REPLAY_LIMIT:
                 self.complete = False
@@ -218,11 +227,13 @@ class _Tee:
                 self.kept += chunk
 
 
-def _run(stream, operation, container):
+def _run(stream, operation, container, tee=None):
     """Run the engine on bytes, text or a readable stream.
 
     Returns ``(report, replay)`` where ``replay`` is the input bytes when they
-    could be kept for replaying a failure, else None."""
+    could be kept for replaying a failure, else None. ``tee`` (a ``_Tee``)
+    keeps a stream's bytes; give one with a ``head`` to keep the leading
+    header block of a stream over REPLAY_LIMIT."""
     from . import read_chunks
 
     fht = _native_engine()
@@ -232,7 +243,7 @@ def _run(stream, operation, container):
     if isinstance(stream, str):
         data = stream.encode("utf-8")
         return fht._run(operation, data, container), data
-    tee = _Tee()
+    tee = _Tee() if tee is None else tee
     with fht.stream(operation, container=container) as feed:
         for chunk in read_chunks(stream):
             tee.keep(chunk)
@@ -240,6 +251,89 @@ def _run(stream, operation, container):
         report = feed.finish()
     # Replay a stream as a stream: the Python reader size-checks streams only.
     return report, (io.BytesIO(bytes(tee.kept)) if tee.complete else None)
+
+
+def _head_limit():
+    """Bytes of a stream ``_Tee`` keeps for its leading header block: the
+    header lines' limit (``MAX_HEADER_BYTES``) plus 1 MiB of the comment,
+    directive and blank lines that may be mixed in."""
+    import bioheaders
+
+    return bioheaders.MAX_HEADER_BYTES + 2**20
+
+
+class _HeadEnd(Exception):
+    """The kept head ran out before the header block ended."""
+
+
+def _header_block(head, container):
+    """The leading header block of a stream (its bytes before the first
+    record) from ``head``, its first bytes: what the Python reader reads of
+    it, apart from the late FHR lines it rejects (framing errors, which the
+    engine reports too) and the checksum's digest. None when the block does
+    not end within ``head``. A framing error the Python reader raises within
+    the block is raised, as reading the whole stream raises it."""
+    from . import END, sequence_parts
+
+    marker = b";~" if container == "fasta" else b"#~"
+
+    def chunks():
+        yield bytes(head)
+        raise _HeadEnd  # never the end of the input: the stream went on
+
+    size = 0
+    try:
+        for kind, part in sequence_parts(chunks(), marker, container == "gff3"):
+            if kind == END:
+                return bytes(head[:size])
+            size += len(part)
+    except _HeadEnd:
+        return None
+    return None  # not reached: the input never ends within the head
+
+
+class _Recorded:
+    """A Python path run whose output (``print`` to standard output and
+    error) was recorded, not written: its ``result``, and ``emit`` to write
+    the output when the Python path's verdict stands."""
+
+    def __init__(self, result, log):
+        self.result = result
+        self.log = log
+
+    def emit(self):
+        for name, text in self.log:
+            getattr(sys, name).write(text)
+
+
+class _Recorder(io.TextIOBase):
+    def __init__(self, log, name):
+        self.log = log
+        self.name = name
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        self.log.append((self.name, text))
+        return len(text)
+
+
+def _recorded(run):
+    """Call ``run`` with its output recorded (``_Recorded``). If it raises,
+    the output is written first, as the Python path writes it before its
+    error."""
+    log = []  # (stream name, text) in order
+    try:
+        with (
+            redirect_stdout(_Recorder(log, "stdout")),
+            redirect_stderr(_Recorder(log, "stderr")),
+        ):
+            result = run()
+    except BaseException:
+        _Recorded(None, log).emit()
+        raise
+    return _Recorded(result, log)
 
 
 def _errors(report, layers):
@@ -317,14 +411,34 @@ FALLBACK_REASONS = (
     "argument-type",  # an argument the Python path refuses with its own error
     "divergence",  # an FHGM run touching a pinned divergence (decision 9, K3)
     "bundle-mismatch",  # the engine's FHGM contract is not the bundled one
-    "integer-limit",  # an integer over Python's 4,300-digit conversion limit
+    "integer-limit",  # an integer over Python's conversion limit, or a changed limit
     "python-number",  # an engine rejection only of numbers Python reads otherwise
     "missing-feature",  # an engine build without the ABI 0.5 W6 follow-up
+    "surrogate",  # a string with a lone UTF-16 surrogate, which the engine cannot hold
 )
 
-#: Python's default limit on integer string conversion (``sys.int_info``).
+#: Python's default limit on integer string conversion
+#: (``sys.get_int_max_str_digits()``), the one the engine models where it
+#: reads as the Python reader does (``verify-links`` parents, FHGM number
+#: marks, ``gff3.header_report``).
 PY_INT_DIGITS = 4300
-_INT_LIMIT: "list[int]" = []  # 10**PY_INT_DIGITS, built on first use
+_INT_LIMITS: "dict[int, int]" = {}  # 10**digits, built on first use
+
+
+def python_int_digits():
+    """Python's current limit on integer string conversion, read at call
+    time: ``sys.get_int_max_str_digits()``, 0 for no limit (also on Python
+    3.10.0 to 3.10.6, which have none)."""
+    limit = getattr(sys, "get_int_max_str_digits", None)
+    return limit() if limit is not None else 0
+
+
+def int_limit_modelled():
+    """Whether the engine's model of the Python reader holds for this
+    interpreter: its integer limit is the default ``PY_INT_DIGITS``. If not,
+    the engine routes that read as the Python reader does take the Python
+    path (a traced ``integer-limit`` fallback)."""
+    return python_int_digits() == PY_INT_DIGITS
 
 
 def has_feature(name):
@@ -344,10 +458,17 @@ def has_feature(name):
 
 def python_int_limit(value):
     """Whether ``value`` (engine metadata) holds an integer Python cannot read
-    or print under its default 4,300-digit conversion limit. The engine keeps
-    such integers exactly; the Python reader raises on a decimal literal while
-    it builds the YAML, and on any such value when it prints one, so the
-    Python path runs instead (a traced ``integer-limit`` fallback)."""
+    or print under its current limit on integer string conversion
+    (``python_int_digits``; 0 is no limit). The engine keeps such integers
+    exactly; the Python reader raises on a decimal literal while it builds
+    the YAML, and on any such value when it prints one, so the Python path
+    runs instead (a traced ``integer-limit`` fallback)."""
+    digits = python_int_digits()
+    if not digits:
+        return False
+    # 10**digits has more than digits * log2(10) bits: an integer with no
+    # more bits than that is below it (3.3219 < log2(10)).
+    bits = int(digits * 3.3219)
     stack = [value]
     while stack:
         item = stack.pop()
@@ -356,11 +477,10 @@ def python_int_limit(value):
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
         elif isinstance(item, int) and not isinstance(item, bool):
-            # 10**4300 has 14,285 bits: anything shorter is within the limit.
-            if item.bit_length() >= 14285:
-                if not _INT_LIMIT:
-                    _INT_LIMIT.append(10**PY_INT_DIGITS)
-                if abs(item) >= _INT_LIMIT[0]:
+            if item.bit_length() > bits:
+                if digits not in _INT_LIMITS:
+                    _INT_LIMITS[digits] = 10**digits
+                if abs(item) >= _INT_LIMITS[digits]:
                     return True
     return False
 
@@ -372,13 +492,77 @@ def trace_fallback(command, reason):
     _write_trace({"event": "fallback", "command": command, "reason": reason})
 
 
-def _replay(python_reader, replay, diagnostic):
-    """Replay the Python reader for its exact exception; fall back to the
-    engine's diagnostic when Python accepts or the bytes are gone."""
-    if replay is not None:
-        python_reader(replay)  # raises the reference exception if Python agrees
-        _trace("python-accepted", diagnostic)
-    _raise_engine(diagnostic)
+def _unchecked(command, diagnostic=None):
+    """Record that the engine's result stood without the Python reader's
+    check because the input could not be read again (a stream over
+    REPLAY_LIMIT whose header block did not fit the kept head, or whose
+    engine errors are framing errors outside it): event ``unchecked``."""
+    _write_trace(
+        {
+            "event": "unchecked",
+            "command": command,
+            "code": diagnostic.code if diagnostic is not None else None,
+            "message": diagnostic.message if diagnostic is not None else None,
+        }
+    )
+
+
+#: The engine's YAML diagnostics for scalars the Python reader reads: a
+#: number with an exponent beyond 64 bits (``1.0e-9223372036854775808``,
+#: which Python reads as ``0.0``) and a quoted escape of a UTF-16 surrogate
+#: (``"\ud800"``, or a surrogate pair), which Python keeps as lone
+#: surrogates and which no engine string can hold. With each, the fallback
+#: reason the Python path's run gets when its verdict stands.
+_PYTHON_READS = (
+    (re.compile(r"cannot read the number '"), "python-number"),
+    (
+        re.compile(
+            r"while parsing a quoted scalar, found invalid Unicode character "
+            r"escape code$"
+        ),
+        "surrogate",
+    ),
+)
+
+
+def python_reads(errors):
+    """The fallback reason when every one of ``errors`` is the engine
+    failing to read a scalar the Python reader reads (``_PYTHON_READS``),
+    else None. The Python path's run then decides: its validation goes
+    through the engine on its own reading (``validate``), so a decision-9
+    difference still stands."""
+    reasons = set()
+    for diagnostic in errors:
+        if diagnostic.layer != "yaml" or diagnostic.code != "YAML.syntax":
+            return None
+        for pattern, reason in _PYTHON_READS:
+            if pattern.match(diagnostic.message):
+                reasons.add(reason)
+                break
+        else:
+            return None
+    if not reasons:
+        return None
+    return "surrogate" if "surrogate" in reasons else "python-number"
+
+
+def _read_failed(record, python_reader, replay, errors, command):
+    """A read hook's engine rejection (``errors``, framing or YAML): the
+    Python reader's exception when it rejects the replayed bytes too; its
+    reading of them, installed in ``record``, when the engine failed only to
+    read scalars Python reads (``python_reads``); else the engine's error.
+    The engine's error also stands, traced ``unchecked``, when the bytes
+    are gone."""
+    if replay is None:
+        _unchecked(command, errors[0])
+        _raise_engine(errors[0])
+    reading = python_reader(replay)  # raises the reference exception if Python agrees
+    reason = python_reads(errors)
+    if reason is not None:
+        trace_fallback(command, reason)
+        return _install(record, reading.__dict__)
+    _trace("python-accepted", errors[0])
+    _raise_engine(errors[0])
 
 
 def _metadata(report):
@@ -390,36 +574,49 @@ def _metadata(report):
 
 
 def input_header(record, stream, prefix, gff3, python_reader):
-    """``fhr._input_header`` through the engine (framing and YAML only)."""
+    """``fhr._input_header`` through the engine (framing and YAML only).
+    ``python_reader`` reads bytes into a new record and returns it."""
     container = "fasta" if prefix == ";~" else ("gff3" if gff3 else "gfa")
     # The engine's validate is header-only (decision of 2026-11-28); the Python
     # reader frames the whole input and rejects a late FHR line (R10). A verify
     # read frames the whole input too; only its framing and YAML errors are
     # used here, so its checksum result is ignored, as the Python reader does.
-    report, replay = _run(stream, "verify", container)
+    tee = _Tee(_head_limit())
+    report, replay = _run(stream, "verify", container, tee)
+    if replay is None and not _errors(report, ("framing",)) and tee.head:
+        # A stream over REPLAY_LIMIT: without framing errors (such as a late
+        # FHR line), the Python reader reads its header block as the whole.
+        block = _header_block(tee.head, container)
+        replay = None if block is None else io.BytesIO(block)
     errors = _errors(report, ("framing", "yaml"))
     if errors:
-        _replay(python_reader, replay, errors[0])
+        return _read_failed(record, python_reader, replay, errors, "input-header")
     return _install_read(record, report, replay, python_reader, "input-header")
 
 
 def input_metadata(record, stream, json_input, python_reader):
-    """``fhr.input_yaml`` / ``fhr.input_json`` through the engine."""
+    """``fhr.input_yaml`` / ``fhr.input_json`` through the engine.
+    ``python_reader`` reads bytes into a new record and returns it."""
     container = "metadata-json" if json_input else "metadata-yaml"
     report, replay = _run(stream, "validate", container)
     errors = _errors(report, ("framing", "yaml"))
     if errors:
-        _replay(python_reader, replay, errors[0])
+        return _read_failed(record, python_reader, replay, errors, "input-metadata")
     return _install_read(record, report, replay, python_reader, "input-metadata")
 
 
 def _install_read(record, report, replay, python_reader, command):
-    """Install the engine's metadata, or, for an integer over Python's limit
-    with the bytes kept, the Python reader's own reading of them."""
+    """Install the engine's metadata, or, for an integer over Python's limit,
+    the Python reader's own reading of the bytes (which raises for a
+    decimal literal). With the bytes gone the engine's reading stands
+    (traced ``unchecked``)."""
     metadata = _metadata(report)
-    if replay is not None and python_int_limit(metadata):
-        trace_fallback(command, "integer-limit")
-        return python_reader(replay)
+    if python_int_limit(metadata):
+        if replay is None:
+            _unchecked(command)
+        else:
+            trace_fallback(command, "integer-limit")
+            return _install(record, python_reader(replay).__dict__)
     return _install(record, metadata)
 
 
@@ -428,6 +625,26 @@ def _install(record, metadata):
         raise ValueError("FHR metadata must be an object with string keys")
     record.__dict__.clear()
     record.__dict__.update(metadata)
+
+
+#: A UTF-16 surrogate code point: Python strings may hold one alone (a
+#: ``"\ud800"`` YAML escape), engine strings never.
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _has_surrogate(value):
+    """Whether ``value`` (a record) holds a string or key with a surrogate."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+        elif isinstance(item, str) and _SURROGATE.search(item):
+            return True
+    return False
 
 
 def validate(record, python_validate):
@@ -439,6 +656,10 @@ def validate(record, python_validate):
     that did not run) raises: the Python reader's exception when it rejects
     the record too, else the engine's first error."""
     data = record.__dict__
+    if _has_surrogate(data):
+        # Read from a "\ud800" escape: no engine string can hold it.
+        trace_fallback("validate", "surrogate")
+        return python_validate()
     try:
         text = json.dumps(data, allow_nan=False)
     except (TypeError, ValueError):
@@ -478,58 +699,117 @@ def python_reading_passes(report):
     return bool(errors) and all(d.layer in judged for d in errors)
 
 
+def _python_verdict(report):
+    """The fallback reason when the Python path's acceptance of a record the
+    engine rejected (``report``) stands, else None: ``python_reads`` when
+    the engine only failed to read scalars Python reads, else
+    ``python-number`` when ``python_reading_passes``."""
+    reason = python_reads([d for d in report.diagnostics if d.severity == "error"])
+    if reason is not None:
+        return reason
+    return "python-number" if python_reading_passes(report) else None
+
+
 def _verify_failed(report, python_verify):
     """Raise for a report that is not ``valid``: the Python reader's exception
-    when ``python_verify`` rejects too, else the engine's first error. With
-    no ``python_verify`` (stdin not kept) the engine's error stands. Returns
-    True instead when Python accepts and the engine passes Python's reading
-    of the record (``python_reading_passes``): the Python path's run stands."""
+    when ``python_verify`` rejects too (after the output it printed), else
+    the engine's first error. Returns ``(reason, run)`` instead when Python
+    accepts and its verdict stands (``_python_verdict``): ``run`` is its
+    ``_Recorded`` run, whose output the caller emits. Output of a Python
+    run whose verdict does not stand is dropped."""
     error = report.first_error()
-    if python_verify is not None:
-        python_verify()  # raises the reference exception when Python agrees
-        if python_reading_passes(report):
-            return True
-        _trace("python-accepted", error)
-    if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
-        raise ValueError("Checksum verification failed")
-    _raise_engine(error, (report.metadata or {}).get("schema"))
+    run = _recorded(python_verify)  # raises the reference exception when Python agrees
+    reason = _python_verdict(report)
+    if reason is not None:
+        return reason, run
+    _trace("python-accepted", error)
+    _verify_engine_error(report)
+
+
+def _python_verify_run(report, replay, tee, container, python_verify):
+    """How to run the Python path's ``verify`` again on a stream the engine
+    read: on the kept bytes (``replay``), else, for a stream over
+    REPLAY_LIMIT, on its header block from the kept head, with the engine's
+    digest of the whole for the checksum check. None when neither can
+    stand for the whole input: the head did not hold the block, the engine
+    has no digest, or a framing error (such as a late FHR line) lies
+    outside the block. Reading the block raises the Python reader's own
+    framing error in it."""
+    if replay is not None:
+        return lambda: python_verify(replay)
+    checksum = report.checksum
+    computed = None if checksum is None else checksum.computed
+    if computed is None or _errors(report, ("framing",)) or not tee.head:
+        return None
+    block = _header_block(tee.head, container)
+    if block is None:
+        return None
+    return lambda: python_verify(io.BytesIO(block), computed)
 
 
 def verify(path, kind, open_input, python_verify):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
     ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order.
-    Returns None when the Python path ran instead (``python_verify``, given
-    the kept standard input or None to read ``path``): a record holding an
-    integer over Python's limit, or a rejection only of numbers Python reads
-    otherwise (``python_reading_passes``)."""
+
+    ``python_verify(replay=None, computed=None)`` is the Python path's
+    ``verify`` with its output: it reads ``replay`` (a stream) or else
+    ``path``, compares the checksum with ``computed`` when given (the
+    engine's digest, for a stream's header block), and returns the record.
+    It runs again when the engine rejects the input, or the record holds an
+    integer over Python's limit: its exception is raised when it rejects;
+    when its verdict stands its output is written and None returned (the
+    Python path ran: ``integer-limit``, or ``python-number`` and
+    ``surrogate`` for scalars Python reads otherwise; see
+    ``_python_verdict``). An I/O error on a regular file raises the Python
+    reader's error when it fails too."""
     container = {"fasta": "fasta", "gfa": "gfa", "gff3": "gff3"}[kind]
-    replay = None
-    regular = path != "-" and os.path.isfile(path)
-    if regular:
+    if path != "-" and os.path.isfile(path):
         # The engine reads (and decompresses) the file itself: no Python loop.
-        report = _native_engine().verify(path, container=container)
+        try:
+            report = _native_engine().verify(path, container=container)
+        except OSError:
+            _recorded(python_verify)  # raises the reference I/O error
+            raise
+        over = report.valid and python_int_limit(report.metadata)
+        python = python_verify
     else:
+        tee = _Tee(_head_limit())
         with open_input(path) as stream:
-            report, replay = _run(stream, "verify", container)
-    # A stream that was not kept whole cannot be read again: the engine's
-    # reading then stands.
-    kept = regular or replay is not None
-    if report.valid and kept and python_int_limit(report.metadata):
-        trace_fallback("verify", "integer-limit")
-        python_verify(replay)
-        return None
-    if not report.valid:
-        python = (lambda: python_verify(replay)) if kept else None
-        if _verify_failed(report, python):
-            trace_fallback("verify", "python-number")
+            report, replay = _run(stream, "verify", container, tee)
+        over = report.valid and python_int_limit(report.metadata)
+        python = None
+        if not report.valid or over:
+            python = _python_verify_run(report, replay, tee, container, python_verify)
+    if over:
+        if python is None:
+            _unchecked("verify")
+        else:
+            trace_fallback("verify", "integer-limit")
+            _recorded(python).emit()  # raises the Python reader's error
             return None
+    if not report.valid:
+        if python is None:
+            _unchecked("verify", report.first_error())
+            _verify_engine_error(report)
+        reason, run = _verify_failed(report, python)
+        trace_fallback("verify", reason)
+        run.emit()
+        return None
     warnings = [
         d.message
         for d in report.warnings()
         if d.code in ("R11.record-marker", "FHGFF3.directive-mismatch")
     ]
     return report.metadata, warnings
+
+
+def _verify_engine_error(report):
+    """Raise the engine's first error of a report that is not ``valid``."""
+    error = report.first_error()
+    if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
+        raise ValueError("Checksum verification failed")
+    _raise_engine(error, (report.metadata or {}).get("schema"))
 
 
 def strip(path, kind, output, python_strip):
@@ -554,31 +834,44 @@ def strip(path, kind, output, python_strip):
     return result
 
 
+class Fallback:
+    """``verify_parent_links``'s answer when the Python path must decide:
+    its ``reason`` (one of FALLBACK_REASONS) and, when the Python target
+    checks already ran and their verdict stands, ``run`` (``_Recorded``:
+    their ``(data, scan)`` and output), for the caller to go on from."""
+
+    def __init__(self, reason, run=None):
+        self.reason = reason
+        self.run = run
+
+
 def verify_parent_links(target, kind, parents, require_all, python_target):
     """``verify-links`` verdicts through the engine.
 
     ``target`` is the target file's bytes; ``parents`` holds ``(label, data,
     container)`` tuples. Returns the engine's ``ParentLinkReport`` when the
     target is valid. When it is not, raises the Python reader's exception
-    (``python_target`` repeats the Python target checks and raises it), else
-    the engine's first target error. Returns a fallback reason instead, for
-    the caller to keep the Python path: ``r17-only`` when the target's only
-    errors are header-family errors (R17, ``family`` layer), which
-    ``verify-links`` has never applied (``verify`` does), ``integer-limit``
-    for a target holding an integer over Python's limit, and
-    ``python-number`` for a target the Python reader accepts whose rejection
-    came only from numbers Python reads otherwise."""
+    (``python_target`` repeats the Python target checks and raises it,
+    after its output), else the engine's first target error. Returns a
+    ``Fallback`` instead, for the caller to keep the Python path:
+    ``r17-only`` when the target's only errors are header-family errors
+    (R17, ``family`` layer), which ``verify-links`` has never applied
+    (``verify`` does), ``integer-limit`` for a target holding an integer
+    over Python's limit, and, with the Python target checks' run,
+    ``python-number`` or ``surrogate`` for a target the Python reader
+    accepts whose rejection came only from scalars Python reads otherwise
+    (``_python_verdict``)."""
     report = _native_engine().verify_parent_links(
         target, parents, require_all=require_all, target_container=kind
     )
     if not report.target.valid:
         errors = [d for d in report.target.diagnostics if d.severity == "error"]
         if errors and all(d.layer == "family" for d in errors):
-            return "r17-only"
-        if _verify_failed(report.target, python_target):
-            return "python-number"
+            return Fallback("r17-only")
+        reason, run = _verify_failed(report.target, python_target)
+        return Fallback(reason, run)
     if python_int_limit(report.target.metadata):
-        return "integer-limit"
+        return Fallback("integer-limit")
     return report
 
 
@@ -666,7 +959,8 @@ def fhgm_check_models(data, predecessors, report, entry):
     a ``repr`` judged on another Unicode version than this interpreter's, or
     a header number whose exact value is not the one Python reads
     (``python-number``). An engine without ``fhgm_bundle`` falls back as
-    ``missing-feature``."""
+    ``missing-feature``, and an interpreter whose integer limit is not the
+    default the engine models as ``integer-limit`` (``int_limit_modelled``)."""
     command = "fhgm-check-models"
     blobs = (bytes, bytearray)
     if (
@@ -678,6 +972,10 @@ def fhgm_check_models(data, predecessors, report, entry):
         return None
     if not has_feature("fhgm_bundle"):
         trace_fallback(command, "missing-feature")
+        return None
+    if not int_limit_modelled():
+        # The engine marks numbers by Python's default integer limit.
+        trace_fallback(command, "integer-limit")
         return None
     native = _native_engine()
     contract = "native" if entry.get("status") == "released" else "draft"
@@ -752,11 +1050,13 @@ def combine(metadata, metadata_format, sequence, kind, output, announce, python)
 
     Returns None when the engine wrote the file. On a rejection, ``python``
     (the Python path's header computation, which reads the sequence again)
-    raises the reference exception; if it does not, an engine limit returns
-    its ``(lead, header)`` for the caller to write the Python way (a traced
-    ``engine-limit`` fallback), and anything else raises the engine's
-    diagnostic (a ``python-accepted`` divergence). An I/O error replays
-    ``python`` first, as ``strip`` does."""
+    raises the reference exception; if it does not, an engine limit, or a
+    scalar the engine cannot read that Python reads (``python_reads``),
+    returns its ``(lead, header)`` for the caller to write the Python way (a
+    traced ``engine-limit``, ``python-number`` or ``surrogate`` fallback;
+    the Python path validated its own reading through the engine), and
+    anything else raises the engine's diagnostic (a ``python-accepted``
+    divergence). An I/O error replays ``python`` first, as ``strip`` does."""
     stream = _Announced(output, announce)
     try:
         result = _native_engine().combine(
@@ -773,8 +1073,9 @@ def combine(metadata, metadata_format, sequence, kind, output, announce, python)
         return None
     diagnostic = result.diagnostic
     header = python()  # raises the reference exception when Python agrees
-    if _limit(diagnostic):
-        trace_fallback("combine", "engine-limit")
+    reason = "engine-limit" if _limit(diagnostic) else python_reads([diagnostic])
+    if reason is not None:
+        trace_fallback("combine", reason)
         return header
     _trace("python-accepted", diagnostic)
     _raise_engine(diagnostic)
@@ -787,8 +1088,9 @@ def convert(data, input_format, output_format, python):
     validates it and writes ``output_format``. The caller has already read and
     validated the record (through the engine hooks), so a rejection is
     unexpected: ``python`` (the Python writer) then gives the reference
-    exception, or its text for an engine limit (a traced ``engine-limit``
-    fallback); otherwise the engine's diagnostic is raised."""
+    exception, or its text for an engine limit or a scalar the engine cannot
+    read that Python reads (a traced ``engine-limit``, ``python-number`` or
+    ``surrogate`` fallback); otherwise the engine's diagnostic is raised."""
     result = _native_engine().convert(
         data, from_container=FORMS[input_format], to=FORMS[output_format]
     )
@@ -796,8 +1098,9 @@ def convert(data, input_format, output_format, python):
         return result.output.decode("utf-8")
     diagnostic = result.diagnostic
     content = python()  # raises the reference exception when Python agrees
-    if _limit(diagnostic):
-        trace_fallback("convert", "engine-limit")
+    reason = "engine-limit" if _limit(diagnostic) else python_reads([diagnostic])
+    if reason is not None:
+        trace_fallback("convert", reason)
         return content
     _trace("python-accepted", diagnostic)
     _raise_engine(diagnostic)
@@ -846,7 +1149,8 @@ def header_report(path, genome, python):
     error, a deflate-data failure), an input the Python path raises on
     (``python-raises``, so the caller gets Python's exception: an unreadable
     genome, or a report the engine marks ``reference_raises``), and an engine
-    limit (``engine-limit``)."""
+    limit (``engine-limit``), and an interpreter whose integer limit is not
+    the default the engine models (``integer-limit``, ``int_limit_modelled``)."""
     command = "gff3-header-report"
 
     def text_path(value):
@@ -859,6 +1163,10 @@ def header_report(path, genome, python):
     # keep its own error.
     if not text_path(path) or (genome is not None and not text_path(genome)):
         trace_fallback(command, "argument-type")
+        return python()
+    if not int_limit_modelled():
+        # The engine reports integers by Python's default limit.
+        trace_fallback(command, "integer-limit")
         return python()
     # The GFF3, then the genome: each must be a regular file the engine can
     # read whole. A FIFO or standard input could be read only once, and the

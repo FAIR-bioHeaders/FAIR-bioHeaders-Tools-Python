@@ -208,6 +208,20 @@ def is_gff3_version_line(line):
     return GFF3_VERSION_LINE.fullmatch(line.rstrip(b"\r\n")) is not None
 
 
+def _python_reading(read, *args):
+    """For the engine read hooks: a function reading its stream with the
+    Python reader ``read`` (an ``fhr`` method) into a new record, returned.
+    The hook installs it when the Python reading stands, so a reading that
+    does not leaves the caller's record as it was."""
+
+    def reading(stream):
+        record = fhr()
+        read(record, stream, *args)
+        return record
+
+    return reading
+
+
 def sequence_parts(chunks, prefix, gff3=False):
     """Yield ``(kind, bytes)`` parts of FASTA/GFA/GFF3 bytes given as chunks, in order.
 
@@ -1238,7 +1252,9 @@ class fhr:
 
     def input_yaml(self, stream):
         if _engine.active():
-            return _engine.input_metadata(self, stream, False, self._input_yaml_python)
+            return _engine.input_metadata(
+                self, stream, False, _python_reading(fhr._input_yaml_python)
+            )
         self._input_yaml_python(stream)
 
     def _input_yaml_python(self, stream):
@@ -1251,7 +1267,9 @@ class fhr:
 
     def input_json(self, stream):
         if _engine.active():
-            return _engine.input_metadata(self, stream, True, self._input_json_python)
+            return _engine.input_metadata(
+                self, stream, True, _python_reading(fhr._input_json_python)
+            )
         self._input_json_python(stream)
 
     def _input_json_python(self, stream):
@@ -1328,7 +1346,7 @@ class fhr:
                 stream,
                 prefix,
                 gff3,
-                lambda data: fhr()._input_header_python(data, prefix, gff3),
+                _python_reading(fhr._input_header_python, prefix, gff3),
             )
         self._input_header_python(stream, prefix, gff3)
 

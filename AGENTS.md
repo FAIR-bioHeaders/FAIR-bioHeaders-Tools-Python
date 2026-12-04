@@ -123,8 +123,14 @@ Since ABI 0.5, two more paths run through the engine.
   Python path. The fallbacks are:
   - a parent the Python reader raises on (`python-raises`);
   - engine limits;
-  - a reason that is the engine's text (`inexact-message`);
-  - a target holding an integer over Python's limit (`integer-limit`);
+  - a reason that is the engine's text, or a parent the engine cannot read
+    that the Python reader may (`inexact-message`);
+  - a target holding an integer over Python's limit, or an interpreter whose
+    limit is not the default 4300 that parents are read by (`integer-limit`);
+  - a target the engine rejects only for scalars the Python reader reads
+    otherwise (`python-number`, `surrogate`): the Python target checks have
+    then decided, and the run goes on from their result, read and warned
+    about once;
   - an engine without `ParentRow.reference` (`missing-feature`).
 - **`fhgm.check_models`** (`Engine.fhgm_check_models`; specs/009-engine-w6-routing)
   runs after the Python path's own gate, contract selection, draft warning
@@ -142,17 +148,27 @@ Since ABI 0.5, two more paths run through the engine.
   - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
     whitespace, K3's Unicode version, or a header number Python reads otherwise,
     `python-number`);
+  - an interpreter whose integer limit is not the default 4300 (`integer-limit`;
+    `gff3.header_report` too);
   - an engine without `fhgm_bundle` (`missing-feature`).
 
   Every input is held in memory, as on the Python path.
 
   The engine keeps integers of any length exactly; the Python reader does not
-  (4300 digits). `verify`, `verify-links`, the read hooks, `convert` and
-  `combine` run the Python path (`integer-limit`) for a record holding one.
-  When `verify` or `verify-links` is rejected by the engine but accepted by
-  the Python reader, and the engine passes the record as Python reads it,
-  the rejection came from header numbers only and the Python verdict stands
-  (`python-number`); otherwise the engine's error stands (`python-accepted`).
+  (`sys.get_int_max_str_digits()`, read when each command runs). `verify`,
+  `verify-links` and the read hooks behind `validate`, `convert`, `combine`
+  and the API run the Python path (`integer-limit`) for a record holding
+  one. When the engine rejects a record the Python reader accepts only for
+  how it reads scalars, the Python verdict stands: `python-number` (the
+  engine passes the record as Python reads it, or cannot read an exponent
+  beyond 64 bits) and `surrogate` (a quoted surrogate escape, which no
+  engine string holds), in `verify`, `verify-links`, the read hooks,
+  `validate`, `convert` and `combine`; otherwise the engine's error stands
+  (`python-accepted`), and the Python run's output is dropped. `verify` and
+  the read hooks keep a stream's bytes up to `REPLAY_LIMIT` (64 MiB), and
+  past it its header block, for the Python reader (the checksum's digest is
+  the engine's); where neither is kept the engine's verdict stands, traced
+  `unchecked`, which the trace check fails on.
 
 The pin names the Tools `main` merge commit of #280 (`167c040`, package version 0.4.0, ABI 0.5; it carries #279). Between releases it may name a
 Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
