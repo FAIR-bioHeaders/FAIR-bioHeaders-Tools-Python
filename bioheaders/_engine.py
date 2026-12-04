@@ -324,7 +324,7 @@ FALLBACK_REASONS = (
 
 #: Python's default limit on integer string conversion (``sys.int_info``).
 PY_INT_DIGITS = 4300
-_INT_LIMIT = []
+_INT_LIMIT: "list[int]" = []  # 10**PY_INT_DIGITS, built on first use
 
 
 def has_feature(name):
