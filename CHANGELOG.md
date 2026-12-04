@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- **`verify-links`' `genomeReference` comparison and `fhgm.check_models`
+  through the engine (opt-in, ABI 0.5; FAIR-bioHeaders-Tools#214 W6,
+  specs/009-engine-w6-routing).**
+  - **D-08.** With `BIOHEADERS_ENGINE=rust`, a `verify-links` target that
+    records a `genomeReference` no longer falls back (`d08` is gone).
+    - The engine compares the value with the supplied genomes'
+      recorded `seqcol_id` and `accessionID.name`
+      (`Engine.genome_reference_result`). It works on the bytes already
+      read for the parent links, so the output and exit status are the
+      Python path's.
+    - These cases fall back, traced:
+      - a genome the Python path raises reading (`python-raises`);
+      - engine limits;
+      - a value that is not plain JSON (`unrepresentable`).
+  - **FHGM.** With the engine selected and `BIOHEADERS_EXPERIMENTAL_FHGM`
+    open, the model layers come from the engine
+    (`Engine.fhgm_check_models`).
+    - It runs after the Python path's own contract selection, gate, draft
+      warning and digest checks, so those behave exactly as before.
+    - The report is used only when it is the reference's in full: the
+      bundled label, contract and disclosure, digest-verified FHGFF3 bases
+      the engine also carries, no inexact text and no pinned divergence.
+    - Otherwise the Python path runs, traced:
+      - `argument-type`;
+      - `bundle-mismatch`;
+      - `python-raises`;
+      - `engine-limit`;
+      - `inexact-message`;
+      - `divergence`: decision 9's ECMA-262 whitespace, or K3's Unicode
+        version.
+  - **Tests.** Both backends give the same output, report, warnings or
+    exception (`tests/engine_commands_test.py`, `tests/engine_fhgm_test.py`).
+  - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the
+    FAIR-bioHeaders-Tools `main` merge commit of #279 (ABI 0.5).
+  - Python stays the default.
+
 - The engine pin moves to the released `core-v0.4.0` (`23c2ccd`;
   `fair-bioheaders-tools` 0.4.0 on PyPI, ABI 0.4); the Engine mode workflow
   still builds that commit from source.

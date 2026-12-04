@@ -56,15 +56,17 @@ class Spy:
     def __init__(self, monkeypatch):
         self.strips = 0
         self.reports = []  # True: engine claims; False: the Python path
+        self.references = []  # the engine's genomeReference result, or None
         real_strip, real_report = _engine.strip, cli._links_report
 
         def strip(*args, **kwargs):
             self.strips += 1
             return real_strip(*args, **kwargs)
 
-        def report(args, data, parents, warnings, claims=None):
+        def report(args, data, parents, warnings, claims=None, reference=None):
             self.reports.append(claims is not None)
-            return real_report(args, data, parents, warnings, claims)
+            self.references.append(reference)
+            return real_report(args, data, parents, warnings, claims, reference)
 
         monkeypatch.setattr(_engine, "strip", strip)
         monkeypatch.setattr(cli, "_links_report", report)
@@ -362,22 +364,150 @@ def test_links_target_errors_keep_the_python_message(
     assert events(trace) == []
 
 
-def test_links_genome_reference_stays_on_the_python_path(
-    metadata, tmp_path, monkeypatch, capsys, trace
-):
-    """D-08 ``genomeReference`` is not in the engine: the Python path runs."""
+def _reference_target(tmp_path):
     from fhgff3_test import BODY, EXAMPLES
 
-    monkeypatch.chdir(tmp_path)
     reference = json.loads((EXAMPLES / "minimal-reference.fhgff3.json").read_text())
     (tmp_path / "ref.gff3").write_bytes(combine(fhr(**reference), BODY, "gff3"))
-    (tmp_path / "genome.fa").write_bytes(build(metadata, seqcol_id="S" * 32))
+    return reference["genomeReference"]
+
+
+SEQCOL = "S" * 32
+
+
+def _genome(metadata, **fields):
+    return build(metadata, **fields)
+
+
+#: (name, {file: builder(metadata)}, extra arguments): each the D-08 comparison
+#: of verify-links, decided by the engine since ABI 0.5.
+D08_CASES = [
+    ("seqcol-only", {"genome.fa": lambda m: _genome(m, seqcol_id=SEQCOL)}, ()),
+    (
+        "matched",
+        {
+            "genome.fa": lambda m: _genome(
+                m,
+                seqcol_id=SEQCOL,
+                accessionID={"name": "SYNTHETIC_ASSEMBLY.1", "url": "https://x.org/a"},
+            )
+        },
+        (),
+    ),
+    (
+        "other-accession",
+        {
+            "genome.fa": lambda m: _genome(
+                m,
+                seqcol_id=SEQCOL,
+                accessionID={"name": "OTHER.1", "url": "https://x.org/a"},
+            )
+        },
+        (),
+    ),
+    ("other-seqcol", {"genome.fa": lambda m: _genome(m, seqcol_id="T" * 32)}, ()),
+    ("no-seqcol", {"genome.fa": lambda m: _genome(m)}, ()),
+    ("no-seqcol-require-all", {"genome.fa": lambda m: _genome(m)}, ("--require-all",)),
+    ("plain-fasta", {"plain.fa": lambda m: b">p\nACGT\n"}, ()),
+    ("unsupported", {"notes.txt": lambda m: b"notes\n"}, ()),
+    ("no-genome", {}, ()),
+    (
+        "two-genomes",
+        {
+            "a.fa": lambda m: _genome(m, seqcol_id="T" * 32),
+            "b.fa.gz": lambda m: gzip.compress(_genome(m, seqcol_id=SEQCOL)),
+            "notes.txt": lambda m: b"notes\n",
+        },
+        (),
+    ),
+    (
+        "both-differ",
+        {
+            "a.fa": lambda m: _genome(m, seqcol_id="T" * 32),
+            "b.gfa": lambda m: build(m, GFA, "gfa", seqcol_id="U" * 32),
+        },
+        (),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "files, extra", [c[1:] for c in D08_CASES], ids=[c[0] for c in D08_CASES]
+)
+def test_links_genome_reference_through_the_engine(
+    metadata, tmp_path, monkeypatch, capsys, trace, files, extra
+):
+    """D-08 ``genomeReference``: the engine decides it (ABI 0.5), with the
+    Python path's output and exit status."""
+    monkeypatch.chdir(tmp_path)
+    reference = _reference_target(tmp_path)
+    for name, builder in files.items():
+        (tmp_path / name).write_bytes(builder(metadata))
     (code, out, _), spy = both(
-        monkeypatch, capsys, "verify-links", "ref.gff3", "genome.fa"
+        monkeypatch, capsys, "verify-links", *extra, "ref.gff3", *files
     )
-    assert spy.reports == [False]
-    assert "genomeReference SYNTHETIC_ASSEMBLY.1: " in out
-    assert fallbacks(trace) == [("verify-links", "d08")]
+    assert spy.reports == [True]
+    assert spy.references[0] is not None
+    assert f"genomeReference {reference['accession']}: " in out
+    assert fallbacks(trace) == []
+
+
+def test_d08_cases_cover_every_status(metadata, tmp_path, monkeypatch, capsys):
+    """The D-08 cases reach every comparison status."""
+    require_engine()
+    statuses = set()
+    for name, files, extra in D08_CASES:
+        root = tmp_path / name
+        root.mkdir()
+        monkeypatch.chdir(root)
+        _reference_target(root)
+        for file, builder in files.items():
+            (root / file).write_bytes(builder(metadata))
+        _, out, _ = run_cli(
+            monkeypatch, capsys, "rust", "verify-links", *extra, "ref.gff3", *files
+        )
+        line = next(x for x in out.splitlines() if x.startswith("genomeReference"))
+        statuses.add(line.split(": ", 1)[1].split(" (", 1)[0])
+    assert statuses == {"matched", "not matched", "not checked"}
+
+
+def test_links_genome_reference_python_raises(
+    metadata, tmp_path, monkeypatch, capsys, trace
+):
+    """A genome the Python path raises reading (a truncated gzip member):
+    the Python path runs and raises its own error."""
+    monkeypatch.chdir(tmp_path)
+    _reference_target(tmp_path)
+    data = gzip.compress(_genome(metadata, seqcol_id=SEQCOL))
+    (tmp_path / "genome.fa.gz").write_bytes(data[: len(data) // 2])
+    (code, out, err), spy = both(
+        monkeypatch, capsys, "verify-links", "ref.gff3", "genome.fa.gz"
+    )
+    assert code == 1 and out == "" and err
+    assert spy.reports == []
+    assert fallbacks(trace) == [("verify-links", "python-raises")]
+
+
+def test_genome_reference_unrepresentable_value():
+    """A value that is not plain JSON is left to the Python path."""
+    require_engine()
+    assert _engine.genome_reference_result({1: "x"}, []) == (None, "unrepresentable")
+    assert _engine.genome_reference_result({"seqcol_id": float("nan")}, []) == (
+        None,
+        "unrepresentable",
+    )
+
+
+def test_genome_reference_result_shape(metadata):
+    """Matched genomes come back as their labels, as the Python path's."""
+    require_engine()
+    genome = _genome(metadata, seqcol_id=SEQCOL)
+    reference = {"accession": "PBARC", "seqcol_id": SEQCOL}
+    result, reason = _engine.genome_reference_result(
+        reference, [("x.txt", b""), ("g.fa", genome)]
+    )
+    assert reason is None
+    assert result == ("matched", "g.fa", ["g.fa"])
 
 
 def test_links_legacy_fhr_json_parent_stays_on_the_python_path(

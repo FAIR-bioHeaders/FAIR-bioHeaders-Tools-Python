@@ -2031,11 +2031,14 @@ def _verify_links_engine(args, kind):
     be read (``unreadable``; the Python path then fails with its own error
     text), more data than ``LINKS_BUFFER_LIMIT`` (``size-limit``), more than
     ``LINKS_PARENT_LIMIT`` parents (``parent-limit``), labels the engine
-    cannot carry (``label-limit``), a target recording a ``genomeReference``
-    (``d08``), a target whose only engine errors are header-family (R17)
-    errors, which ``verify-links`` does not check (``r17-only``), and a parent
-    typed FHR only by the legacy ``/fhr.json`` rule (``legacy-fhr-json``,
-    Tools#215)."""
+    cannot carry (``label-limit``), a target whose only engine errors are
+    header-family (R17) errors, which ``verify-links`` does not check
+    (``r17-only``), and a parent typed FHR only by the legacy ``/fhr.json``
+    rule (``legacy-fhr-json``, Tools#215). A target recording a
+    ``genomeReference`` (spec 007 D-08) is compared with the supplied genomes
+    by the engine too (ABI 0.5), except where the Python path raises reading a
+    genome (``python-raises``), an engine limit refuses one
+    (``engine-limit``) or the value is not plain JSON (``unrepresentable``)."""
     reason = _links_engine_guard(args)
     if reason is not None:
         _engine.trace_fallback("verify-links", reason)
@@ -2058,12 +2061,26 @@ def _verify_links_engine(args, kind):
     report = _engine.verify_parent_links(
         target, kind, buffers, args.require_all, lambda: _links_target(args, kind)
     )
-    del target, buffers
+    del target
     reason = _links_engine_scope(report)
     if reason is not None:
         _engine.trace_fallback("verify-links", reason)
         return None
     metadata = report.target.metadata or {}
+    reference = metadata.get("genomeReference")
+    reference_result = None
+    if reference:
+        # D-08 over the same genome bytes; a file of a type the Python path
+        # does not read is passed empty, by its name, and never read.
+        read = {index: data for (index, _, _), (_, data, _) in zip(supported, buffers)}
+        genomes = [
+            (path, read.get(index, b"")) for index, path in enumerate(args.parents)
+        ]
+        reference_result, reason = _engine.genome_reference_result(reference, genomes)
+        if reason is not None:
+            _engine.trace_fallback("verify-links", reason)
+            return None
+    del buffers
     entries = metadata.get("derivedFrom") or []
     if len(report.claims) != len(entries):
         return None  # not reachable for a valid target: every entry is a claim
@@ -2093,7 +2110,7 @@ def _verify_links_engine(args, kind):
         for d in report.target.warnings()
         if d.code == "FHGFF3.directive-mismatch"
     ]
-    return _links_report(args, data, parents, warnings, claims)
+    return _links_report(args, data, parents, warnings, claims, reference_result)
 
 
 def _links_engine_guard(args):
@@ -2126,8 +2143,6 @@ def _links_engine_scope(report):
     engine does not cover, or None."""
     if report is None:  # a header-family error only: not a verify-links rule
         return "r17-only"
-    if (report.target.metadata or {}).get("genomeReference"):
-        return "d08"
     for row in report.parents:
         if _legacy_fhr_schema((row.report.metadata or {}).get("schema")):
             return "legacy-fhr-json"
@@ -2149,13 +2164,15 @@ def _unchecked_parent(path, row):
     return None, None, row.message or row.code, None
 
 
-def _links_report(args, data, parents, warnings, claims=None):
+def _links_report(args, data, parents, warnings, claims=None, reference_result=None):
     """Print the ``verify-links`` report and return its exit status.
 
     ``parents`` are ``(path, checksum, header type, reason, metadata)`` tuples
     (checksum None when none could be computed). ``claims``, from the engine,
     gives each ``derivedFrom`` entry's verdict and parent indices; without it
-    the entries are compared here (the Python path)."""
+    the entries are compared here (the Python path). ``reference_result``,
+    from the engine, is the ``genomeReference`` comparison's ``(status,
+    detail, matched paths)``; without it the comparison is made here."""
     entries = data.__dict__.get("derivedFrom") or []
     reference = data.__dict__.get("genomeReference")
     used, explained = set(), set()
@@ -2194,7 +2211,9 @@ def _links_report(args, data, parents, warnings, claims=None):
         )
         print(f"{label}: not checked ({reason})")
     if reference:
-        status, detail, matched = genome_reference_result(reference, parents)
+        status, detail, matched = reference_result or genome_reference_result(
+            reference, parents
+        )
         used.update(matched)
         mismatch = mismatch or status == "not matched"
         unchecked = unchecked or status == "not checked"

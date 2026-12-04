@@ -8,10 +8,11 @@ or ``BIOHEADERS_ENGINE=rust`` (read once, at import) routes reading, validating
 and verifying FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
 through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
 ``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
-0.2). Writers (including ``strip``'s atomic and BGZF output), exports,
-assessment, FHGM model checks, JSON-LD and microdata stay in Python, as do
-``verify-links`` runs the engine does not cover, such as a target recording a
-``genomeReference`` (D-08), a parent typed FHR only by the legacy
+0.2). Since ABI 0.5 so is ``verify-links``'s ``genomeReference`` comparison
+(D-08), as are the opt-in FHGM model checks (``fhgm.check_models``).
+Writers (including ``strip``'s atomic and BGZF output), exports, assessment,
+JSON-LD and microdata stay in Python. So do the ``verify-links`` runs the
+engine does not cover, such as a parent typed FHR only by the legacy
 ``/fhr.json`` URL rule and runs over ``LINKS_BUFFER_LIMIT``. Since ABI 0.3
 the writers go through it too: ``combine``'s checksum stamping and output
 bytes, ``convert``'s JSON, YAML and FASTA/GFA/GFF3 header output, and
@@ -39,7 +40,7 @@ import stat
 from collections import deque
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.4"
+REQUIRED_ABI = "0.5"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -283,7 +284,6 @@ FALLBACK_REASONS = (
     "size-limit",  # more than LINKS_BUFFER_LIMIT bytes
     "parent-limit",  # more than LINKS_PARENT_LIMIT parents
     "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
-    "d08",  # a target recording a genomeReference (spec 007 D-08)
     "legacy-fhr-json",  # a parent typed FHR only by the /fhr.json URL rule
     "r17-only",  # a target whose only engine errors are header-family (R17)
     "form",  # a JSON-LD or HTML microdata input or output
@@ -292,6 +292,9 @@ FALLBACK_REASONS = (
     "inexact-message",  # a header report whose message is the engine's text
     "python-raises",  # the Python path raises (an unreadable genome)
     "argument-type",  # an argument the Python path refuses with its own error
+    "unrepresentable",  # a genomeReference value that is not plain JSON
+    "divergence",  # an FHGM run touching a pinned divergence (decision 9, K3)
+    "bundle-mismatch",  # the engine's FHGM contract is not the bundled one
 )
 
 
@@ -449,6 +452,120 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
         if errors and all(d.layer == "family" for d in errors):
             return None
         _verify_failed(report.target, python_target)
+    return report
+
+
+def genome_reference_result(reference, genomes):
+    """``cli.genome_reference_result`` (spec 007 D-08) through the engine
+    (ABI 0.5) for ``verify-links``: ``((status, detail, matched labels),
+    None)``, or ``(None, reason)`` when the Python path must decide it.
+
+    ``genomes`` holds ``(label, bytes)`` for every supplied parent, in order;
+    a parent the Python path does not read by its name carries ``b""``. The
+    fallback reasons are ``unrepresentable`` (a value that is not plain JSON,
+    which the engine would not see as Python does), ``python-raises`` (the
+    Python path raises reading a genome; it then raises its own error) and
+    ``engine-limit``."""
+    try:
+        result = _native_engine().genome_reference_result(reference, genomes)
+    except (TypeError, ValueError):
+        return None, "unrepresentable"
+    if result.status == "report":
+        matched = [genomes[index][0] for index in result.matched]
+        return (result.match, result.detail, matched), None
+    return None, {"raised": "python-raises", "limit": "engine-limit"}[result.status]
+
+
+#: ``FHGMReport`` attributes the engine's FHGM report carries, as the same values.
+FHGM_LAYERS = (
+    "model",
+    "header",
+    "checksum",
+    "feature",
+    "feature_reason",
+    "rule",
+    "reason",
+    "base",
+    "base_sha256",
+    "records",
+    "pointers",
+    "history",
+    "rules",
+    "snapshots",
+)
+
+
+def fhgm_check_models(data, predecessors, report, entry):
+    """``fhgm.check_models`` through the engine (ABI 0.5): ``report`` (the
+    Python path's fresh ``FHGMReport``, its label, contract and disclosure
+    set) filled with the engine's layers, or None, with a traced
+    ``fallback``, when the Python path must run instead.
+
+    It is called after the Python path's own gate, contract selection,
+    historical-replay warning and digest checks, so those stay the Python
+    path's; the engine runs with the lane open and the selected contract
+    (``entry``). The fallbacks are ``argument-type`` (a carrier or a
+    predecessor that is not ``bytes`` or ``bytearray``, or predecessors that
+    are not a list or tuple, which the Python path reads in its own way),
+    ``bundle-mismatch`` (the engine's label, contract or disclosure is not the
+    bundled one, a bundled FHGFF3 base's bytes are not the ones its registry
+    row names, or the base that judged the carrier is not a registered one),
+    ``python-raises`` (the Python path raises),
+    ``engine-limit``, ``inexact-message`` (a message that is the engine's
+    text) and ``divergence`` (a run touching a pinned divergence: decision 9's
+    ECMA-262 whitespace or K3's Unicode version)."""
+    command = "fhgm-check-models"
+    blobs = (bytes, bytearray)
+    if (
+        not isinstance(data, blobs)
+        or not isinstance(predecessors, (list, tuple))
+        or not all(isinstance(prior, blobs) for prior in predecessors)
+    ):
+        trace_fallback(command, "argument-type")
+        return None
+    from . import fhgm  # local: fhgm imports this module
+
+    # The Python path judges a carrier by the registered base's bundled bytes
+    # and refuses one that drifted; the engine carries its own copies, so any
+    # drift (or registry the engine cannot see) is the Python path's to report.
+    try:
+        bases = {
+            (f"{row['repository']}@{row['ref']}", str(row["sha256"])): row
+            for row in fhgm.base_registry()
+        }
+        for row in bases.values():
+            fhgm.base_bytes(row)
+    except (fhgm.FHGMLaneError, KeyError, TypeError):
+        trace_fallback(command, "bundle-mismatch")
+        return None
+    contract = "native" if entry.get("status") == "released" else "draft"
+    result = _native_engine().fhgm_check_models(
+        data, list(predecessors), enabled=True, contract=contract
+    )
+    if result.status != "report":
+        reason = {"limit": "engine-limit"}.get(result.status, "python-raises")
+        trace_fallback(command, reason)
+        return None
+    layers = result.report
+    if (
+        layers["label"] != report.label
+        or layers["contract"] != report.contract
+        or layers["disclosure"] != report.disclosure
+        or (
+            layers["base"] is not None
+            and (layers["base"], layers["base_sha256"]) not in bases
+        )
+    ):
+        trace_fallback(command, "bundle-mismatch")
+        return None
+    if result.inexact:
+        trace_fallback(command, "inexact-message")
+        return None
+    if result.divergences:
+        trace_fallback(command, "divergence")
+        return None
+    for name in FHGM_LAYERS:
+        setattr(report, name, layers[name])
     return report
 
 

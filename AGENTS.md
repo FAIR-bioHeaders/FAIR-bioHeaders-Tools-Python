@@ -88,10 +88,10 @@ The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` s
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
 The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
 `bioheaders.set_engine("rust")` selects the engine and raises `ImportError` when it is missing or
-has another ABI (no silent fallback). With the engine (ABI 0.4), `strip` and `verify-links` also
+has another ABI (no silent fallback). With the engine (ABI 0.5), `strip` and `verify-links` also
 run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
 the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
-and a `genomeReference` target (D-08), a legacy `/fhr.json` parent, stdin, unreadable inputs and
+and a legacy `/fhr.json` parent, stdin, unreadable inputs and
 runs over 256 MiB (`BIOHEADERS_ENGINE_LINKS_LIMIT`, bytes) stay on the Python path. Each such
 fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; the `Engine mode` workflow fails only
 on divergences (`python-accepted`, `scripts/check_engine_trace.py`). Since ABI 0.3 the writers
@@ -115,12 +115,37 @@ returned only when it is the reference's in full. These fall back, traced:
   marker);
 - engine limits.
 
+Since ABI 0.5, two more paths run through the engine.
+- **`verify-links`'s `genomeReference` comparison** (spec 007 D-08;
+  `Engine.genome_reference_result`) runs over the same genome bytes. The
+  fallbacks are:
+  - a genome the Python path raises on (`python-raises`);
+  - engine limits;
+  - a value that is not plain JSON (`unrepresentable`).
+- **`fhgm.check_models`** (`Engine.fhgm_check_models`; specs/009-engine-w6-routing)
+  runs after the Python path's own gate, contract selection, draft warning
+  and digest checks. It stays behind `BIOHEADERS_EXPERIMENTAL_FHGM`. The
+  engine's report is used only when it is the reference's in full. The
+  fallbacks are:
+  - a carrier or predecessors the Python path reads its own way
+    (`argument-type`: not `bytes`/`bytearray`, or predecessors that are not a
+    list or tuple);
+  - a contract or FHGFF3 base other than the bundled, digest-verified one (`bundle-mismatch`);
+  - `python-raises`;
+  - engine limits;
+  - `inexact-message`;
+  - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
+    whitespace, or K3's Unicode version).
+
+  Every input is held in memory, as on the Python path.
+
 The pin names the released `core-v0.4.0` commit (ABI 0.4). Between releases it may name a
 Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
 `.github/engine-pin.json` names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,
-`tests/engine_writers_test.py`) skip there with a NOT_RUN
+`tests/engine_writers_test.py`, `tests/engine_header_report_test.py`,
+`tests/engine_fhgm_test.py`) skip there with a NOT_RUN
 reason. To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
 (`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`), install it,
 then run `BIOHEADERS_ENGINE=rust poetry run pytest`. Engine changes go to FAIR-bioHeaders-Tools;
