@@ -139,7 +139,7 @@ Since ABI 0.5, two more paths run through the engine.
 
   Every input is held in memory, as on the Python path.
 
-The pin names the released `core-v0.4.0` commit (ABI 0.4). Between releases it may name a
+The pin names the Tools `main` merge commit of #279 (`6d31b9b`, package version 0.4.0, ABI 0.5). Between releases it may name a
 Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
 `.github/engine-pin.json` names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode

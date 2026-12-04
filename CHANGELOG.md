@@ -37,7 +37,8 @@
     This includes a seeded differential test over characters where ECMA-262,
     Python's `re`, `repr` or Unicode normalisation may disagree.
   - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the
-    FAIR-bioHeaders-Tools `main` merge commit of #279 (ABI 0.5).
+    FAIR-bioHeaders-Tools `main` merge commit of #279, `6d31b9b` (package
+    version 0.4.0, ABI 0.5). The next `core-v*` release replaces it.
   - Python stays the default.
 
 - The engine pin moves to the released `core-v0.4.0` (`23c2ccd`;

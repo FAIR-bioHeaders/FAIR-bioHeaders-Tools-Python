@@ -43,7 +43,7 @@
 
 ## Requirements *(mandatory)*
 
-- **FR-001**: `REQUIRED_ABI` is `"0.5"`. `.github/engine-pin.json` names the FAIR-bioHeaders-Tools `main` merge commit of #279.
+- **FR-001**: `REQUIRED_ABI` is `"0.5"`. `.github/engine-pin.json` names the FAIR-bioHeaders-Tools `main` merge commit of #279, `6d31b9b345e5c24fa7a48e3877be913a3870f42c` (package version 0.4.0, ABI 0.5).
 - **FR-002**: `verify-links` with a `genomeReference` target gives the same output and exit status in both modes (`tests/engine_commands_test.py`).
 - **FR-003**: `fhgm.check_models` gives the same outcome in both modes, under both contracts (`tests/engine_fhgm_test.py`). The outcome is either the layers, the label, the printed block and the warnings, or the same exception.
 - **FR-004**: Every fallback is a traced `fallback` event. `FALLBACK_REASONS` drops `d08`, and gains `unrepresentable`, `divergence` and `bundle-mismatch`.

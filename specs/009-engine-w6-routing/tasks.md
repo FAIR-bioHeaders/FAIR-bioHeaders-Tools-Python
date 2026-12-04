@@ -8,5 +8,5 @@
   - `divergence` uses `FhgmResult.effective_divergences`, so `unicode-repr` counts only on another Unicode version;
   - D-08 falls back on any `TypeError`/`ValueError`, and a reference limit is `engine-limit`;
   - a seeded differential test over tricky characters, which passes under Python 3.13 and 3.14.
-- [ ] T004 `REQUIRED_ABI` 0.5 and `.github/engine-pin.json` to #279's merge commit; docs and changelog.
+- [x] T004 `REQUIRED_ABI` 0.5 and `.github/engine-pin.json` to #279's merge commit; docs and changelog.
 - [ ] T005 PR, CI green (Engine mode and pytest).
