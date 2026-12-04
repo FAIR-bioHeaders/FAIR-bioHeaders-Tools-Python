@@ -15,10 +15,13 @@
   repaired one. With no link form recorded, `genome_link` is `not checked`
   rather than claiming one; a valid independent `genomeReference` link, a
   valid parent list and `[]` keep their own results. The engine-backed path
-  takes its existing traced Python fallback (the pinned engine still marks
-  `reference_raises`) and returns the same report; no core change is made
-  here. Tests cover the reported scalars, falsy values, mapping and string
-  values, the empty list and a valid parent.
+  returns the same report: it takes its traced `python-raises` fallback where
+  the pinned engine marks `reference_raises`, and its recorded
+  `inexact-message` fallback where the port calls the vacuous cardinality
+  finding exact for a non-sequence value. No core change is made here; the
+  port's own text for that value is recorded for the core owner. Tests cover
+  the reported scalars, falsy values, mapping and string values, the empty
+  list, an independent reference link and a valid parent.
 - **`verify-links`' `genomeReference` comparison and `fhgm.check_models`
   through the engine (opt-in, ABI 0.5; FAIR-bioHeaders-Tools#214 W6,
   specs/009-engine-w6-routing).**

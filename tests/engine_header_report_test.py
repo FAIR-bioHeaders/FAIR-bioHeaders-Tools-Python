@@ -171,6 +171,41 @@ def test_malformed_derived_from_reports_and_falls_back(trace, tmp_path):
     assert report["genome_link"]["ok"] is None
 
 
+@pytest.mark.parametrize(
+    "header, link",
+    [
+        ("#~derivedFrom: 0\n", None),
+        ("#~derivedFrom: 'not-a-list'\n", None),
+        ("#~derivedFrom:\n#~  headerType: FHR\n", None),
+        (
+            "#~derivedFrom: 1\n#~genomeReference:\n#~  accession: GCF_1\n"
+            "#~  seqcol_id: aVzHaGFlUDUNF2IEmNdzS_A8lCY0LFeE\n",
+            {"ok": True, "message": "genome link by reference"},
+        ),
+    ],
+    ids=["falsy", "string", "mapping", "truthy-reference"],
+)
+def test_vacuous_derived_from_engine_report_falls_back(trace, tmp_path, header, link):
+    # The engine port calls its "more than one derivedFrom item" finding for a
+    # non-sequence value exact (Tools-Python#31: contains does not constrain a
+    # non-array). Its text is the engine's, not the reference's, so the
+    # adapter must take the inexact-message fallback and keep the Python
+    # report's schema type finding and independent link layer.
+    path = tmp_path / "vacuous.gff3"
+    path.write_bytes(stamp(HEADER + header))
+    recorded = both(path, None, trace)
+    assert [e["reason"] for e in recorded] == ["inexact-message"]
+    kind, report = outcome("rust", path, None)
+    assert kind == "report"
+    assert report["schema"]["ok"] is False
+    assert "$.derivedFrom" in report["schema"]["message"]
+    assert report["genome_link"] == (
+        {"ok": None, "message": "not checked: no genome link form recorded"}
+        if link is None
+        else link
+    )
+
+
 def test_size_limit_fallback(trace, tmp_path, monkeypatch):
     path = tmp_path / "valid.gff3"
     path.write_bytes((ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes())
