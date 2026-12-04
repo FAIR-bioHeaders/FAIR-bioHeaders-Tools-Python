@@ -59,7 +59,7 @@ import warnings
 from importlib.resources import files
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from . import HEADER, header_text, load_yaml, selection, sequence_parts
+from . import HEADER, _engine, header_text, load_yaml, selection, sequence_parts
 from .schema_validator import draft_validator, validator
 from .selection import shown
 
@@ -899,7 +899,12 @@ def check_models(
     Returns a layered :class:`FHGMReport`. It raises :class:`FHGMLaneError` only
     when the checker cannot report at all (no bundled contract, digest drift, the gate
     closed); a model-rule rejection is a ``reject`` verdict inside the report, so a
-    caller still prints every layer."""
+    caller still prints every layer.
+
+    With the Rust engine selected (``BIOHEADERS_ENGINE=rust``, ABI 0.5) the
+    layers come from the engine where its report is the reference's in full;
+    otherwise this Python path runs, with a traced ``fallback`` (see
+    :func:`bioheaders._engine.fhgm_check_models`)."""
     report = FHGMReport()
     entry = active_entry()
     if not entry:
@@ -916,6 +921,10 @@ def check_models(
     report.disclosure = draft_warning()
     _, transport_bytes, _ = pinned("transport")
     _, record_bytes, _ = pinned("record")
+    if _engine.active():
+        routed = _engine.fhgm_check_models(data, predecessors, report, entry)
+        if routed is not None:
+            return routed
     transport = draft_validator(json.loads(transport_bytes.decode("utf-8")))
     contract = draft_validator(json.loads(record_bytes.decode("utf-8")))
     raw = bytes(data)

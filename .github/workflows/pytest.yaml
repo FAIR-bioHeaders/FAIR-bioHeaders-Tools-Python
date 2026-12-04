@@ -34,6 +34,10 @@ jobs:
           # Matrix integration tests exercise installed CLI artifacts outside the
           # checkout and verify their runtime/data bytes against this source.
           poetry run pip install --no-deps .
+      - name: Import without warnings
+        # Before anything compiles the checkout: an invalid escape in a
+        # docstring is a SyntaxWarning from Python 3.12, so -W error fails it.
+        run: poetry run python -B -W error -c "import bioheaders"
       - name: Install samtools, bgzip and pysam for the faidx comparison tests
         run: |
           sudo apt-get update

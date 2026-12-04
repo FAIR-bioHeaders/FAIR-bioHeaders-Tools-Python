@@ -92,8 +92,8 @@ test does not establish that Janeway, Galaxy, or another consumer has migrated.
 | Artifact | Identity |
 |-----------|----------|
 | Published Toolkit | `fair-bioheaders` 0.14.0; consult its [PyPI metadata](https://pypi.org/project/fair-bioheaders/0.14.0/) for the published Python floor |
-| Published engine | `fair-bioheaders-tools` 0.3.0, ABI 0.3, Tools tag `core-v0.3.0` at `5ce10bdf21f98224a35bfa8fa4f745e83e3bef2b` |
-| Toolkit development pin after #28 | Tools commit `f2e67d230d1725a588a2b0c43b2e8002681f371f`, package version 0.3.0 and ABI 0.4. It is not the PyPI 0.3.0 wheel |
+| Published engine | `fair-bioheaders-tools` 0.4.0, ABI 0.4, Tools tag `core-v0.4.0` at `23c2ccd198e709fbb948fc013074647234409766` |
+| Toolkit development pin after #30 | Tools commit `167c040e981dc1b3fa5e9e8d80104b1f2d0b86d6`, package version 0.4.0 and ABI 0.5 (see [engine-pin.json](../.github/engine-pin.json)). It is not the PyPI 0.4.0 wheel, which has ABI 0.4; until an ABI 0.5 release, build the engine from this commit |
 | Bundled schema release | `v0.8.0` in [bundled.json](../bioheaders/schemas/bundled.json); check the corresponding release and file map |
 
 ## Current Support Boundaries
@@ -120,6 +120,7 @@ test does not establish that Janeway, Galaxy, or another consumer has migrated.
 - Tools #260: Toolkit-pin movement (landed)
 - Tools-Python #26: Published ABI 0.3 pin (merged)
 - Tools-Python #28: Development ABI 0.4 pin (merged); Tools #272 tracks the corresponding repin
+- Tools-Python #30: Development ABI 0.5 pin (W6 routing); the Tools follow-up moves `TOOLKIT_COMMIT` and clears `TOOLKIT_ABI_TRANSITION`
 
 ## Negative Control Verification
 

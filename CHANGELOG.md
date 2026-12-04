@@ -2,6 +2,114 @@
 
 ## Unreleased
 
+- **`verify-links`' `genomeReference` comparison and `fhgm.check_models`
+  through the engine (opt-in, ABI 0.5; FAIR-bioHeaders-Tools#214 W6,
+  specs/009-engine-w6-routing).**
+  - **D-08 and parent rows.** With `BIOHEADERS_ENGINE=rust`, a
+    `verify-links` target that records a `genomeReference` no longer falls
+    back (`d08` is gone), and neither does a parent typed FHR only by the
+    legacy `/fhr.json` rule (`legacy-fhr-json` is gone).
+    - The engine reads each parent once and gives the Python reader's view
+      of it (`ParentRow.reference`): its checksum, header type and
+      metadata, or the reason the Python reader cannot read it (such as a
+      non-finite number, a non-string key, invalid UTF-8, a line separator
+      or an integer over Python's 4300-digit limit). The `derivedFrom` and
+      `genomeReference` comparisons are then the Python path's own, over
+      those values, so a parent the Python reader refuses is `not checked`
+      with its reason in both modes, and no genome is scanned twice.
+    - These cases fall back, traced:
+      - a parent the Python reader raises on (`python-raises`);
+      - engine limits;
+      - a reason that is the engine's text, not the reader's
+        (`inexact-message`).
+  - **FHGM.** With the engine selected and `BIOHEADERS_EXPERIMENTAL_FHGM`
+    open, the model layers come from the engine
+    (`Engine.fhgm_check_models`).
+    - It runs after the Python path's own contract selection, gate, draft
+      warning and digest checks, so those behave exactly as before.
+    - The report is used only when it is the reference's in full: the
+      engine's FHGM bundle is this package's (the registry entry, the base
+      registry and every artifact and base file's SHA-256, compared with
+      `fair_bioheaders_tools.fhgm_bundle`), the same label, contract and
+      disclosure, no inexact text and no pinned divergence.
+    - Otherwise the Python path runs, traced:
+      - `argument-type`;
+      - `bundle-mismatch`;
+      - `python-raises`;
+      - `engine-limit`;
+      - `inexact-message`;
+      - `divergence`: decision 9's ECMA-262 whitespace, K3's Unicode
+        version, or a header number whose exact value is not the one Python
+        reads (`python-number`: excess precision, an exponent beyond f64,
+        a non-finite float, an integer over Python's 4300-digit limit).
+  - **Tests.** For every case in `tests/engine_commands_test.py` and
+    `tests/engine_fhgm_test.py`, both backends give the same output, report,
+    warnings or exception; where the engine's answer might differ, it falls
+    back, traced, and the Python path gives the output. The cases include a
+    seeded differential test over characters where ECMA-262, Python's `re`,
+    `repr` or Unicode normalisation may disagree, a differential test over
+    header numbers (excess precision, exponents, `inf`/`nan`, big, hex,
+    octal and YAML 1.1 integers), and parents the Python reader refuses.
+  - **Integers over Python's limit.** The engine keeps integers of any
+    length exactly; the Python reader refuses a decimal literal over its
+    integer string-conversion limit and cannot print a longer value. The
+    limit is read when each command runs (`sys.get_int_max_str_digits()`,
+    4300 by default, 0 for none, as on Python 3.10.0 to 3.10.6). A record
+    holding such an integer now runs the Python path (`integer-limit`,
+    traced) in `verify`, `verify-links` and the read hooks behind
+    `validate`, `convert`, `combine` and the API (which install the Python
+    reader's reading in the caller's record), so the error and exit status
+    are the reference's. The routes where the engine reads as the Python
+    reader does by the default limit (`verify-links` parents, FHGM number
+    marks, `gff3.header_report`) run the Python path under any other limit
+    (`integer-limit`).
+  - **Scalars Python reads as another value.** When the engine rejects a
+    record that the Python reader accepts, and the rejection comes only from
+    how it reads scalars, the Python path's verdict stands, traced:
+    `python-number` where the engine passes the record as Python reads it
+    (its decimals as Python's floats: `0.99999999999999999999` is `1.0`, an
+    integer) or cannot read an exponent beyond 64 bits
+    (`1.0e-9223372036854775808`, Python's `0.0`), and `surrogate` for a
+    quoted surrogate escape (`"\ud800"`, or a surrogate pair), which Python
+    keeps as lone surrogates and no engine string can hold. This covers
+    `verify`, `verify-links`, the read hooks, `validate`, `convert` and
+    `combine`; the Python path's validation still runs through the engine
+    on its own reading, so a deliberate decision-9 difference still gives
+    the engine's error (`python-accepted`). A decimal `-0.0` now keeps its
+    sign, as Python's float does (engine fix).
+  - **Streams over the replay limit.** `verify` and the read hooks keep up
+    to `REPLAY_LIMIT` (64 MiB) of standard input or a FIFO to run the Python
+    reader again; past it they now keep the leading header block (up to
+    `MAX_HEADER_BYTES` plus 1 MiB of comment, directive and blank lines),
+    which is all the Python reader needs apart from the checksum's digest,
+    taken from the engine. Where even that is not kept, or a framing error
+    lies past it, the engine's verdict stands, traced `unchecked` (a
+    failure in `scripts/check_engine_trace.py`).
+  - **Python path output.** Where the Python path runs again to decide a
+    `verify` or `verify-links` verdict, its output (warnings, `Checksum
+    verified.`) is written only when its verdict stands, or before its own
+    error; a `python-accepted` divergence prints only the engine's error.
+    `verify-links` carries the Python target checks on rather than reading
+    and warning about the target again. `verify` on an unreadable file
+    fails with the Python reader's error text. A `verify-links` parent the
+    engine cannot read but the Python reader may (a U+FEFF, an exponent
+    beyond 64 bits) falls back as `inexact-message`, not `python-raises`.
+  - **Feature detection.** An engine built before `fhgm_bundle` or
+    `ParentRow.reference` reports the same ABI and version as one with them,
+    so each route checks for its feature by name as well as by the pin; one
+    without it runs the Python path (`missing-feature`, traced).
+  - **Install hint.** Until an engine release has ABI 0.5 (PyPI's 0.4.0 has
+    ABI 0.4), the engine-missing and ABI-mismatch errors say to build it from
+    the pinned commit.
+  - **CI.** `python -B -W error -c "import bioheaders"` runs before the tests,
+    so an invalid escape (a SyntaxWarning from Python 3.12) fails CI.
+  - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the
+    FAIR-bioHeaders-Tools `main` merge commit of #280, `167c040` (package
+    version 0.4.0, ABI 0.5; it carries #279's W6 exports and #280's
+    follow-up: `ParentRow.reference`, `fhgm_bundle`, the PyYAML flow and
+    block reader fixes). The next `core-v*` release replaces it.
+  - Python stays the default.
+
 - The engine pin moves to the released `core-v0.4.0` (`23c2ccd`;
   `fair-bioheaders-tools` 0.4.0 on PyPI, ABI 0.4); the Engine mode workflow
   still builds that commit from source.

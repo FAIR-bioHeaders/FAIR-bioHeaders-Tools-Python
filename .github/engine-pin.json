@@ -1,6 +1,6 @@
 {
   "repository": "FAIR-bioHeaders/FAIR-bioHeaders-Tools",
-  "commit": "23c2ccd198e709fbb948fc013074647234409766",
+  "commit": "167c040e981dc1b3fa5e9e8d80104b1f2d0b86d6",
   "version": "0.4.0",
-  "abi": "0.4"
+  "abi": "0.5"
 }
