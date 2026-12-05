@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The engine pin moves to the released `core-v0.5.0` (`de083f1`;
+  `fair-bioheaders-tools` 0.5.0 on PyPI, ABI 0.5); the Engine mode workflow
+  still builds that commit from source. The ABI is unchanged. The
+  engine-missing and ABI-mismatch errors now say `pip install
+  fair-bioheaders-tools` (`ENGINE_RELEASED`), as PyPI's 0.5.0 has ABI 0.5.
+
 - **`gff3.header_report` reports a malformed `derivedFrom` instead of raising
   (Tools-Python#31).** A present, truthy value that is not a YAML sequence
   (`#~derivedFrom: 1`, `1.5`, `true`, a mapping or a string) raised
@@ -118,9 +124,10 @@
     `ParentRow.reference` reports the same ABI and version as one with them,
     so each route checks for its feature by name as well as by the pin; one
     without it runs the Python path (`missing-feature`, traced).
-  - **Install hint.** Until an engine release has ABI 0.5 (PyPI's 0.4.0 has
-    ABI 0.4), the engine-missing and ABI-mismatch errors say to build it from
-    the pinned commit.
+  - **Install hint.** Until an engine release had ABI 0.5 (PyPI's 0.4.0 has
+    ABI 0.4), the engine-missing and ABI-mismatch errors said to build it from
+    the pinned commit; with 0.5.0 released they say `pip install
+    fair-bioheaders-tools` (see the pin entry above).
   - **CI.** `python -B -W error -c "import bioheaders"` runs before the tests,
     so an invalid escape (a SyntaxWarning from Python 3.12) fails CI.
   - **Pin.** `REQUIRED_ABI` is now `0.5`. The engine pin moves to the

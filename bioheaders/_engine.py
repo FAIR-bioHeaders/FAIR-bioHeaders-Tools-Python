@@ -49,11 +49,11 @@ from contextlib import redirect_stderr, redirect_stdout
 REQUIRED_ABI = "0.5"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "167c040e981dc1b3fa5e9e8d80104b1f2d0b86d6"
-#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``.
-#: Until one does (PyPI's 0.4.0 has ABI 0.4), the hint says to build the
+ENGINE_COMMIT = "de083f1eb9339c7ead068913a10217dffd06e9d1"
+#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
+#: (0.5.0 on PyPI has ABI 0.5). Until one does, the hint says to build the
 #: engine from ``ENGINE_COMMIT``.
-ENGINE_RELEASED = False
+ENGINE_RELEASED = True
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -121,7 +121,7 @@ def install_hint():
     if ENGINE_RELEASED:
         return "install it with: pip install fair-bioheaders-tools"
     return (
-        "no fair-bioheaders-tools release has it yet (0.4.0 on PyPI has ABI 0.4), "
+        f"no fair-bioheaders-tools release has ABI {REQUIRED_ABI} yet, "
         f"so build it from FAIR-bioHeaders-Tools commit {ENGINE_COMMIT} (a Rust "
         "toolchain is needed): pip install 'fair-bioheaders-tools @ "
         "git+https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools"
