@@ -93,7 +93,8 @@ run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-s
 the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
 and a legacy `/fhr.json` parent, stdin, non-regular and unreadable inputs stay on the Python
 path. Since ABI 0.6 the engine reads the `verify-links` target and parents by path, in chunks, so
-no run is too large for it (no size limit). Each such
+no run is too large for it (no size limit); an input changed after the toolkit checked it
+(another file at the path, or no longer a regular file) falls back as `changed`. Each such
 fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; the `Engine mode` workflow fails only
 on divergences (`python-accepted`, `scripts/check_engine_trace.py`). Since ABI 0.3 the writers
 run through it too (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;

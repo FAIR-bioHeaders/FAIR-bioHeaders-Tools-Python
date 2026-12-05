@@ -2066,8 +2066,8 @@ def _verify_links_engine(args, kind):
     in brackets): stdin (``stdin``) or a non-regular input (``non-regular``),
     an input that cannot be read (``unreadable``; the Python path then fails
     with its own error text; also when the engine cannot open or read a
-    file), an input that stops being a regular file before the engine opens
-    it (``non-regular``), more than ``LINKS_PARENT_LIMIT`` parents
+    file), an input that stops being a regular file, or is replaced by
+    another file, after the guard checked it (``changed``), more than ``LINKS_PARENT_LIMIT`` parents
     (``parent-limit``), labels the engine cannot carry (``label-limit``), a
     target whose only engine errors are header-family (R17) errors, which
     ``verify-links`` does not check (``r17-only``), a parent the Python
@@ -2106,7 +2106,7 @@ def _verify_links_engine(args, kind):
     )
     if isinstance(report, _engine.Fallback):
         _engine.trace_fallback("verify-links", report.reason)
-        # Nothing ran yet: r17-only, integer-limit, unreadable or non-regular.
+        # Nothing ran yet: r17-only, integer-limit, unreadable or changed.
         if report.run is None:
             return None
         # python-number or surrogate: the Python target checks decided.

@@ -393,6 +393,7 @@ FALLBACK_REASONS = (
     "stdin",  # standard input
     "non-regular",  # an input that is not a regular file
     "unreadable",  # an input the toolkit could not read (OSError)
+    "changed",  # an input that changed after the toolkit checked it (ValueError)
     "size-limit",  # more than CONVERT_BUFFER_LIMIT or HEADER_REPORT_BUFFER_LIMIT bytes
     "parent-limit",  # more than LINKS_PARENT_LIMIT parents
     "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
@@ -877,9 +878,11 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
     path, container)`` tuples, each path a regular file the engine reads in
     chunks (ABI 0.6), never whole. A file the engine cannot open or read is
     ``Fallback("unreadable")`` (the Python path then fails with its own
-    text), and one that is no longer a regular file (replaced since the
-    caller checked) is ``Fallback("non-regular")``; nothing has run then. Returns the engine's ``ParentLinkReport`` when the
-    target is valid. When it is not, raises the Python reader's exception
+    text). One the engine refuses (``ValueError``: no longer a regular
+    file, or replaced by another file during the call) changed after the
+    caller checked it and is ``Fallback("changed")``. Nothing has been
+    printed then. Returns the engine's ``ParentLinkReport`` when the target
+    is valid. When it is not, raises the Python reader's exception
     (``python_target`` repeats the Python target checks and raises it,
     after its output), else the engine's first target error. Returns a
     ``Fallback`` instead, for the caller to keep the Python path:
@@ -896,12 +899,11 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
         )
     except OSError:
         return Fallback("unreadable")
-    except ValueError as error:
-        # The engine refuses a directory, FIFO or device unread.
-        text = str(error)
-        if "not a regular file" in text or "is a directory" in text:
-            return Fallback("non-regular")
-        raise
+    except ValueError:
+        # The caller passed only regular files, so the engine's ValueError
+        # means one changed since: it is now a directory, FIFO or device, or
+        # it was replaced (another file at the path) during the call.
+        return Fallback("changed")
     if not report.target.valid:
         errors = [d for d in report.target.diagnostics if d.severity == "error"]
         if errors and all(d.layer == "family" for d in errors):

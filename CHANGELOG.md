@@ -10,14 +10,17 @@
   `BIOHEADERS_ENGINE_LINKS_LIMIT` are removed; no run is too large for the
   engine. Standard input and non-regular inputs still take the Python path
   (`stdin`, `non-regular`). A file the engine then cannot open or read takes
-  it too (`unreadable`), and so does one replaced by a directory, FIFO or
-  device after the toolkit checked it (`non-regular`). Output, exit status
-  and every other fallback are unchanged.
+  it too (`unreadable`), and so does one the engine refuses because it
+  changed after the toolkit checked it (`changed`, a new fallback reason):
+  another file saved over it (`os.replace`) during the run, or a directory,
+  FIFO or device in its place. Output, exit status and every other fallback
+  are unchanged.
   - **Memory.** `verify-links` on a 174 MiB parent (`/usr/bin/time`,
     maximum RSS): engine mode is 45 MiB, of which 44 MiB is an engine-mode
     run on a small file, so the parent adds about 1 MiB. The Python path is
     35 MiB, so engine mode is 1.3 times Python. Before ABI 0.6, engine mode
-    was 221 MB, against 36 MB.
+    was 217 MiB, against 35 MiB. A Linux test now checks that a 128 MiB
+    parent adds under 32 MiB in engine mode.
   - **Pin.** `REQUIRED_ABI` is now `0.6`. The engine pin moves to the
     FAIR-bioHeaders-Tools `main` merge commit of #283, `395eb7f` (package
     version 0.5.0, ABI 0.6). No release has ABI 0.6 yet (PyPI's 0.5.0 has
