@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.14.1 (2026-12-05)
+
 
 - The engine pin moves to the released `core-v0.5.0` (`de083f1`;
   `fair-bioheaders-tools` 0.5.0 on PyPI, ABI 0.5); the Engine mode workflow
