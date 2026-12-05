@@ -62,7 +62,7 @@ Kept here until each item has its own issue or PR.
 - Engine: saturate a decimal exponent beyond 64 bits (`1.0e-9223372036854775808` is `0.0` in Python; the engine gives `YAML.syntax` "cannot read the number", `yaml.rs`), so the `python-number` fallback for it is no longer needed.
 - Engine: accept quoted surrogate escapes (`"\ud800"`, a surrogate pair) as PyYAML does, or report them with a distinct diagnostic code; until then the toolkit matches the message text (`_engine._PYTHON_READS`) and runs the Python path (`surrogate`).
 - Engine: model a non-default integer limit (pass `sys.get_int_max_str_digits()` to the engine), so `verify-links`, FHGM and `gff3.header_report` need not fall back under one.
-- Toolkit and engine: the streaming, path-based parent API for `verify-links` (`fh_parent_set_add_file`, Tools#214), lifting `LINKS_BUFFER_LIMIT`.
+- Toolkit and engine: the streaming, path-based parent API for `verify-links` (`fh_parent_set_add_file`, Tools#214), lifting `LINKS_BUFFER_LIMIT`. Done: FAIR-bioHeaders-Tools#283 (ABI 0.6) and specs/010-engine-streaming-links.
 - Adam has decided that a full code-quality review will happen once the Rust work is complete.
 
 ## Requirements *(mandatory)*

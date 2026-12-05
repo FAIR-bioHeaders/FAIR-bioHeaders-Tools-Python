@@ -610,37 +610,203 @@ def test_links_parent_reasons_are_the_python_readers(
     assert events(trace) == []
 
 
-@pytest.mark.parametrize("over", [0, 1])
-def test_links_over_the_buffer_limit_stay_on_the_python_path(
-    family, over, monkeypatch, capsys, trace
-):
-    """The limit is on the total on-disk size: at the limit the engine runs,
-    one byte over it the Python path does (and the fallback is traced)."""
+def test_links_engine_reads_paths(family, monkeypatch, capsys, trace):
+    """The engine reads the target and every supported parent by path (ABI
+    0.6), so the toolkit holds none of them in memory and no run is too large
+    for the engine (no ``size-limit``)."""
     monkeypatch.chdir(family)
-    total = sum(
-        (family / name).stat().st_size for name in ("target.fhp.fa", "genome.fhr.fa")
-    )
-    monkeypatch.setattr(_engine, "LINKS_BUFFER_LIMIT", total - over)
-    (_, _, _), spy = both(
-        monkeypatch, capsys, "verify-links", "target.fhp.fa", "genome.fhr.fa"
-    )
-    assert spy.reports == [not over]
-    assert fallbacks(trace) == ([("verify-links", "size-limit")] if over else [])
+    seen = []
+    real = _engine._native_engine
+
+    class Recording:
+        def __init__(self, engine):
+            self.engine = engine
+
+        def verify_parent_links(self, target, parents, **kwargs):
+            seen.append((target, [data for _, data, _ in parents]))
+            return self.engine.verify_parent_links(target, parents, **kwargs)
+
+    monkeypatch.setattr(_engine, "_native_engine", lambda: Recording(real()))
+    argv = ["verify-links", "target.fhp.fa", "genome.fhr.fa", "other.fhr.fa", "x.txt"]
+    (family / "x.txt").write_text("not a sequence file\n")
+    (_, _, _), spy = both(monkeypatch, capsys, *argv)
+    assert spy.reports == [True]
+    # Unsupported names never reach the engine, as the Python path never
+    # reads them.
+    assert seen == [("target.fhp.fa", ["genome.fhr.fa", "other.fhr.fa"])]
+    assert fallbacks(trace) == []
+    assert not hasattr(_engine, "LINKS_BUFFER_LIMIT")
 
 
-def test_links_buffer_limit_default_and_override(monkeypatch):
-    """256 MiB by default (the engine's peak memory is about four times its
-    inputs); ``BIOHEADERS_ENGINE_LINKS_LIMIT`` overrides it in bytes."""
-    name = "BIOHEADERS_ENGINE_LINKS_LIMIT"
-    if name not in os.environ:  # read at import
-        assert _engine.LINKS_BUFFER_LIMIT == 256 * 2**20
+def _restore(path, data):
+    """Put a regular file holding ``data`` back at ``path``."""
+    if path.is_dir() and not path.is_symlink():
+        path.rmdir()
+    elif path.exists() or path.is_symlink() or path.is_fifo():
+        path.unlink()
+    path.write_bytes(data)
+
+
+@pytest.mark.parametrize("name", ["genome.fhr.fa", "target.fhp.fa"])
+@pytest.mark.parametrize("what", ["missing", "fifo", "dir"])
+def test_links_input_that_changes_after_the_guard_takes_the_python_path(
+    family, name, what, monkeypatch, capsys, trace
+):
+    """A parent or target removed (``unreadable``) or replaced by a FIFO or
+    a directory (``changed``) between the guard and the engine call takes
+    the Python path before anything is printed; the engine never opens the
+    FIFO."""
+    if what == "fifo" and not hasattr(os, "mkfifo"):
+        return  # the session forbids skips
+    monkeypatch.chdir(family)
+    path = family / name
+    backup = path.read_bytes()
+    real_guard = cli._links_engine_guard
+
+    def guard(args):
+        reason = real_guard(args)
+        path.unlink()
+        if what == "fifo":
+            os.mkfifo(path)
+        elif what == "dir":
+            path.mkdir()
+        return reason
+
+    argv = ["verify-links", "target.fhp.fa", "genome.fhr.fa"]
+    expected = run_cli(monkeypatch, capsys, "python", *argv)
+    monkeypatch.setattr(cli, "_links_engine_guard", guard)
+    real_target = cli._links_target
+
+    def target(args, kind):
+        # The Python path starts here: put the regular file back first.
+        _restore(path, backup)
+        return real_target(args, kind)
+
+    monkeypatch.setattr(cli, "_links_target", target)
+    assert run_cli(monkeypatch, capsys, "rust", *argv) == expected
+    reason = "unreadable" if what == "missing" else "changed"
+    assert fallbacks(trace) == [("verify-links", reason)]
+
+
+def test_links_parent_saved_over_during_the_call_takes_the_python_path(
+    family, monkeypatch, capsys, trace
+):
+    """A parent another file is saved over (``os.replace``) while the engine
+    runs: the engine refuses it (``ValueError``: replaced during the call),
+    and the run takes the Python path (``changed``), which reads the new
+    file, rather than failing. The spy swaps the file and raises as the
+    engine does when its identity check sees the swap."""
+    monkeypatch.chdir(family)
+    path = family / "genome.fhr.fa"
+    other = (family / "other.fhr.fa").read_bytes()
+    argv = ["verify-links", "target.fhp.fa", "genome.fhr.fa"]
+    real = _engine._native_engine
+    calls = []
+
+    class Swapping:
+        def __init__(self, engine):
+            self.engine = engine
+
+        def __getattr__(self, name):
+            return getattr(self.engine, name)
+
+        def verify_parent_links(self, target, parents, **kwargs):
+            calls.append(target)
+            fresh = path.with_name("genome.fhr.fa.new")
+            fresh.write_bytes(other)
+            os.replace(fresh, path)
+            raise ValueError(f"{path.name}: replaced during the call")
+
+    monkeypatch.setattr(_engine, "_native_engine", lambda: Swapping(real()))
+    got = run_cli(monkeypatch, capsys, "rust", *argv)
+    assert calls == ["target.fhp.fa"]
+    assert fallbacks(trace) == [("verify-links", "changed")]
+    monkeypatch.setattr(_engine, "_native_engine", real)
+    # The Python path read the file saved over the parent (no match).
+    assert got == run_cli(monkeypatch, capsys, "python", *argv)
+    assert got[0] == 3
+
+
+#: Runs the command and prints its peak RSS in KiB, from a small process so
+#: the measured child does not start from the test runner's (Linux keeps
+#: ``ru_maxrss`` across fork and exec).
+LAUNCHER = """
+import os, subprocess, sys
+child = subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL)
+_, status, usage = os.wait4(child.pid, 0)
+print(os.waitstatus_to_exitcode(status), usage.ru_maxrss)
+"""
+
+
+def test_links_large_parent_memory_stays_flat(metadata, tmp_path):
+    """Engine-mode ``verify-links`` reads a parent by path in chunks: a
+    128 MiB parent adds under 32 MiB to its peak RSS over a small parent,
+    and engine mode stays within 32 MiB of the Python path, which also
+    streams. Before ABI 0.6 the parent was read whole (217 MiB against
+    35 MiB on a 174 MiB parent). Linux only (``ru_maxrss`` in KiB)."""
+    require_engine()
+    if not sys.platform.startswith("linux"):
+        return  # the session forbids skips
+    body = b">big\n" + (b"ACGTTGCAAC" * 6 + b"\n") * (128 * 2**20 // 61)
+    genome = build(metadata, body)
+    del body
+    assert len(genome) >= 128 * 2**20
+    (tmp_path / "big.fhr.fa").write_bytes(genome)
+    small = build(metadata)
+    (tmp_path / "small.fhr.fa").write_bytes(small)
+    proteins = json.loads(
+        (ROOT / "examples/r4-current/fhp/minimal-predicted.fhp.json").read_text()
+    )
+    for name, parent in (("big", genome), ("small", small)):
+        record = {
+            "headerType": "FHR",
+            "checksum": checksum_of(parent),
+            "relationship": "translatedFrom",
+        }
+        (tmp_path / f"{name}.fhp.fa").write_bytes(
+            build(proteins, b">p1\nMKTAYIAKQR*\n", derivedFrom=[record])
+        )
+    del genome
+    trace = tmp_path / "trace.jsonl"
+
+    def peak(mode, name):
+        result = subprocess.run(
+            [sys.executable, "-c", LAUNCHER, str(BIN / "bioheaders")]
+            + ["verify-links", f"{name}.fhp.fa", f"{name}.fhr.fa"],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            env={
+                "BIOHEADERS_ENGINE": mode,
+                "BIOHEADERS_ENGINE_TRACE": str(trace),
+                "PATH": "",
+            },
+        )
+        status, kib = map(int, result.stdout.split())
+        assert status == 0, result.stderr
+        return kib * 1024
+
+    baseline = peak("rust", "small")
+    engine = peak("rust", "big")
+    python = peak("python", "big")
+    # The engine ran: no fallback took the Python path.
+    assert fallbacks(trace) == []
+    assert engine - baseline < 32 * 2**20, (baseline, engine)
+    assert engine - python < 32 * 2**20, (python, engine)
+
+
+def test_environment_byte_limits_parse(monkeypatch):
+    """The remaining engine size limits read a whole number of bytes from
+    the environment (``BIOHEADERS_ENGINE_CONVERT_LIMIT``,
+    ``BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT``); ``verify-links`` has none."""
+    name = "BIOHEADERS_ENGINE_CONVERT_LIMIT"
     monkeypatch.delenv(name, raising=False)
-    assert _engine._environment_bytes(name, 256 * 2**20) == 256 * 2**20
+    assert _engine._environment_bytes(name, 64 * 2**20) == 64 * 2**20
     monkeypatch.setenv(name, " 1048576 ")
-    assert _engine._environment_bytes(name, 256 * 2**20) == 2**20
+    assert _engine._environment_bytes(name, 64 * 2**20) == 2**20
     monkeypatch.setenv(name, "1G")
-    with pytest.raises(ValueError, match="BIOHEADERS_ENGINE_LINKS_LIMIT must be"):
-        _engine._environment_bytes(name, 256 * 2**20)
+    with pytest.raises(ValueError, match=f"{name} must be"):
+        _engine._environment_bytes(name, 64 * 2**20)
 
 
 def test_links_over_the_parent_limit_stay_on_the_python_path(

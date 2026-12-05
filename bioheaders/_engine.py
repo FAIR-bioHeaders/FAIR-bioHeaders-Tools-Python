@@ -12,10 +12,12 @@ through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
 does from the engine's single scan of it (``ParentRow.reference``), so its
 ``derivedFrom`` and ``genomeReference`` (D-08) comparisons are the Python
 path's own over the same values, and the opt-in FHGM model checks
-(``fhgm.check_models``) run in the engine. Writers (including ``strip``'s
+(``fhgm.check_models``) run in the engine. Since ABI 0.6 the engine reads
+the ``verify-links`` target and parents by path, in chunks, so no run is too
+large for it. Writers (including ``strip``'s
 atomic and BGZF output), exports, assessment, JSON-LD and microdata stay in
 Python. So do the ``verify-links`` runs the engine does not cover, such as
-runs over ``LINKS_BUFFER_LIMIT`` and parents the Python reader raises on. Since ABI 0.3
+non-regular inputs and parents the Python reader raises on. Since ABI 0.3
 the writers go through it too: ``combine``'s checksum stamping and output
 bytes, ``convert``'s JSON, YAML and FASTA/GFA/GFF3 header output, and
 ``metadata --stats-from``'s statistics. They stay in Python for standard
@@ -46,14 +48,14 @@ from collections import deque
 from contextlib import redirect_stderr, redirect_stdout
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.5"
+REQUIRED_ABI = "0.6"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "de083f1eb9339c7ead068913a10217dffd06e9d1"
-#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
-#: (0.5.0 on PyPI has ABI 0.5). Until one does, the hint says to build the
+ENGINE_COMMIT = "395eb7fad677bf7c300e2801e533eb5fdf8a5d7b"
+#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``.
+#: Until one does (PyPI's 0.5.0 has ABI 0.5), the hint says to build the
 #: engine from ``ENGINE_COMMIT``.
-ENGINE_RELEASED = True
+ENGINE_RELEASED = False
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -70,14 +72,6 @@ def _environment_bytes(name, default):
     return int(value)
 
 
-#: Total on-disk bytes (target plus parents, compressed files at their
-#: compressed size) that ``verify-links`` hands to the engine in memory. The
-#: engine holds every input whole, and peak memory was measured at about four
-#: times the input size, so larger runs stay on the streaming Python path until
-#: the engine reads parent files itself (``fh_parent_set_add_file``,
-#: Tools#214). ``BIOHEADERS_ENGINE_LINKS_LIMIT`` (bytes, read at import)
-#: overrides the default of 256 MiB.
-LINKS_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_LINKS_LIMIT", 256 * 2**20)
 #: Bytes of ``convert`` input handed to the engine in memory. A YAML or JSON
 #: metadata file is passed whole (its size on disk is checked first); a
 #: FASTA/GFA/GFF3 input passes only its leading header block (the bytes
@@ -399,7 +393,8 @@ FALLBACK_REASONS = (
     "stdin",  # standard input
     "non-regular",  # an input that is not a regular file
     "unreadable",  # an input the toolkit could not read (OSError)
-    "size-limit",  # more than LINKS_BUFFER_LIMIT bytes
+    "changed",  # an input that changed after the toolkit checked it (ValueError)
+    "size-limit",  # more than CONVERT_BUFFER_LIMIT or HEADER_REPORT_BUFFER_LIMIT bytes
     "parent-limit",  # more than LINKS_PARENT_LIMIT parents
     "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
     "r17-only",  # a target whose only engine errors are header-family (R17)
@@ -879,9 +874,15 @@ class Fallback:
 def verify_parent_links(target, kind, parents, require_all, python_target):
     """``verify-links`` verdicts through the engine.
 
-    ``target`` is the target file's bytes; ``parents`` holds ``(label, data,
-    container)`` tuples. Returns the engine's ``ParentLinkReport`` when the
-    target is valid. When it is not, raises the Python reader's exception
+    ``target`` is the target file's path and ``parents`` holds ``(label,
+    path, container)`` tuples, each path a regular file the engine reads in
+    chunks (ABI 0.6), never whole. A file the engine cannot open or read is
+    ``Fallback("unreadable")`` (the Python path then fails with its own
+    text). One the engine refuses (``ValueError``: no longer a regular
+    file, or replaced by another file during the call) changed after the
+    caller checked it and is ``Fallback("changed")``. Nothing has been
+    printed then. Returns the engine's ``ParentLinkReport`` when the target
+    is valid. When it is not, raises the Python reader's exception
     (``python_target`` repeats the Python target checks and raises it,
     after its output), else the engine's first target error. Returns a
     ``Fallback`` instead, for the caller to keep the Python path:
@@ -892,9 +893,17 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
     ``python-number`` or ``surrogate`` for a target the Python reader
     accepts whose rejection came only from scalars Python reads otherwise
     (``_python_verdict``)."""
-    report = _native_engine().verify_parent_links(
-        target, parents, require_all=require_all, target_container=kind
-    )
+    try:
+        report = _native_engine().verify_parent_links(
+            target, parents, require_all=require_all, target_container=kind
+        )
+    except OSError:
+        return Fallback("unreadable")
+    except ValueError:
+        # The caller passed only regular files, so the engine's ValueError
+        # means one changed since: it is now a directory, FIFO or device, or
+        # it was replaced (another file at the path) during the call.
+        return Fallback("changed")
     if not report.target.valid:
         errors = [d for d in report.target.diagnostics if d.severity == "error"]
         if errors and all(d.layer == "family" for d in errors):

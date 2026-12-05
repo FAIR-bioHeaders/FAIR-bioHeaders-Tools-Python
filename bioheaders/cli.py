@@ -2065,8 +2065,9 @@ def _verify_links_engine(args, kind):
     Python path (each recorded as a ``fallback`` trace event with the reason
     in brackets): stdin (``stdin``) or a non-regular input (``non-regular``),
     an input that cannot be read (``unreadable``; the Python path then fails
-    with its own error text), more data than ``LINKS_BUFFER_LIMIT``
-    (``size-limit``), more than ``LINKS_PARENT_LIMIT`` parents
+    with its own error text; also when the engine cannot open or read a
+    file), an input that stops being a regular file, or is replaced by
+    another file, after the guard checked it (``changed``), more than ``LINKS_PARENT_LIMIT`` parents
     (``parent-limit``), labels the engine cannot carry (``label-limit``), a
     target whose only engine errors are header-family (R17) errors, which
     ``verify-links`` does not check (``r17-only``), a parent the Python
@@ -2094,23 +2095,19 @@ def _verify_links_engine(args, kind):
         parent_kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
         if parent_kind in SEQUENCE_KINDS:
             supported.append((index, path, parent_kind))
-    try:
-        target = Path(args.input).read_bytes()
-        buffers = [
-            (path, Path(path).read_bytes(), container)
-            for _, path, container in supported
-        ]
-    except OSError:
-        # The Python path raises its own error, with the target's type label.
-        _engine.trace_fallback("verify-links", "unreadable")
-        return None
+    # The engine reads every file by path, in chunks (ABI 0.6); the guard
+    # has already sent standard input and non-regular files to Python.
     report = _engine.verify_parent_links(
-        target, kind, buffers, args.require_all, lambda: _links_target(args, kind)
+        args.input,
+        kind,
+        [(path, path, container) for _, path, container in supported],
+        args.require_all,
+        lambda: _links_target(args, kind),
     )
-    del target, buffers
     if isinstance(report, _engine.Fallback):
         _engine.trace_fallback("verify-links", report.reason)
-        if report.run is None:  # r17-only or integer-limit: nothing ran yet
+        # Nothing ran yet: r17-only, integer-limit, unreadable or changed.
+        if report.run is None:
             return None
         # python-number or surrogate: the Python target checks decided.
         report.run.emit()
@@ -2178,12 +2175,6 @@ def _links_engine_guard(args):
                 return "label-limit"
         except UnicodeEncodeError:  # an undecodable file name (surrogates)
             return "label-limit"
-    try:
-        size = sum(os.path.getsize(path) for path in paths)
-    except OSError:
-        return "unreadable"
-    if size > _engine.LINKS_BUFFER_LIMIT:
-        return "size-limit"
     return None
 
 
