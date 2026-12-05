@@ -7,9 +7,8 @@ name: Engine mode
 # cross-repository artifact and no token. FHR_REQUIRE_ENGINE=1 makes an absent
 # engine a failure instead of NOT_RUN. The default Python-mode suite stays in
 # pytest.yaml, unchanged. The pin follows the released core-vX.Y.Z commit;
-# between releases it may name a Tools main commit. Now: Tools main 167c040
-# (the merge of FAIR-bioHeaders-Tools#280, after #279: package version 0.4.0, ABI 0.5;
-# the next core-v* release will carry it).
+# between releases it may name a Tools main commit. Now: core-v0.5.0
+# (de083f1; fair-bioheaders-tools 0.5.0 on PyPI, ABI 0.5).
 
 on:
   push:

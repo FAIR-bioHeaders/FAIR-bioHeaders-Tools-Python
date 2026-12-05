@@ -117,9 +117,9 @@ def test_incompatible_engine_is_refused(monkeypatch):
 
 
 def test_install_hint_names_the_pinned_engine():
-    """The hint names .github/engine-pin.json's commit and ABI; until an
-    engine release has this ABI, it says to build from that commit (PyPI
-    0.4.0 has ABI 0.4)."""
+    """The hint follows .github/engine-pin.json's commit and ABI: with a
+    released engine at this ABI (PyPI 0.5.0 has ABI 0.5) it says to pip
+    install it; until one exists, to build from that commit."""
     pin = json.loads(
         (Path(__file__).parents[1] / ".github" / "engine-pin.json").read_text()
     )
@@ -132,7 +132,7 @@ def test_install_hint_names_the_pinned_engine():
         assert (
             f"@{pin['commit']}#subdirectory=crates/fair-bioheaders-tools-python" in hint
         )
-        assert "0.4.0 on PyPI has ABI 0.4" in hint
+        assert f"has ABI {pin['abi']} yet" in hint
 
 
 def test_rust_reads_and_validates(rust):
