@@ -65,6 +65,16 @@ def check(root: Path, tag: str | None = None) -> list[str]:
     )
     if not readme or readme.group(1) != version:
         problems.append("README current version must match package")
+    matrix = re.search(
+        r"^Toolkit version: `([^`]+)`",
+        (root / "docs/CAPABILITY-MATRIX.md").read_text(encoding="utf-8"),
+        re.M,
+    )
+    if not matrix or matrix.group(1) != version:
+        problems.append(
+            "docs/CAPABILITY-MATRIX.md toolkit version must match package "
+            "(regenerate with scripts/render_capability_matrix.py)"
+        )
     if not re.search(
         r"^## " + re.escape(version) + r" \(", (root / "CHANGELOG.md").read_text(), re.M
     ):
@@ -135,7 +145,7 @@ def main() -> int:
         print("release versions: " + "; ".join(problems), file=sys.stderr)
         return 1
     print(
-        "release versions: package, code, compatibility, plugin, citation, README and changelog agree; no hardcoded versions in tests or scripts"
+        "release versions: package, code, compatibility, plugin, citation, README, capability matrix and changelog agree; no hardcoded versions in tests or scripts"
     )
     return 0
 

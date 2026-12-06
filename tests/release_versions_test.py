@@ -26,6 +26,7 @@ def release(tmp_path):
         "CITATION.cff": "version: 1.2.3\ndate-released: 2026-11-19\n",
         "CHANGELOG.md": "## 1.2.3 (2026-11-19)\n",
         "README.md": "**1.2.3**, current toolkit\n",
+        "docs/CAPABILITY-MATRIX.md": "# Capability matrix\n\nToolkit version: `1.2.3` in this checkout.\n",
     }
     for name, value in files.items():
         target = tmp_path / name
@@ -56,6 +57,7 @@ def test_coherent_release_passes(release):
         "CITATION.cff",
         "CHANGELOG.md",
         "README.md",
+        "docs/CAPABILITY-MATRIX.md",
     ],
 )
 def test_one_stale_holder_blocks_publication(release, name):
