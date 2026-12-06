@@ -69,6 +69,34 @@ def check(root: Path, tag: str | None = None) -> list[str]:
         r"^## " + re.escape(version) + r" \(", (root / "CHANGELOG.md").read_text(), re.M
     ):
         problems.append("CHANGELOG requires the release version heading")
+    problems.extend(hardcoded_versions(root, version))
+    return problems
+
+
+def hardcoded_versions(root: Path, version: str) -> list[str]:
+    """Refuse test or script string literals equal to the current or previous release.
+
+    Tests and checkers must read the version from the installed package, so a
+    release bump never has to find them (Tools-Python v0.14.1 missed three).
+    """
+    headings = re.findall(
+        r"^## ([0-9]+\.[0-9]+\.[0-9]+) \(", (root / "CHANGELOG.md").read_text(), re.M
+    )
+    pinned = {version, *headings[1:2]}
+    problems = []
+    for folder in ("tests", "scripts"):
+        for path in sorted((root / folder).rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(), str(path))):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and node.value in pinned
+                ):
+                    name = path.relative_to(root).as_posix()
+                    problems.append(
+                        f"{name}:{node.lineno} hardcodes release version "
+                        f"{node.value!r}; read it from the installed package"
+                    )
     return problems
 
 
@@ -92,7 +120,7 @@ def main() -> int:
         print("release versions: " + "; ".join(problems), file=sys.stderr)
         return 1
     print(
-        "release versions: package, code, compatibility, plugin, citation, README and changelog agree"
+        "release versions: package, code, compatibility, plugin, citation, README and changelog agree; no hardcoded versions in tests or scripts"
     )
     return 0
 

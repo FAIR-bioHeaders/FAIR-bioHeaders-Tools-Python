@@ -103,3 +103,27 @@ def test_quoted_citation_dates_are_allowed(release, quote):
         target.read_text().replace("2026-11-19", quote + "2026-11-19" + quote)
     )
     assert invoke(release).returncode == 0
+
+
+@pytest.mark.parametrize("folder", ["tests", "scripts"])
+@pytest.mark.parametrize("literal", ["1.2.3", "1.2.2"])
+def test_hardcoded_release_version_blocks_publication(release, folder, literal):
+    (release / "CHANGELOG.md").write_text(
+        "## 1.2.3 (2026-11-19)\n\n## 1.2.2 (2026-11-01)\n"
+    )
+    target = release / folder / "nested" / "version_check.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(f'assert installed == "{literal}"\n')
+    result = invoke(release)
+    assert result.returncode == 1
+    assert "nested/version_check.py:1 hardcodes" in result.stderr
+
+
+def test_older_versions_and_prose_stay_allowed(release):
+    (release / "CHANGELOG.md").write_text(
+        "## 1.2.3 (2026-11-19)\n\n## 1.2.2 (2026-11-01)\n\n## 1.2.1 (2026-10-01)\n"
+    )
+    target = release / "tests" / "history_test.py"
+    target.parent.mkdir()
+    target.write_text('"""Changed in 1.2.3."""\nOLD = "1.2.1"\n')
+    assert invoke(release).returncode == 0, invoke(release).stderr
