@@ -1095,9 +1095,10 @@ def test_integers_over_pythons_limit_take_the_python_path(
 
 
 def test_engine_features_are_detected(monkeypatch):
-    """#280 review finding 7: an engine built before ``fhgm_bundle`` and
-    ``ParentRow.reference`` reports the same ABI and version, so each is
-    detected by name, not by the pin alone."""
+    """#280 review finding 7: an engine built before ``fhgm_bundle``,
+    ``ParentRow.reference`` or the ``validate-whole`` operation reports the
+    same ABI and version, so each is detected by name, not by the pin alone
+    (``validate-whole`` by ``OPERATIONS``; review F2 of #35)."""
     require_engine()
     import dataclasses
 
@@ -1105,7 +1106,9 @@ def test_engine_features_are_detected(monkeypatch):
 
     assert _engine.has_feature("fhgm_bundle")
     assert _engine.has_feature("parent_reference")
+    assert _engine.has_feature("validate_whole")
     monkeypatch.delattr(fht, "fhgm_bundle")
+    monkeypatch.delattr(fht, "OPERATIONS")
     fields = [
         (f.name, f.type)
         for f in dataclasses.fields(fht.ParentRow)
@@ -1116,6 +1119,7 @@ def test_engine_features_are_detected(monkeypatch):
     )
     assert not _engine.has_feature("fhgm_bundle")
     assert not _engine.has_feature("parent_reference")
+    assert not _engine.has_feature("validate_whole")
     with pytest.raises(ValueError):
         _engine.has_feature("unknown")
 

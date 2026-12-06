@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Engine-mode validate-only no longer computes a checksum it ignores
+  (FAIR-bioHeaders-Tools#212 SC-006, Tools specs/018).** The engine-mode
+  read hook behind `validate`, `convert` and every other header read
+  (`input_fasta`, `input_gfa`, `input_gff3`) framed the whole input with the
+  engine's `verify`, so it paid for a SHA-512/256 digest of every byte and
+  then discarded it; engine-mode `fhr-validate` was 1.76 to 4.22 times
+  slower than the Python path (0.56 to 0.94 times with this change; Tools
+  specs/018 research R4). With an engine that has the `"validate-whole"`
+  operation (`has_feature("validate_whole")`) the hook uses it: the same
+  whole-input framing and late-header (R10) check, without the digest.
+  gzip and BGZF outcomes and messages are unchanged because the transport is
+  still Python's: the hook reads the toolkit's own decompressing stream.
+  Verdicts, messages, fallbacks and trace events are unchanged; an engine
+  without the operation keeps the `verify` route. The engine pin moves to
+  the FAIR-bioHeaders-Tools `main` merge commit of #293, `3e15f25`
+  (package version 0.5.0, ABI 0.6), the first with the operation.
+
 - **Engine mode no longer decompresses a hook's input a second time
   (review of FAIR-bioHeaders-Tools#293, F8).** The toolkit decompresses a
   gzip or BGZF file once, in `open_input`, and the Python readers take what

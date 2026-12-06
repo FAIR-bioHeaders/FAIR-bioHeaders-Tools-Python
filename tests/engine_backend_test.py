@@ -204,6 +204,94 @@ def test_late_header_is_caught_identically_in_both_modes(source, tmp_path):
     )
 
 
+def _gzip_cases(data):
+    """gzip transport controls (FORMAT.md R1) around ``data``. Through the
+    read hook their outcomes are unchanged because the transport is still
+    Python's (``open_input``'s ``_GzipStream``); they do not test the
+    engine's own gzip decoder."""
+    import gzip
+    import zlib
+
+    member = gzip.compress(data, mtime=0)
+    cases = {
+        "gzip": member,
+        "nul-padding": member + b"\0" * 7,
+        "trailing-garbage": member + b"x",
+        "truncated": member[:-4],
+        "crc-mismatch": member[:-8] + bytes([member[-8] ^ 0xFF]) + member[-7:],
+    }
+    header = bytearray(member[:10])
+    header[3] |= 2  # FHCRC
+    crc = zlib.crc32(bytes(header)) & 0xFFFF
+    for name, value in (("fhcrc", crc), ("fhcrc-bad", crc ^ 1)):
+        cases[name] = bytes(header) + value.to_bytes(2, "little") + member[10:]
+    return cases
+
+
+@pytest.mark.parametrize("feature", [True, False])
+def test_read_hook_operation_and_outcomes(feature, monkeypatch, tmp_path):
+    """specs/018 (FAIR-bioHeaders-Tools): the read hook frames the whole input
+    with the engine's validate-whole, which computes no digest, when the
+    engine has it, and with verify otherwise. Either way every outcome and
+    message is the Python reader's: late FHR lines (R10) and a tampered
+    payload, which validate-only does not check. The gzip controls'
+    outcomes are unchanged because the transport is still Python's: the
+    hook receives the toolkit's decoded stream."""
+    from bioheaders.cli import read_metadata
+
+    engine = require_engine()
+    if feature and "validate-whole" not in getattr(engine, "OPERATIONS", ()):
+        # The pin has validate-whole (Tools#293), so an engine-mode run on
+        # it must test the route, not skip it (review F2).
+        if os.environ.get("FHR_REQUIRE_ENGINE") == "1":
+            pytest.fail("the engine has no validate-whole (FHR_REQUIRE_ENGINE=1)")
+        pytest.skip("NOT_RUN: the engine predates validate-whole")
+    monkeypatch.setattr(_engine, "has_feature", lambda name: feature)
+    operations = []
+    run = _engine._run
+
+    def recording(stream, operation, container, tee=None):
+        operations.append(operation)
+        return run(stream, operation, container, tee)
+
+    monkeypatch.setattr(_engine, "_run", recording)
+    good = fasta(body=">s\n" + "ACGT\n" * 1000)
+    tampered = good[:-3] + b"TT\n"
+    cases = {
+        "valid": good,
+        "tampered": tampered,
+        "late": fasta(body=">s\nACGT\n;~genome: late\n"),
+        "late-cr": fasta(body=">s\nACGT\r;~genome: late\n"),
+    }
+    cases.update(_gzip_cases(good))
+    cases["late-gzip"] = _gzip_cases(cases["late"])["gzip"]
+    previous = bioheaders.engine()
+    try:
+        for name, data in cases.items():
+            path = tmp_path / name
+            path.write_bytes(data)
+            outcomes = {}
+            for mode in ("python", "rust"):
+                bioheaders.set_engine(mode)
+                operations.clear()
+                try:
+                    record = read_metadata(str(path), format_name="fasta")
+                    outcomes[mode] = ("ok", record.__dict__)
+                except Exception as error:  # noqa: BLE001 - compared below
+                    outcomes[mode] = (type(error), str(error))
+                if mode == "rust":
+                    assert operations == [
+                        "validate-whole" if feature else "verify"
+                    ], name
+            assert outcomes["rust"] == outcomes["python"], name
+            if name in ("valid", "tampered", "gzip", "nul-padding", "fhcrc"):
+                assert outcomes["rust"][0] == "ok", name
+            else:
+                assert outcomes["rust"][0] != "ok", name
+    finally:
+        bioheaders.set_engine(previous)
+
+
 #: Review of Tools#293 (F8), fuzzed case 398: gzip(gzip(an FHP FASTA)), the
 #: inner member a stored block (its bytes readable as they are).
 CASE_398 = base64.b64decode(
