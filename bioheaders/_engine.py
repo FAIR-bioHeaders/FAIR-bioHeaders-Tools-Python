@@ -845,8 +845,9 @@ def verify(path, kind, open_input, python_verify):
             except _GzipMagic as plain:
                 # open_input has decompressed the input already: a gzip
                 # member inside it is data to the Python reader.
+                replay = plain.replay
                 trace_fallback("verify", "gzip-magic")
-                _recorded(lambda: python_verify(plain.replay)).emit()
+                _recorded(lambda: python_verify(replay)).emit()
                 return None
         over = report.valid and python_int_limit(report.metadata)
         python = None
