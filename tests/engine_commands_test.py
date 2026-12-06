@@ -1530,6 +1530,39 @@ def test_a_verify_divergence_prints_only_the_engine_error(
     assert [e["event"] for e in events(trace)] == ["python-accepted"]
 
 
+@pytest.mark.parametrize("nested", [True, False], ids=["gzip-gzip", "gzip"])
+def test_verify_stream_starting_with_gzip_magic_takes_the_python_path(
+    metadata, tmp_path, monkeypatch, capsys, trace, nested
+):
+    """Review of Tools#293, F8: ``verify -`` decompresses standard input once
+    (``open_input``) and hands the engine the result, which the engine
+    sniffed again: a gzip member inside a gzip input was decompressed twice
+    and verified, where the Python path reads the inner member as data and
+    finds no header. A decompressed stream that starts with the gzip magic
+    now takes the Python path, traced ``gzip-magic``. A gzip file by path
+    (the engine reads it, decompressing once, as the Python path does) and
+    a single gzip on standard input stay on the engine."""
+    data = gzip.compress(build(metadata))
+    if nested:
+        data = gzip.compress(data)
+    before = _header_files(tmp_path, monkeypatch, data)
+    (code, out, err), _ = both(
+        monkeypatch, capsys, "verify", "--type", "fasta", "-", before=before
+    )
+    if nested:
+        assert code == 1 and "No ;~ FHR metadata header found" in err, err
+        assert fallbacks(trace) == [("verify", "gzip-magic")]  # the rust run only
+    else:
+        assert code in (0, None) and "Checksum verified." in out, (out, err)
+        assert events(trace) == []
+    (path_code, _, path_err), _ = both(
+        monkeypatch, capsys, "verify", "--type", "fasta", "t.fhr.fa"
+    )
+    assert (path_code, path_err) == (code, err)
+    assert divergences(trace) == []
+    assert fallbacks(trace) == ([("verify", "gzip-magic")] if nested else [])
+
+
 @unless_root
 def test_verify_unreadable_file_keeps_the_python_message(
     metadata, tmp_path, monkeypatch, capsys, trace

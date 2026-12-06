@@ -170,7 +170,10 @@ Since ABI 0.5, two more paths run through the engine.
   the read hooks keep a stream's bytes up to `REPLAY_LIMIT` (64 MiB), and
   past it its header block, for the Python reader (the checksum's digest is
   the engine's); where neither is kept the engine's verdict stands, traced
-  `unchecked`, which the trace check fails on.
+  `unchecked`, which the trace check fails on. A read hook's input, or a decompressed `verify`
+  stream, that starts with the gzip magic takes the Python path
+  (`gzip-magic`): the toolkit decompresses once, in `open_input`, and the
+  engine would sniff and decompress it again.
 
 The pin names the Tools `main` merge commit of #283 (`395eb7f`, package version 0.5.0, ABI 0.6; no release has ABI 0.6 yet). Between releases it may name a
 Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.

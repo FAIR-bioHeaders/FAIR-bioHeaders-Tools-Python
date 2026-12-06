@@ -204,6 +204,152 @@ def test_late_header_is_caught_identically_in_both_modes(source, tmp_path):
     )
 
 
+#: Review of Tools#293 (F8), fuzzed case 398: gzip(gzip(an FHP FASTA)), the
+#: inner member a stored block (its bytes readable as they are).
+CASE_398 = base64.b64decode(
+    "H4sIAAAAAAAC/42S3W7aQBCFaXJT8RKdO9pIBvNTWhylEqVynZK0AQJKudush3iFd9faXUOQqrxA"
+    "ni0v0mdo1Y5NCbmJVF9Y1uycc76Z9av7l5Xy+fPi4PD3r+M7yxOULIDEucwGjca6LeK6NjeNBRPG"
+    "uxY6QRajsY1FkjVWfr1T96s71YzqQqsAas26X6NyZrRDLTGAyUa5BJ3gEEYXwLVaaCOZ4ghlj1Bg"
+    "0RVGOjccLzcZaTKDseAOY6o7dkvG9AGgWGEYaanBskygsmU5N2JPLWJUTiwEAZXwpVzLTdDr+l1q"
+    "Xz0l3bJKdCxmjvVzl2hTRHn/ovbsux5gZRO8zlLGMdEpbeQNKegMBwbpHZN1y291vabvNZuFP7WI"
+    "Fcah0XJrvl3kdtQwGpdD0Br50uaS1P3/f05qpdhgyhxNZRORBeAMUzYtUIrIAkDzXNJayh4KeP5K"
+    "VsidNsdAx5AxQ5pHMBAWGDwZu15k77Fz/3M0WHeu5vxsqjoXarAetd9K3bt9P4/avbN3s/mnaUd1"
+    "vqJdnlQ/FHffBPsIsvsX1sIlFOPQSKFYCtbprHo+vOx/P+0PR+PR6SScDSdROBmPjrYuredcDPED"
+    "UzEweS1ucp1b2pMVcY62ej799nH+5UouHfM24qiwrv74efdwcFip/AXNL0sZGQMAAA=="
+)
+
+
+def _gzip_magic_cases():
+    """Hook inputs that start with the gzip magic: ``(name, read)``, where
+    ``read(record)`` reads one into ``record``."""
+    import gzip
+    import io
+
+    from bioheaders.cli import read_metadata
+
+    plain = fasta()
+    yaml_text = "".join(line[2:] + "\n" for line in FHR.splitlines()).encode()
+    json_text = json.dumps({"schema": "x", "schemaVersion": "2.1"}).encode()
+
+    def path_of(name, data):
+        def read(record, tmp_path):
+            path = tmp_path / name
+            path.write_bytes(data)
+            record.__dict__.update(
+                read_metadata(str(path), format_name="fasta").__dict__
+            )
+
+        return read
+
+    return {
+        # open_input decodes the outer member; the inner one is data.
+        "gzip-gzip-path": path_of("x.fa.gz", gzip.compress(gzip.compress(plain))),
+        "case-398-path": path_of("case398.fa.gz", CASE_398),
+        # The Python readers never decode a hook's input.
+        "fasta-bytes": lambda r, _: r.input_fasta(gzip.compress(plain)),
+        "fasta-bytearray": lambda r, _: r.input_fasta(bytearray(gzip.compress(plain))),
+        "fasta-stream": lambda r, _: r.input_fasta(io.BytesIO(gzip.compress(plain))),
+        "gfa-stream": lambda r, _: r.input_gfa(
+            io.BytesIO(gzip.compress(plain.replace(b";~", b"#~")))
+        ),
+        "gff3-bytes": lambda r, _: r.input_gff3(
+            gzip.compress(b"##gff-version 3\n" + plain.replace(b";~", b"#~"))
+        ),
+        "yaml-bytes": lambda r, _: r.input_yaml(gzip.compress(yaml_text)),
+        "yaml-stream": lambda r, _: r.input_yaml(io.BytesIO(gzip.compress(yaml_text))),
+        "json-stream": lambda r, _: r.input_json(io.BytesIO(gzip.compress(json_text))),
+        # A stream whose magic arrives one byte at a time.
+        "fasta-trickle": lambda r, _: r.input_fasta(_Trickle(gzip.compress(plain))),
+    }
+
+
+class _Trickle:
+    """A binary stream returning one byte per read."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def read(self, size=-1):
+        chunk, self.data = self.data[:1], self.data[1:]
+        return chunk
+
+
+@pytest.mark.parametrize("name", sorted(_gzip_magic_cases()))
+def test_gzip_magic_hook_input_takes_the_python_path(name, monkeypatch, tmp_path):
+    """Review of Tools#293, F8: the read hooks take their input as the Python
+    readers do, as it is. ``open_input`` decompresses a file once, and a
+    stream or bytes handed to ``input_fasta`` (or ``input_yaml``, ...) is
+    never decompressed. The engine sniffs the transport of what it is given,
+    so it read a gzip member inside a gzip file, or a gzip input given to
+    the API, that the Python reader rejects. An input starting with the gzip
+    magic now goes to the Python reader, traced ``gzip-magic``."""
+    require_engine()
+    trace = tmp_path / "trace.jsonl"
+    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
+    read = _gzip_magic_cases()[name]
+    outcomes = {}
+    previous = bioheaders.engine()
+    try:
+        for mode in ("python", "rust"):
+            bioheaders.set_engine(mode)
+            record = bioheaders.fhr()
+            try:
+                read(record, tmp_path)
+                outcomes[mode] = ("ok", record.__dict__)
+            except Exception as error:  # noqa: BLE001 - compared below
+                outcomes[mode] = (type(error), str(error))
+    finally:
+        bioheaders.set_engine(previous)
+    assert outcomes["rust"] == outcomes["python"], name
+    if name == "case-398-path":
+        # The inner member is a stored block: the Python reader takes its
+        # first line (gzip header bytes, then ";~schema: ...") as a comment
+        # and reads the other header lines, so the record has no schema.
+        # The engine decoded the member and read the schema too.
+        assert outcomes["python"][0] == "ok"
+        assert "schema" not in outcomes["python"][1]
+    else:
+        assert outcomes["python"][0] != "ok", name  # Python never decodes them
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    command = "input-metadata" if name.startswith(("yaml", "json")) else "input-header"
+    assert events == [
+        {"event": "fallback", "command": command, "reason": "gzip-magic"}
+    ], name
+
+
+def test_plain_and_gzip_hook_inputs_stay_on_the_engine(monkeypatch, tmp_path):
+    """Controls for F8: a plain input, and a gzip file (decoded once by
+    ``open_input``), are read by the engine with no fallback."""
+    import gzip
+
+    from bioheaders.cli import read_metadata
+
+    require_engine()
+    trace = tmp_path / "trace.jsonl"
+    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
+    data = fasta()
+    path = tmp_path / "x.fa.gz"
+    path.write_bytes(gzip.compress(data))
+    previous = bioheaders.engine()
+    try:
+        bioheaders.set_engine("rust")
+        calls = []
+        run = _engine._run
+
+        def recording(*args, **kwargs):
+            calls.append(args[1])
+            return run(*args, **kwargs)
+
+        monkeypatch.setattr(_engine, "_run", recording)
+        record = bioheaders.fhr()
+        record.input_fasta(data)
+        assert read_metadata(str(path), format_name="fasta").__dict__ == record.__dict__
+        assert len(calls) == 2
+    finally:
+        bioheaders.set_engine(previous)
+    assert not trace.exists()
+
+
 def test_rust_validate_never_passes_a_blocked_record(rust, monkeypatch, tmp_path):
     """Review 6091339996 finding 1 (PR #217): when the engine blocks validation
     (here the metadata_bytes limit on the serialised record, a framing-layer

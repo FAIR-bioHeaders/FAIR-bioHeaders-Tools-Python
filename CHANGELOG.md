@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Engine mode no longer decompresses a hook's input a second time
+  (review of FAIR-bioHeaders-Tools#293, F8).** The toolkit decompresses a
+  gzip or BGZF file once, in `open_input`, and the Python readers take what
+  they are given as it is. The engine's push stream sniffs the transport of
+  whatever it is fed, so in engine mode a gzip member inside a gzip file was
+  decompressed twice and read (`read_metadata`, `validate`, `convert`,
+  `verify -`), where the Python path reads the inner member as data and
+  finds no header. The same held for gzip bytes or a gzip stream handed to
+  `input_fasta`, `input_gfa`, `input_gff3`, `input_yaml` or `input_json`.
+  A read hook's input, or a decompressed `verify` stream, that starts with
+  the gzip magic (`1f 8b`) now takes the Python path, traced as the new
+  fallback reason `gzip-magic`, so both modes give the same result. Files
+  read by path in the engine (`verify`, `strip`, `verify-links`) were
+  already decompressed once, as on the Python path, and are unchanged.
+
 - **Engine-mode `verify-links` reads its inputs by path (ABI 0.6;
   FAIR-bioHeaders-Tools#283, specs/010-engine-streaming-links).** The engine
   now reads the target and every parent itself, in 1 MiB chunks, never whole,
