@@ -468,12 +468,17 @@ def int_limit_modelled():
 
 
 def has_feature(name):
-    """Whether the installed engine has an ABI 0.5 W6 follow-up feature:
-    ``"fhgm_bundle"`` or ``"parent_reference"`` (``ParentRow.reference``).
-    An engine built before them reports the same ABI and version, so the
-    pinned commit is not proof; without one the Python path runs (a traced
-    ``missing-feature`` fallback)."""
+    """Whether the installed engine has a feature added without an ABI change:
+    the ABI 0.5 W6 follow-ups ``"fhgm_bundle"`` and ``"parent_reference"``
+    (``ParentRow.reference``), or ``"validate_whole"``, the
+    ``"validate-whole"`` operation (FAIR-bioHeaders-Tools specs/018). An
+    engine built before them reports the same ABI and version, so the pinned
+    commit is not proof. Without the first two the Python path runs (a traced
+    ``missing-feature`` fallback); without ``validate_whole`` the read hooks
+    use the engine's ``verify`` as before."""
     fht = _check_installed()
+    if name == "validate_whole":
+        return "validate-whole" in getattr(fht, "OPERATIONS", ())
     if name == "fhgm_bundle":
         return callable(getattr(fht, "fhgm_bundle", None))
     if name == "parent_reference":
@@ -604,11 +609,15 @@ def input_header(record, stream, prefix, gff3, python_reader):
     ``python_reader`` reads bytes into a new record and returns it."""
     container = "fasta" if prefix == ";~" else ("gff3" if gff3 else "gfa")
     # The engine's validate is header-only (decision of 2026-11-28); the Python
-    # reader frames the whole input and rejects a late FHR line (R10). A verify
-    # read frames the whole input too; only its framing and YAML errors are
-    # used here, so its checksum result is ignored, as the Python reader does.
+    # reader frames the whole input and rejects a late FHR line (R10). The
+    # engine's validate-whole frames and decodes the whole input as verify
+    # does, without its digest (FAIR-bioHeaders-Tools specs/018); an engine
+    # without it reads with verify, whose checksum result is ignored. Either
+    # way only the framing and YAML errors are used here, as the Python reader
+    # does.
+    operation = "validate-whole" if has_feature("validate_whole") else "verify"
     tee = _Tee(_head_limit())
-    report, replay = _run(stream, "verify", container, tee)
+    report, replay = _run(stream, operation, container, tee)
     if replay is None and not _errors(report, ("framing",)) and tee.head:
         # A stream over REPLAY_LIMIT: without framing errors (such as a late
         # FHR line), the Python reader reads its header block as the whole.
