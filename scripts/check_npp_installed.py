@@ -158,7 +158,7 @@ def check_report(report, fixture, profile):
         report["tool"]
         == {
             "name": "fair-bioheaders",
-            "version": importlib.metadata.version("fair-bioheaders"),
+            "version": installed_identity("fair-bioheaders")["version"],
         },
         "tool identity",
     )
