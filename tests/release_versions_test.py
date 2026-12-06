@@ -163,3 +163,31 @@ def test_unparsable_file_is_reported_cleanly(release, content):
     assert result.returncode == 1
     assert "scripts/bad.py: cannot parse" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_current_heading_may_use_the_dash_style(release):
+    (release / "CHANGELOG.md").write_text("## 1.2.3 — 2026-11-19\n")
+    result = invoke(release)
+    assert result.returncode == 0, result.stderr
+
+
+def test_allow_marker_on_any_line_of_a_multiline_string(release):
+    (release / "CHANGELOG.md").write_text(
+        "## 1.2.3 (2026-11-19)\n\n## 1.2.2 (2026-11-01)\n"
+    )
+    target = release / "tests" / "multi_test.py"
+    target.parent.mkdir()
+    target.write_text(
+        'X = ("1.2.2"\n     "")\nY = ("1.2.2"\n     "")  # release-version: allow\n'
+    )
+    result = invoke(release)
+    assert result.returncode == 1
+    assert "multi_test.py:1 hardcodes" in result.stderr
+    assert "multi_test.py:3" not in result.stderr
+
+
+def test_allow_marker_inside_a_string_does_not_count(release):
+    target = release / "tests" / "evade_test.py"
+    target.parent.mkdir()
+    target.write_text('Z = ["1.2.3", "# release-version: allow"]\n')
+    assert invoke(release).returncode == 1
