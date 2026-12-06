@@ -38,6 +38,7 @@ engine when it is not installed, or is an incompatible version, raises
 """
 
 import io
+import itertools
 import json
 import os
 import re
@@ -221,25 +222,53 @@ class _Tee:
                 self.kept += chunk
 
 
+class _GzipMagic(Exception):
+    """A hook's input starts with the gzip magic. The Python readers take a
+    hook's input as it is: the toolkit decompresses a file before the hook
+    (``cli.open_input``), and never again. The engine sniffs the transport
+    of whatever it is given, so it would decompress that input (again, for
+    a gzip member inside a gzip file) and read what the Python reader does
+    not. The Python reader reads it instead (``replay``: the whole input,
+    nothing consumed from it lost)."""
+
+    def __init__(self, replay):
+        super().__init__("gzip magic")
+        self.replay = replay
+
+
 def _run(stream, operation, container, tee=None):
     """Run the engine on bytes, text or a readable stream.
 
     Returns ``(report, replay)`` where ``replay`` is the input bytes when they
     could be kept for replaying a failure, else None. ``tee`` (a ``_Tee``)
     keeps a stream's bytes; give one with a ``head`` to keep the leading
-    header block of a stream over REPLAY_LIMIT."""
+    header block of a stream over REPLAY_LIMIT. Raises ``_GzipMagic``, before
+    the engine runs, for an input that starts with the gzip magic."""
     from . import read_chunks
+    from .cli import _PrefixedStream
+    from .faidx import GZIP_MAGIC
 
     fht = _native_engine()
     if isinstance(stream, (bytes, bytearray, memoryview)):
         data = bytes(stream)
+        if data.startswith(GZIP_MAGIC):
+            raise _GzipMagic(stream)
         return fht._run(operation, data, container), data
     if isinstance(stream, str):
+        # Text cannot start with the magic: U+008B is two bytes in UTF-8.
         data = stream.encode("utf-8")
         return fht._run(operation, data, container), data
     tee = _Tee() if tee is None else tee
+    chunks = read_chunks(stream)
+    head = b""
+    for chunk in chunks:
+        head += chunk
+        if len(head) >= len(GZIP_MAGIC):
+            break
+    if head.startswith(GZIP_MAGIC):
+        raise _GzipMagic(_PrefixedStream(head, stream))
     with fht.stream(operation, container=container) as feed:
-        for chunk in read_chunks(stream):
+        for chunk in itertools.chain((head,) if head else (), chunks):
             tee.keep(chunk)
             feed.feed(chunk)
         report = feed.finish()
@@ -410,6 +439,7 @@ FALLBACK_REASONS = (
     "python-number",  # an engine rejection only of numbers Python reads otherwise
     "missing-feature",  # an engine build without the ABI 0.5 W6 follow-up
     "surrogate",  # a string with a lone UTF-16 surrogate, which the engine cannot hold
+    "gzip-magic",  # a hook input, verify stream or convert header block decoded to the gzip magic
 )
 
 #: The reference text for the ``not``/``contains`` "at most one annotates"
@@ -617,7 +647,11 @@ def input_header(record, stream, prefix, gff3, python_reader):
     # does.
     operation = "validate-whole" if has_feature("validate_whole") else "verify"
     tee = _Tee(_head_limit())
-    report, replay = _run(stream, operation, container, tee)
+    try:
+        report, replay = _run(stream, operation, container, tee)
+    except _GzipMagic as plain:
+        trace_fallback("input-header", "gzip-magic")
+        return _install(record, python_reader(plain.replay).__dict__)
     if replay is None and not _errors(report, ("framing",)) and tee.head:
         # A stream over REPLAY_LIMIT: without framing errors (such as a late
         # FHR line), the Python reader reads its header block as the whole.
@@ -633,7 +667,11 @@ def input_metadata(record, stream, json_input, python_reader):
     """``fhr.input_yaml`` / ``fhr.input_json`` through the engine.
     ``python_reader`` reads bytes into a new record and returns it."""
     container = "metadata-json" if json_input else "metadata-yaml"
-    report, replay = _run(stream, "validate", container)
+    try:
+        report, replay = _run(stream, "validate", container)
+    except _GzipMagic as plain:
+        trace_fallback("input-metadata", "gzip-magic")
+        return _install(record, python_reader(plain.replay).__dict__)
     errors = _errors(report, ("framing", "yaml"))
     if errors:
         return _read_failed(record, python_reader, replay, errors, "input-metadata")
@@ -811,7 +849,15 @@ def verify(path, kind, open_input, python_verify):
     else:
         tee = _Tee(_head_limit())
         with open_input(path) as stream:
-            report, replay = _run(stream, "verify", container, tee)
+            try:
+                report, replay = _run(stream, "verify", container, tee)
+            except _GzipMagic as plain:
+                # open_input has decompressed the input already: a gzip
+                # member inside it is data to the Python reader.
+                replay = plain.replay
+                trace_fallback("verify", "gzip-magic")
+                _recorded(lambda: python_verify(replay)).emit()
+                return None
         over = report.valid and python_int_limit(report.metadata)
         python = None
         if not report.valid or over:
