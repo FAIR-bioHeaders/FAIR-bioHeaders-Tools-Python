@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # release/** too: the 0.14.1 release commit failed its own suite
+    # because no CI ran on release/0.14.1 (Tools-Python #4).
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
