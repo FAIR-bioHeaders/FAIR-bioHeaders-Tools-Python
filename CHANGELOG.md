@@ -7,12 +7,13 @@
   read hook behind `validate`, `convert` and every other header read
   (`input_fasta`, `input_gfa`, `input_gff3`) framed the whole input with the
   engine's `verify`, so it paid for a SHA-512/256 digest of every byte and
-  then discarded it; engine-mode `fhr-validate` was 1.8 to 4.3 times slower
-  than the Python path. With an engine that has the `"validate-whole"`
+  then discarded it; engine-mode `fhr-validate` was 1.76 to 4.22 times
+  slower than the Python path (0.56 to 0.94 times with this change; Tools
+  specs/018 research R4). With an engine that has the `"validate-whole"`
   operation (`has_feature("validate_whole")`) the hook uses it: the same
-  whole-input framing, late-header (R10) check and transport handling,
-  without the digest. The hook still reads the toolkit's own decompressing
-  stream, so gzip and BGZF outcomes and messages stay the Python reader's.
+  whole-input framing and late-header (R10) check, without the digest.
+  gzip and BGZF outcomes and messages are unchanged because the transport is
+  still Python's: the hook reads the toolkit's own decompressing stream.
   Verdicts, messages, fallbacks and trace events are unchanged; an engine
   without the operation keeps the `verify` route.
 

@@ -205,7 +205,10 @@ def test_late_header_is_caught_identically_in_both_modes(source, tmp_path):
 
 
 def _gzip_cases(data):
-    """gzip transport controls (FORMAT.md R1) around ``data``."""
+    """gzip transport controls (FORMAT.md R1) around ``data``. Through the
+    read hook their outcomes are unchanged because the transport is still
+    Python's (``open_input``'s ``_GzipStream``); they do not test the
+    engine's own gzip decoder."""
     import gzip
     import zlib
 
@@ -230,8 +233,10 @@ def test_read_hook_operation_and_outcomes(feature, monkeypatch, tmp_path):
     """specs/018 (FAIR-bioHeaders-Tools): the read hook frames the whole input
     with the engine's validate-whole, which computes no digest, when the
     engine has it, and with verify otherwise. Either way every outcome and
-    message is the Python reader's: late FHR lines (R10), the strict gzip
-    transport, and a tampered payload, which validate-only does not check."""
+    message is the Python reader's: late FHR lines (R10) and a tampered
+    payload, which validate-only does not check. The gzip controls'
+    outcomes are unchanged because the transport is still Python's: the
+    hook receives the toolkit's decoded stream."""
     from bioheaders.cli import read_metadata
 
     engine = require_engine()
