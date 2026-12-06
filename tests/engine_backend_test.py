@@ -241,7 +241,11 @@ def test_read_hook_operation_and_outcomes(feature, monkeypatch, tmp_path):
 
     engine = require_engine()
     if feature and "validate-whole" not in getattr(engine, "OPERATIONS", ()):
-        pytest.skip("NOT_RUN: the pinned engine predates validate-whole")
+        # The pin has validate-whole (Tools#293), so an engine-mode run on
+        # it must test the route, not skip it (review F2).
+        if os.environ.get("FHR_REQUIRE_ENGINE") == "1":
+            pytest.fail("the engine has no validate-whole (FHR_REQUIRE_ENGINE=1)")
+        pytest.skip("NOT_RUN: the engine predates validate-whole")
     monkeypatch.setattr(_engine, "has_feature", lambda name: feature)
     operations = []
     run = _engine._run

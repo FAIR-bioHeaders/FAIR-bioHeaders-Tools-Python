@@ -15,7 +15,9 @@
   gzip and BGZF outcomes and messages are unchanged because the transport is
   still Python's: the hook reads the toolkit's own decompressing stream.
   Verdicts, messages, fallbacks and trace events are unchanged; an engine
-  without the operation keeps the `verify` route.
+  without the operation keeps the `verify` route. The engine pin moves to
+  the FAIR-bioHeaders-Tools `main` merge commit of #293, `3e15f25`
+  (package version 0.5.0, ABI 0.6), the first with the operation.
 
 - **Engine mode no longer decompresses a hook's input a second time
   (review of FAIR-bioHeaders-Tools#293, F8).** The toolkit decompresses a
