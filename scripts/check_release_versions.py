@@ -78,24 +78,39 @@ def hardcoded_versions(root: Path, version: str) -> list[str]:
 
     Tests and checkers must read the version from the installed package, so a
     release bump never has to find them (Tools-Python v0.14.1 missed three).
+    A line that must name one of these versions (for example a fixture for an
+    old release) can carry the comment ``# release-version: allow``.
     """
     headings = re.findall(
-        r"^## ([0-9]+\.[0-9]+\.[0-9]+) \(", (root / "CHANGELOG.md").read_text(), re.M
+        r"^## ([0-9]+\.[0-9]+\.[0-9]+)(?![0-9.])",
+        (root / "CHANGELOG.md").read_text(encoding="utf-8"),
+        re.M,
     )
-    pinned = {version, *headings[1:2]}
+    pinned = {version}
+    if version in headings and headings.index(version) + 1 < len(headings):
+        pinned.add(headings[headings.index(version) + 1])
     problems = []
     for folder in ("tests", "scripts"):
         for path in sorted((root / folder).rglob("*.py")):
-            for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            name = path.relative_to(root).as_posix()
+            source = path.read_bytes()
+            try:
+                tree = ast.parse(source, name)
+            except (SyntaxError, ValueError) as error:
+                problems.append(f"{name}: cannot parse ({error})")
+                continue
+            lines = source.splitlines()
+            for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Constant)
                     and isinstance(node.value, str)
                     and node.value in pinned
+                    and b"# release-version: allow" not in lines[node.lineno - 1]
                 ):
-                    name = path.relative_to(root).as_posix()
                     problems.append(
                         f"{name}:{node.lineno} hardcodes release version "
-                        f"{node.value!r}; read it from the installed package"
+                        f"{node.value!r}; read it from the installed package "
+                        "(or mark the line '# release-version: allow')"
                     )
     return problems
 

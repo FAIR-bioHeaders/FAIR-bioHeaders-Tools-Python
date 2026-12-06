@@ -127,3 +127,37 @@ def test_older_versions_and_prose_stay_allowed(release):
     target.parent.mkdir()
     target.write_text('"""Changed in 1.2.3."""\nOLD = "1.2.1"\n')
     assert invoke(release).returncode == 0, invoke(release).stderr
+
+
+def test_previous_release_follows_current_heading_in_any_style(release):
+    (release / "CHANGELOG.md").write_text(
+        "## Unreleased\n\n## 1.2.3 (2026-11-19)\n\n## 1.2.2 — 2026-11-01\n"
+    )
+    target = release / "tests" / "old_test.py"
+    target.parent.mkdir()
+    target.write_text('OLD = "1.2.2"\n')
+    assert invoke(release).returncode == 1
+
+
+def test_allow_marker_permits_a_named_old_release(release):
+    (release / "CHANGELOG.md").write_text(
+        "## 1.2.3 (2026-11-19)\n\n## 1.2.2 (2026-11-01)\n"
+    )
+    target = release / "tests" / "fixture_test.py"
+    target.parent.mkdir()
+    target.write_text('OLD = "1.2.2"  # release-version: allow\n')
+    result = invoke(release)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "content", [b"def broken(:\n", b"# coding: ascii\nX = '\xff'\n"]
+)
+def test_unparsable_file_is_reported_cleanly(release, content):
+    target = release / "scripts" / "bad.py"
+    target.parent.mkdir()
+    target.write_bytes(content)
+    result = invoke(release)
+    assert result.returncode == 1
+    assert "scripts/bad.py: cannot parse" in result.stderr
+    assert "Traceback" not in result.stderr
