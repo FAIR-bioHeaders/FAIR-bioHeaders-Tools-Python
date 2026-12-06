@@ -245,9 +245,15 @@ def _gzip_magic_cases():
         # open_input decodes the outer member; the inner one is data.
         "gzip-gzip-path": path_of("x.fa.gz", gzip.compress(gzip.compress(plain))),
         "case-398-path": path_of("case398.fa.gz", CASE_398),
+        # BGZF is gzip: a BGZF member inside gzip, and gzip inside BGZF.
+        "bgzf-in-gzip-path": path_of("x.fa.gz", gzip.compress(_bgzf(plain))),
+        "gzip-in-bgzf-path": path_of("x.fa.gz", _bgzf(gzip.compress(plain))),
         # The Python readers never decode a hook's input.
         "fasta-bytes": lambda r, _: r.input_fasta(gzip.compress(plain)),
         "fasta-bytearray": lambda r, _: r.input_fasta(bytearray(gzip.compress(plain))),
+        "fasta-memoryview": lambda r, _: r.input_fasta(
+            memoryview(gzip.compress(plain))
+        ),
         "fasta-stream": lambda r, _: r.input_fasta(io.BytesIO(gzip.compress(plain))),
         "gfa-stream": lambda r, _: r.input_gfa(
             io.BytesIO(gzip.compress(plain.replace(b";~", b"#~")))
@@ -261,6 +267,19 @@ def _gzip_magic_cases():
         # A stream whose magic arrives one byte at a time.
         "fasta-trickle": lambda r, _: r.input_fasta(_Trickle(gzip.compress(plain))),
     }
+
+
+def _bgzf(data):
+    """``data`` as BGZF, written by the toolkit's writer."""
+    import io
+
+    from bioheaders.cli import BgzfWriter
+
+    output = io.BytesIO()
+    writer = BgzfWriter(output)
+    writer.write(data)
+    writer.close()
+    return output.getvalue()
 
 
 class _Trickle:
@@ -318,8 +337,8 @@ def test_gzip_magic_hook_input_takes_the_python_path(name, monkeypatch, tmp_path
 
 
 def test_plain_and_gzip_hook_inputs_stay_on_the_engine(monkeypatch, tmp_path):
-    """Controls for F8: a plain input, and a gzip file (decoded once by
-    ``open_input``), are read by the engine with no fallback."""
+    """Controls for F8: a plain input, and a gzip or BGZF file (decoded once
+    by ``open_input``), are read by the engine with no fallback."""
     import gzip
 
     from bioheaders.cli import read_metadata
@@ -330,6 +349,8 @@ def test_plain_and_gzip_hook_inputs_stay_on_the_engine(monkeypatch, tmp_path):
     data = fasta()
     path = tmp_path / "x.fa.gz"
     path.write_bytes(gzip.compress(data))
+    bgzf_path = tmp_path / "x.fa.bgz"
+    bgzf_path.write_bytes(_bgzf(data))
     previous = bioheaders.engine()
     try:
         bioheaders.set_engine("rust")
@@ -344,7 +365,9 @@ def test_plain_and_gzip_hook_inputs_stay_on_the_engine(monkeypatch, tmp_path):
         record = bioheaders.fhr()
         record.input_fasta(data)
         assert read_metadata(str(path), format_name="fasta").__dict__ == record.__dict__
-        assert len(calls) == 2
+        bgzf_record = read_metadata(str(bgzf_path), format_name="fasta")
+        assert bgzf_record.__dict__ == record.__dict__
+        assert len(calls) == 3
     finally:
         bioheaders.set_engine(previous)
     assert not trace.exists()
