@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The engine pin moves to the released `core-v0.6.0` (`b1f1468`;
+  `fair-bioheaders-tools` 0.6.0 on PyPI, ABI 0.6); the Engine mode workflow
+  still builds that commit from source. The ABI is unchanged from the
+  previous pin (a Tools `main` commit, 3e15f25, package version 0.5.0). The
+  engine-missing and ABI-mismatch errors now say `pip install
+  fair-bioheaders-tools` (`ENGINE_RELEASED`), as PyPI's 0.6.0 has ABI 0.6.
+
 - **Engine-mode validate-only no longer computes a checksum it ignores
   (FAIR-bioHeaders-Tools#212 SC-006, Tools specs/018).** The engine-mode
   read hook behind `validate`, `convert` and every other header read
