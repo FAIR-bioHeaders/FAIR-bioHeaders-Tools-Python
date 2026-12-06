@@ -439,7 +439,7 @@ FALLBACK_REASONS = (
     "python-number",  # an engine rejection only of numbers Python reads otherwise
     "missing-feature",  # an engine build without the ABI 0.5 W6 follow-up
     "surrogate",  # a string with a lone UTF-16 surrogate, which the engine cannot hold
-    "gzip-magic",  # a read hook's or verify stream's input that starts with the gzip magic
+    "gzip-magic",  # a hook input, verify stream or convert header block decoded to the gzip magic
 )
 
 #: The reference text for the ``not``/``contains`` "at most one annotates"

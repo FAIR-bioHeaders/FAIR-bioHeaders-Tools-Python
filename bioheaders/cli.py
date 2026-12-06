@@ -1138,6 +1138,13 @@ def _convert_engine(args, data, input_format, output_format):
     if source is None:
         _engine.trace_fallback("convert", "size-limit")
         return write_text(metadata_text(data, output_format), args.output)
+    if input_format not in ("yaml", "json") and source.startswith(GZIP_MAGIC):
+        # The header block was decompressed once, in open_input; the engine
+        # would sniff the magic and decompress it again (review of #36).
+        # A YAML or JSON file is handed over as it is on disk, so the
+        # engine's single decompression is the one the Python reader makes.
+        _engine.trace_fallback("convert", "gzip-magic")
+        return write_text(metadata_text(data, output_format), args.output)
     content = _engine.convert(
         source,
         input_format,
