@@ -155,7 +155,11 @@ def require(condition, message):
 def check_report(report, fixture, profile):
     """Check the provenance and independent layers shared by the cases."""
     require(
-        report["tool"] == {"name": "fair-bioheaders", "version": "0.14.0"},
+        report["tool"]
+        == {
+            "name": "fair-bioheaders",
+            "version": importlib.metadata.version("fair-bioheaders"),
+        },
         "tool identity",
     )
     require(report["profile"]["profile_version"] == "0.1.1", "profile version")
