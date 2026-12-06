@@ -5,17 +5,20 @@
 - **Engine mode no longer decompresses a hook's input a second time
   (review of FAIR-bioHeaders-Tools#293, F8).** The toolkit decompresses a
   gzip or BGZF file once, in `open_input`, and the Python readers take what
-  they are given as it is. The engine's push stream sniffs the transport of
-  whatever it is fed, so in engine mode a gzip member inside a gzip file was
-  decompressed twice and read (`read_metadata`, `validate`, `convert`,
-  `verify -`), where the Python path reads the inner member as data and
-  finds no header. The same held for gzip bytes or a gzip stream handed to
-  `input_fasta`, `input_gfa`, `input_gff3`, `input_yaml` or `input_json`.
-  A read hook's input, or a decompressed `verify` stream, that starts with
-  the gzip magic (`1f 8b`) now takes the Python path, traced as the new
-  fallback reason `gzip-magic`, so both modes give the same result. Files
-  read by path in the engine (`verify`, `strip`, `verify-links`) were
-  already decompressed once, as on the Python path, and are unchanged.
+  they are given as it is. The engine sniffs the transport of whatever it is
+  fed, so in engine mode a decompressed input that still started with the
+  gzip magic (`1f 8b`) was decompressed again. A gzip or BGZF member inside
+  a gzip or BGZF file was read by `read_metadata`, `validate` and `verify -`,
+  where the Python path reads the inner member as data and finds no header.
+  `convert` of a file whose header block began with a `1f 8b` line, which
+  the Python path reads, failed with "Invalid gzip input". Gzip bytes or a
+  gzip stream handed to `input_fasta`, `input_gfa`, `input_gff3`,
+  `input_yaml` or `input_json` were decompressed and read. Each such input
+  now takes the Python path, traced as the new fallback reason
+  `gzip-magic`, so both modes give the same result. Files the engine reads
+  by path (`verify`, `strip`, `verify-links`), and YAML or JSON files that
+  `convert` hands over as they are on disk, were already decompressed once,
+  as on the Python path, and are unchanged.
 
 - **Engine-mode `verify-links` reads its inputs by path (ABI 0.6;
   FAIR-bioHeaders-Tools#283, specs/010-engine-streaming-links).** The engine
