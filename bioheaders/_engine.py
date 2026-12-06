@@ -52,11 +52,11 @@ from contextlib import redirect_stderr, redirect_stdout
 REQUIRED_ABI = "0.6"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "3e15f256a8d7656446d19b2971ada95677e94b74"
-#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``.
-#: Until one does (PyPI's 0.5.0 has ABI 0.5), the hint says to build the
+ENGINE_COMMIT = "b1f1468eee8a6594a2d699137780fcca90faa74a"
+#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
+#: (0.6.0 on PyPI has ABI 0.6). Until one does, the hint says to build the
 #: engine from ``ENGINE_COMMIT``.
-ENGINE_RELEASED = False
+ENGINE_RELEASED = True
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
