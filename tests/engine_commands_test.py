@@ -1530,6 +1530,122 @@ def test_a_verify_divergence_prints_only_the_engine_error(
     assert [e["event"] for e in events(trace)] == ["python-accepted"]
 
 
+@pytest.mark.parametrize("nested", [True, False], ids=["gzip-gzip", "gzip"])
+def test_verify_stream_starting_with_gzip_magic_takes_the_python_path(
+    metadata, tmp_path, monkeypatch, capsys, trace, nested
+):
+    """Review of Tools#293, F8: ``verify -`` decompresses standard input once
+    (``open_input``) and hands the engine the result, which the engine
+    sniffed again: a gzip member inside a gzip input was decompressed twice
+    and verified, where the Python path reads the inner member as data and
+    finds no header. A decompressed stream that starts with the gzip magic
+    now takes the Python path, traced ``gzip-magic``. A gzip file by path
+    (the engine reads it, decompressing once, as the Python path does) and
+    a single gzip on standard input stay on the engine."""
+    data = gzip.compress(build(metadata))
+    if nested:
+        data = gzip.compress(data)
+    before = _header_files(tmp_path, monkeypatch, data)
+    (code, out, err), _ = both(
+        monkeypatch, capsys, "verify", "--type", "fasta", "-", before=before
+    )
+    if nested:
+        assert code == 1 and "No ;~ FHR metadata header found" in err, err
+        assert fallbacks(trace) == [("verify", "gzip-magic")]  # the rust run only
+    else:
+        assert code in (0, None) and "Checksum verified." in out, (out, err)
+        assert events(trace) == []
+    (path_code, _, path_err), _ = both(
+        monkeypatch, capsys, "verify", "--type", "fasta", "t.fhr.fa"
+    )
+    assert (path_code, path_err) == (code, err)
+    assert divergences(trace) == []
+    assert fallbacks(trace) == ([("verify", "gzip-magic")] if nested else [])
+
+
+def test_verify_stdin_decoded_to_the_magic_but_not_gzip(
+    metadata, tmp_path, monkeypatch, capsys, trace
+):
+    """Review of #36: a decompressed ``verify -`` stream that starts with
+    ``1f 8b`` but is not gzip (a junk first line) is the Python reader's to
+    read as data, as by path; engine mode gives the same result, traced
+    ``gzip-magic``."""
+    data = gzip.compress(b"\x1f\x8b\n" + build(metadata))
+    before = _header_files(tmp_path, monkeypatch, data)
+    (code, out, err), _ = both(
+        monkeypatch, capsys, "verify", "--type", "fasta", "-", before=before
+    )
+    (path_code, path_out, path_err), _ = both(
+        monkeypatch, capsys, "verify", "--type", "fasta", "t.fhr.fa"
+    )
+    assert (path_code, path_out, path_err) == (code, out, err)
+    assert divergences(trace) == []
+    assert ("verify", "gzip-magic") in fallbacks(trace)
+
+
+@pytest.mark.parametrize("inner", ["gzip", "magic-line", "none"])
+def test_validate_stdin_decoded_to_the_magic_takes_the_python_path(
+    metadata, tmp_path, monkeypatch, capsys, trace, inner
+):
+    """Review of #36: ``validate -`` decompresses standard input once and
+    hands the read hook the result. A result starting with the gzip magic
+    (a gzip member, or a junk ``1f 8b`` line) is read by the Python reader in
+    both modes, traced ``gzip-magic``; a single gzip stays on the engine."""
+    data = build(metadata)
+    if inner == "gzip":
+        data = gzip.compress(data)
+    elif inner == "magic-line":
+        data = b"\x1f\x8b\n" + data
+    before = _header_files(tmp_path, monkeypatch, gzip.compress(data))
+    (code, out, err), _ = both(
+        monkeypatch, capsys, "validate", "--from", "fasta", "-", before=before
+    )
+    if inner == "gzip":
+        assert code not in (0, None), (out, err)
+    else:
+        assert code in (0, None) and "metadata is valid." in out, (out, err)
+    assert divergences(trace) == []
+    expected = [] if inner == "none" else [("input-header", "gzip-magic")]
+    assert fallbacks(trace) == expected
+
+
+@pytest.mark.parametrize("inner", ["magic-line", "none"])
+def test_convert_header_block_decoded_to_the_magic(
+    metadata, tmp_path, monkeypatch, capsys, trace, inner
+):
+    """Review of #36: ``convert`` hands the engine a FASTA file's header
+    block decompressed once (``_convert_input``). A block starting with the
+    gzip magic (here a junk ``1f 8b`` line, which the Python reader skips)
+    was decompressed again by the engine and failed ("Invalid gzip input");
+    it now takes the Python writer, traced ``gzip-magic``. A plain gzip
+    file stays on the engine."""
+    data = build(metadata)
+    if inner == "magic-line":
+        data = b"\x1f\x8b\n" + data
+    before = _header_files(tmp_path, monkeypatch, gzip.compress(data))
+    (code, out, err), _ = both(
+        monkeypatch,
+        capsys,
+        "convert",
+        "--from",
+        "fasta",
+        "--to",
+        "json",
+        "t.fhr.fa",
+        "-",
+        before=before,
+    )
+    assert code in (0, None) and json.loads(out)["schemaVersion"], (out, err)
+    assert divergences(trace) == []
+    if inner == "none":
+        assert fallbacks(trace) == []
+    else:
+        assert fallbacks(trace) == [
+            ("input-header", "gzip-magic"),
+            ("convert", "gzip-magic"),
+        ]
+
+
 @unless_root
 def test_verify_unreadable_file_keeps_the_python_message(
     metadata, tmp_path, monkeypatch, capsys, trace
