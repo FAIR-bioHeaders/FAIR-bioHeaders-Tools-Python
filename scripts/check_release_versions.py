@@ -5,28 +5,38 @@
 import argparse
 import ast
 import datetime
+import io
 import json
 import re
 import sys
+import tokenize
 import tomllib
 from pathlib import Path
 
+# A CHANGELOG release heading: "## X.Y.Z (date)" or "## X.Y.Z — date".
+HEADING = r"^## ([0-9]+\.[0-9]+\.[0-9]+)(?![0-9.])"
+ALLOW = re.compile(r"#\s*release-version:\s*allow\s*$")
+
 
 def check(root: Path, tag: str | None = None) -> list[str]:
-    project = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["poetry"]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
+        "tool"
+    ]["poetry"]
     version = project["version"]
     problems = []
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         problems.append("package version must be a stable X.Y.Z release")
     if tag is not None and tag != "v" + version:
         problems.append(f"tag {tag!r} does not match package {version!r}")
-    compat = tomllib.loads((root / "compat/fhr/pyproject.toml").read_text())["project"]
+    compat = tomllib.loads(
+        (root / "compat/fhr/pyproject.toml").read_text(encoding="utf-8")
+    )["project"]
     if (compat["version"], compat["dependencies"]) != (
         version,
         [f"fair-bioheaders=={version}"],
     ):
         problems.append("compat/fhr version and sole exact dependency must match")
-    tree = ast.parse((root / "bioheaders/__init__.py").read_text())
+    tree = ast.parse((root / "bioheaders/__init__.py").read_text(encoding="utf-8"))
     code_versions = [
         ast.literal_eval(node.value)
         for node in tree.body
@@ -42,11 +52,13 @@ def check(root: Path, tag: str | None = None) -> list[str]:
     # in FAIR-bioHeaders-Tools (decision 29, FAIR-bioHeaders-Tools#206), which
     # bumps it in a follow-up PR after each release.
     plugin = json.loads(
-        (root / "plugins/fair-bioheaders/.claude-plugin/plugin.json").read_text()
+        (root / "plugins/fair-bioheaders/.claude-plugin/plugin.json").read_text(
+            encoding="utf-8"
+        )
     )
     if plugin["version"] != version:
         problems.append("plugin version must match package")
-    citation = (root / "CITATION.cff").read_text()
+    citation = (root / "CITATION.cff").read_text(encoding="utf-8")
     versions = re.findall(r"^version: *['\"]?([^'\"\s]+)", citation, re.M)
     if versions != [version]:
         problems.append("CITATION.cff version must match package")
@@ -61,7 +73,9 @@ def check(root: Path, tag: str | None = None) -> list[str]:
         except ValueError:
             problems.append("CITATION.cff release date is not a calendar date")
     readme = re.search(
-        r"^\*\*([0-9]+\.[0-9]+\.[0-9]+)\*\*", (root / "README.md").read_text(), re.M
+        r"^\*\*([0-9]+\.[0-9]+\.[0-9]+)\*\*",
+        (root / "README.md").read_text(encoding="utf-8"),
+        re.M,
     )
     if not readme or readme.group(1) != version:
         problems.append("README current version must match package")
@@ -75,9 +89,10 @@ def check(root: Path, tag: str | None = None) -> list[str]:
             "docs/CAPABILITY-MATRIX.md toolkit version must match package "
             "(regenerate with scripts/render_capability_matrix.py)"
         )
-    if not re.search(
-        r"^## " + re.escape(version) + r" \(", (root / "CHANGELOG.md").read_text(), re.M
-    ):
+    headings = re.findall(
+        HEADING, (root / "CHANGELOG.md").read_text(encoding="utf-8"), re.M
+    )
+    if version not in headings:
         problems.append("CHANGELOG requires the release version heading")
     problems.extend(hardcoded_versions(root, version))
     return problems
@@ -88,13 +103,12 @@ def hardcoded_versions(root: Path, version: str) -> list[str]:
 
     Tests and checkers must read the version from the installed package, so a
     release bump never has to find them (Tools-Python v0.14.1 missed three).
-    A line that must name one of these versions (for example a fixture for an
-    old release) can carry the comment ``# release-version: allow``.
+    A string that must name one of these versions (for example a fixture for an
+    old release) is exempt when a ``# release-version: allow`` comment ends any
+    line the string spans; the comment exempts every string on those lines.
     """
     headings = re.findall(
-        r"^## ([0-9]+\.[0-9]+\.[0-9]+)(?![0-9.])",
-        (root / "CHANGELOG.md").read_text(encoding="utf-8"),
-        re.M,
+        HEADING, (root / "CHANGELOG.md").read_text(encoding="utf-8"), re.M
     )
     pinned = {version}
     if version in headings and headings.index(version) + 1 < len(headings):
@@ -109,13 +123,15 @@ def hardcoded_versions(root: Path, version: str) -> list[str]:
             except (SyntaxError, ValueError) as error:
                 problems.append(f"{name}: cannot parse ({error})")
                 continue
-            lines = source.splitlines()
+            allowed = allowed_lines(source)
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Constant)
                     and isinstance(node.value, str)
                     and node.value in pinned
-                    and b"# release-version: allow" not in lines[node.lineno - 1]
+                    and not allowed.intersection(
+                        range(node.lineno, (node.end_lineno or node.lineno) + 1)
+                    )
                 ):
                     problems.append(
                         f"{name}:{node.lineno} hardcodes release version "
@@ -123,6 +139,16 @@ def hardcoded_versions(root: Path, version: str) -> list[str]:
                         "(or mark the line '# release-version: allow')"
                     )
     return problems
+
+
+def allowed_lines(source: bytes) -> set[int]:
+    """Line numbers ending in a real ``# release-version: allow`` comment."""
+    tokens = tokenize.tokenize(io.BytesIO(source).readline)
+    return {
+        token.start[0]
+        for token in tokens
+        if token.type == tokenize.COMMENT and ALLOW.search(token.string)
+    }
 
 
 def main() -> int:
