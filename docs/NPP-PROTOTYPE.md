@@ -21,7 +21,7 @@ Layers are decided independently and reported separately:
 
 | layer | source of truth | outcomes |
 | --- | --- | --- |
-| `schema` | version-aware bundled selection; contracts outside the bundle raise `UnsupportedSchemaVersion` | `valid` / `invalid` / `refused-unsupported-schema` |
+| `schema` | version-aware bundled selection; contracts outside the bundle raise `UnsupportedSchemaVersion` | `valid` / `invalid` / `refused-unsupported-schema` / `limit-outcome` (an integer literal over the toolkit's 100,000-digit R13 limit: neither valid nor invalid; overall `fail`, exit 4) |
 | `integrity` | header SHA-512/256 vs recomputed over the exact bytes | `pass` / `fail` / `absent` |
 | `parent_links` | in-process link classification cross-checked with `verify-links` exit codes (0/1/2/3); messages are data, never verdicts | `pass` / `pass-with-unchecked` / `mismatch` / `mismatch-or-unchecked` / `input-error` / `usage-error` / `classifier-disagreement` / `launch-error` / `verifier-timeout` / `not-classifiable` (incl. `candidate-error` rows) / `error-exit-N` / `not-run` |
 | `not_run` | biology, live services, JATS projection | always explicit; absence never reads as success |
@@ -55,7 +55,8 @@ environment (no clocks or network).
 `pass-unchecked-parents` (no candidates supplied), and `pass-with-unchecked-links`
 (tolerated recorded links remain unchecked under `--no-require-all`). The
 corresponding parent layer is `not-run` or `pass-with-unchecked`, respectively;
-neither means every parent matched. `fail` exits 1; input failures before a
+neither means every parent matched. `fail` exits 1, or 4 when the schema layer
+is `limit-outcome` (R13); input failures before a
 report can be built also exit 1. CLI usage errors exit 2. Unknown overall outcome
 values never receive exit 0. `error-exit-N` records an unexpected verifier code
 (including a negative signal return); `launch-error` records no exit code.

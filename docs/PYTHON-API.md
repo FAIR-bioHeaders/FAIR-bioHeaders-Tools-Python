@@ -43,6 +43,18 @@ invalid input from unavailable prerequisites. Do not catch every exception and
 turn it into a valid/not-run result. The CLI normalizes expected errors to a
 nonzero exit status; direct API callers own their exception handling.
 
+`bioheaders.IntegerLimitError`, a `ValueError` subclass, is FORMAT.md R13's limit
+outcome: an integer literal longer than `bioheaders.MAX_INTEGER_DIGITS` (100,000)
+digits, or literals of more than 600 digits totalling over 1,000,000 digits in one
+document (`total` is then true). The record is neither valid nor invalid; catch it before `ValueError` to
+tell it apart (`location`, `digits` and `limit` name the value and the limit). The
+CLI exits with status 4 for it. Shorter integers are exact at any length and need
+no `sys.set_int_max_str_digits` call; the toolkit never changes that setting.
+Values read this way are `bioheaders.ExactInt`, an `int` whose `str`, `repr` and
+decimal `format` are exact and match `int.__format__` (the `n` presentation
+does not apply the locale's digit grouping; it prints as `d`); printf-style `"%d" % value` is Python's own conversion
+and still applies the process's limit.
+
 Online assessment is opt-in; JSON-LD contexts and contract selection are offline.
 Passing metadata validation does not establish checksum validity, parent identity,
 biological derivation or native model validity. Preserve original file bytes and

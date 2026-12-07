@@ -14,13 +14,12 @@ The summaries count statuses per indicator. There is no per-file total.
 """
 
 import fnmatch
-import json
 import os
 import posixpath
 import urllib.parse
 from concurrent.futures import ProcessPoolExecutor
 
-from .. import __version__, selection
+from .. import __version__, _integers, selection
 from .render import escape_markdown
 
 STATUSES = (
@@ -298,7 +297,7 @@ def run(
     _write(
         write_output,
         os.path.join(output_dir, "summary.json"),
-        json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        _integers.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
     )
     _write(write_output, os.path.join(output_dir, "summary.tsv"), to_tsv(summary))
     _write(

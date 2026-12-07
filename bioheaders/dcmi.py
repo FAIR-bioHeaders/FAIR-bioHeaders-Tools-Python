@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-from . import schema_validator
+from . import _integers, schema_validator
 from .jsonld import STRICT_DOI, link_problem
 
 PROFILE = "0.1.0-draft.1"
@@ -66,12 +66,15 @@ def _load(raw: bytes) -> Any:
             raise ValueError(f"non-finite JSON number: {value}")
         return result
 
-    return json.loads(
-        raw.decode("utf-8-sig"),
-        object_pairs_hook=unique,
-        parse_constant=constant,
-        parse_float=finite,
-    )
+    with _integers.budget():
+        data = json.loads(
+            raw.decode("utf-8-sig"),
+            object_pairs_hook=unique,
+            parse_constant=constant,
+            parse_float=finite,
+            parse_int=_integers.json_int,  # exact at any length (R13)
+        )
+    return _integers.settle(data)
 
 
 def _pointer(parts) -> str:

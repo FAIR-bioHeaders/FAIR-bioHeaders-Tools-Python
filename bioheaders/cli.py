@@ -28,9 +28,11 @@ from . import (
     GFF3_VERSION,
     HEADER,
     MAX_METADATA_BYTES,
+    IntegerLimitError,
     NonFiniteValueError,
     __version__,
     _engine,
+    _integers,
     cross_check,
     extensions,
     fhgm,
@@ -858,9 +860,18 @@ def run(action):
         return _run(action)
 
 
+#: The exit status of an R13 limit outcome (FORMAT.md R13): an integer literal
+#: over ``MAX_INTEGER_DIGITS`` digits. The record is neither valid nor invalid,
+#: so this differs from 1, the status of an invalid record.
+LIMIT_EXIT = 4
+
+
 def _run(action):
     try:
         return action() or 0
+    except IntegerLimitError as error:
+        print(error, file=sys.stderr)
+        return LIMIT_EXIT
     except ValidationError as error:
         print(
             f"{_label(error)}: schema validation failed at {error.json_path}: "
@@ -1985,6 +1996,8 @@ def _parent(path):
     try:
         data._input_header_lines(scan.header, scan.prefix)
         computed = scan.checksum()
+    except IntegerLimitError:
+        raise  # R13's limit outcome: exit status 4, not "not checked"
     except ValueError as error:
         return None, None, str(error), None
     schema = data.__dict__.get("schema")
@@ -2081,8 +2094,9 @@ def _verify_links_engine(args, kind):
     reader raises on (``python-raises``) or an engine limit refuses
     (``engine-limit``), a parent whose reason is the engine's text
     rather than the Python reader's (``inexact-message``), a target holding
-    an integer over Python's limit, or an interpreter whose integer limit
-    is not the default the engine reads parents by (``integer-limit``), and
+    an integer over the toolkit's R13 limit, or a parent the engine read by
+    Python's default integer limit, which the Python reader does not apply
+    (``integer-limit``), and
     an engine without ``ParentRow.reference`` (``missing-feature``).
 
     A target the engine rejects only for scalars the Python reader reads
@@ -2092,8 +2106,6 @@ def _verify_links_engine(args, kind):
     reason = _links_engine_guard(args)
     if reason is None and not _engine.has_feature("parent_reference"):
         reason = "missing-feature"
-    if reason is None and not _engine.int_limit_modelled():
-        reason = "integer-limit"
     if reason is not None:
         _engine.trace_fallback("verify-links", reason)
         return None
@@ -2133,6 +2145,7 @@ def _verify_links_engine(args, kind):
         parents[index] = parent
     data = fhr()
     data.__dict__.update(report.target.metadata or {})
+    _integers.settle(data.__dict__)  # exact integers print exactly (R13)
     note_header_type(data.header_type())
     _warn_schema(data)
     warnings = [
@@ -2151,11 +2164,19 @@ def _engine_parent(path, reference):
     be the Python reader's (``inexact-message``: an inexact ``unread``
     reason, or an inexact ``raised`` view, which Python may read)."""
     if reference.status == "read":
+        if _engine.python_int_limit(reference.metadata):
+            # Over the toolkit's R13 integer limit: the Python reader's
+            # limit outcome, which the engine does not model.
+            return None, "integer-limit"
         metadata = dict(reference.metadata)
         return (path, reference.checksum, reference.header_type, None, metadata), None
     if reference.status == "unread":
         if not reference.exact:
             return None, "inexact-message"
+        if _engine.stale_int_limit(reference.reason):
+            # The engine read an integer by Python's default limit; the
+            # Python reader reads it exactly (R13).
+            return None, "integer-limit"
         return (path, None, None, reference.reason, None), None
     if reference.status == "limit":
         return None, "engine-limit"
@@ -2415,7 +2436,9 @@ score. No network access is made unless --online is given; then only the
 identifiers and URLs in the header are resolved (through doi.org,
 identifiers.org or the URL itself), never file contents. Exit codes:
 0 assessed (any statuses), 1 an input could not be read, 2 usage error,
-3 --fail-on-mismatch and a recorded link did not match the related file.
+3 --fail-on-mismatch and a recorded link did not match the related file. A
+header holding an integer literal over the toolkit's 100,000-digit limit (an
+R13 limit outcome) is assessed with its conformance not assessed.
 
 Indicator identifiers and titles from: FAIR Data Maturity Model Working Group
 (2020). FAIR Data Maturity Model. Specification and Guidelines. Research Data
@@ -2937,7 +2960,6 @@ def _npp_html_preview(args, report):
 
 def _npp(args):
     """Layered verification report for the adopted NPP slice (prototype)."""
-    import json
 
     from . import npp_report
 
@@ -2994,7 +3016,7 @@ def _npp(args):
     if args.text:
         print(npp_report.render_text(report))
     else:
-        print(json.dumps(report, indent=1, sort_keys=True))
+        print(_integers.dumps(report, indent=1, sort_keys=True))
     return npp_report.outcome_exit_code(report)
 
 
@@ -3049,7 +3071,9 @@ SUBCOMMANDS = (
         "derivedFrom against candidate files by their FAIR-bioHeaders checksums; "
         "nothing is written. Exit codes: 0 no recorded parent failed to match, 1 "
         "an input could not be read or validated, 2 usage error, 3 a recorded "
-        "parent did not match (or, with --require-all, could not be checked).",
+        "parent did not match (or, with --require-all, could not be checked), 4 "
+        "the input or a parent holds an integer literal over the toolkit's "
+        "100,000-digit limit (an R13 limit outcome, neither valid nor invalid).",
         _links_arguments,
         _verify_links,
         sequence="input",
@@ -3104,7 +3128,8 @@ SUBCOMMANDS = (
         "and the accepted mapping slice recorded as provenance. Exit codes: 0 all "
         "executed layers pass (recorded parents may be unchecked without "
         "--require-all candidates), 1 a layer failed or the input could not be "
-        "read, 2 usage error. Prototype (FAIR-bioHeaders-Tools#169 PR-A): no JATS "
+        "read, 2 usage error, 4 the header holds an integer literal over the "
+        "100,000-digit R13 limit (schema layer limit-outcome). Prototype (FAIR-bioHeaders-Tools#169 PR-A): no JATS "
         "projection, no registration, no biological certification; production "
         "Janeway compatibility is an open gate (specification #249, Q3b).",
         _npp_arguments,

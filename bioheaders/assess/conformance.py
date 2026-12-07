@@ -21,7 +21,7 @@ from importlib.resources import files
 import yaml
 from jsonschema.exceptions import ValidationError
 
-from .. import fhr, selection, validation_message
+from .. import IntegerLimitError, fhr, selection, validation_message
 from .model import ConformanceResult
 
 FHT_URL = (
@@ -78,6 +78,17 @@ def _version_text(value):
     return str(value)
 
 
+def _limit(error, header_type, cited, version_text, used):
+    """An integer over the toolkit's limit (``error``): the R13 limit outcome,
+    which is neither valid nor invalid, so the record is not assessed. The
+    report contract's reasons have no limit outcome; ``input-unreadable`` is
+    the nearest: this implementation could not read the record."""
+    del error
+    return ConformanceResult(
+        header_type, cited, version_text, used, "not_assessed", "input-unreadable"
+    )
+
+
 def check(lines, prefix):
     """Return (ConformanceResult, metadata or None) for FAIR-bioHeaders lines.
 
@@ -87,6 +98,9 @@ def check(lines, prefix):
     data = fhr()
     try:
         data._input_header_lines(lines, prefix)
+    except IntegerLimitError as error:
+        # FORMAT.md R13 limit outcome: neither valid nor invalid.
+        return _limit(error, None, None, None, None), None
     except (ValueError, TypeError, yaml.YAMLError) as error:
         reason = " ".join(str(error).split())
         return (
@@ -127,6 +141,8 @@ def check(lines, prefix):
         return result, metadata
     try:
         data.fhr_validate()
+    except IntegerLimitError as error:
+        return _limit(error, header_type, cited, version_text, used), None
     except ValidationError as error:
         reason = f"schema validation failed at {error.json_path}: {validation_message(error)}"
         result = ConformanceResult(

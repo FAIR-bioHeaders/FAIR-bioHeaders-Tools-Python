@@ -127,8 +127,10 @@ Since ABI 0.5, two more paths run through the engine.
   - engine limits;
   - a reason that is the engine's text, or a parent the engine cannot read
     that the Python reader may (`inexact-message`);
-  - a target holding an integer over Python's limit, or an interpreter whose
-    limit is not the default 4300 that parents are read by (`integer-limit`);
+  - a target or parent holding an integer over the toolkit's R13 limit
+    (`MAX_INTEGER_DIGITS`), or a parent the engine read by Python's default
+    4300-digit limit, which the toolkit's reader does not apply
+    (`integer-limit`, `_engine.stale_int_limit`);
   - a target the engine rejects only for scalars the Python reader reads
     otherwise (`python-number`, `surrogate`): the Python target checks have
     then decided, and the run goes on from their result, read and warned
@@ -150,17 +152,28 @@ Since ABI 0.5, two more paths run through the engine.
   - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
     whitespace, K3's Unicode version, or a header number Python reads otherwise,
     `python-number`);
-  - an interpreter whose integer limit is not the default 4300 (`integer-limit`;
-    `gff3.header_report` too);
+  - an integer over Python's default 4300-digit limit: the engine marks it
+    `python-number`, a `divergence`, and the Python path, exact at any length,
+    decides. `gff3.header_report` falls back (`integer-limit`) when the
+    engine's failed `yaml` layer is exactly Python's 4300-digit message, as for `verify-links`
+    parents;
   - an engine without `fhgm_bundle` (`missing-feature`).
 
   Every input is held in memory, as on the Python path.
 
-  The engine keeps integers of any length exactly; the Python reader does not
-  (`sys.get_int_max_str_digits()`, read when each command runs). `verify`,
-  `verify-links` and the read hooks behind `validate`, `convert`, `combine`
-  and the API run the Python path (`integer-limit`) for a record holding
-  one. When the engine rejects a record the Python reader accepts only for
+  Both paths keep integers of any length exactly (R13): the Python reader
+  and writers go through `bioheaders._integers` (`ExactInt`, `dumps`), not
+  `sys.set_int_max_str_digits`, so the process's limit is never changed, and
+  the engine's metadata is installed as `ExactInt`. Over
+  `MAX_INTEGER_DIGITS` (100,000) digits, or `MAX_INTEGER_DIGITS_TOTAL`
+  (1,000,000) digits of long literals in one document
+  (`_integers.exceeds_limits`), the Python reader reports the R13
+  limit outcome (`IntegerLimitError`, CLI exit status 4); `verify`,
+  `verify-links`, `validate` and the read hooks behind `validate`, `convert`,
+  `combine` and the API run the Python path (`integer-limit`) for a record
+  holding such an integer. `validate` of a record that is not JSON data (a
+  NaN or infinity built in Python) runs the Python checks, traced
+  `not-json`. When the engine rejects a record the Python reader accepts only for
   how it reads scalars, the Python verdict stands: `python-number` (the
   engine passes the record as Python reads it, or cannot read an exponent
   beyond 64 bits) and `surrogate` (a quoted surrogate escape, which no

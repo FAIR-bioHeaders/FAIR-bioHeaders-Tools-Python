@@ -13,6 +13,8 @@ from functools import lru_cache
 from html import escape as _escape
 from html.parser import HTMLParser
 
+from . import _integers
+
 
 def escape(value, quote=True):
     """Preserve emitted text through HTML preprocessing, or refuse its loss."""
@@ -357,7 +359,9 @@ def _parse_typed(raw, datatype):
     if datatype == "string":
         return raw
     try:
-        value = json.loads(raw)
+        value = _integers.loads(raw)  # integers exact at any length (R13)
+    except _integers.IntegerLimitError:
+        raise
     except ValueError as error:
         raise MicrodataError(f"{datatype} value is not JSON: {raw!r}") from error
     if datatype == "integer":
@@ -570,7 +574,7 @@ def _write_property(name, value):
     elif isinstance(value, bool):
         datatype, text = "boolean", json.dumps(value)
     elif isinstance(value, int):
-        datatype, text = "integer", json.dumps(value)
+        datatype, text = "integer", _integers.text(value)
     elif isinstance(value, float):
         datatype, text = "number", json.dumps(value)
     else:
