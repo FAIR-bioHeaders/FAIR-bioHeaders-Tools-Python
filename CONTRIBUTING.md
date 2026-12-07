@@ -51,10 +51,14 @@ which is built from `compat/fhr` with `python -m build compat/fhr` and only
 requires `fair-bioheaders==X.Y.Z` and declares the `fhr-*` commands.
 
 1. In one PR, set the version in `pyproject.toml`, `bioheaders/__init__.py`,
-   `tests/fhr_test.py`, `tests/bioheaders_test.py`, `compat/fhr/pyproject.toml`
-   (both `version` and the `fair-bioheaders==X.Y.Z` requirement), README and
-   `CITATION.cff` (with `date-released`), and turn the CHANGELOG `Unreleased`
-   heading into `## X.Y.Z — YYYY-MM-DD`.
+   `compat/fhr/pyproject.toml` (both `version` and the `fair-bioheaders==X.Y.Z`
+   requirement), the plugin's `plugin.json`, README and `CITATION.cff` (with
+   `date-released`), turn the CHANGELOG `Unreleased` heading into
+   `## X.Y.Z — YYYY-MM-DD`, and regenerate `docs/CAPABILITY-MATRIX.md` with
+   `FHR_SPECIFICATION=/path/to/specification-at-tag python
+   scripts/render_capability_matrix.py` against the installed new version.
+   Tests and scripts read the version from the installed package; never
+   hardcode it there (the guard below refuses it).
 2. Before tagging, run `python3.13 scripts/check_release_versions.py --tag vX.Y.Z`
    on the exact release commit; PR CI runs the same guard. Build and smoke-test
    all four distributions privately. A failed publication tag is not a release:
