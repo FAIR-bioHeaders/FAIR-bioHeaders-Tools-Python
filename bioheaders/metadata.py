@@ -25,6 +25,7 @@ from . import (
     MAX_HEADER_BYTES,
     MAX_HEADER_LINES,
     SCHEMA,
+    _integers,
     fhr,
     link_scheme_warnings,
     schema_validator,
@@ -316,6 +317,17 @@ _JSON_MEMBERS = {
 MAX_JSON_BYTES = MAX_HEADER_BYTES  # 1 MiB, the metadata limit readers may enforce
 
 
+def _metadata_int(text):
+    value = _integers.parse(text)
+    if not isinstance(value, int):
+        # No option takes so long a number (--stat takes 30 characters).
+        raise MetadataError(
+            f"a number of {value.digits} digits is longer than the integer limit "
+            f"of {_integers.MAX_INTEGER_DIGITS} digits"
+        )
+    return value
+
+
 def _json_type(value):
     if value is None:
         return "null"
@@ -378,7 +390,7 @@ def _json_entry(kind, item, place):
     if kind in ("stats", "pairs"):
         key = _json_text(item["key"], f"{place}.key")
         value = item["value"]
-        if kind == "stats" and type(value) in (int, float):
+        if kind == "stats" and type(value) in (int, float, _integers.ExactInt):
             # A vitalStats number; its decimal text is checked as --stat checks it.
             value = str(value)
         return f"{key}={_json_text(value, f'{place}.value')}"
@@ -430,7 +442,12 @@ def options_from_json(content, source="--json"):
         ) from None
     try:
         document = json.loads(
-            text, object_pairs_hook=_unique_object, parse_constant=_refuse_constant
+            text,
+            object_pairs_hook=_unique_object,
+            parse_constant=_refuse_constant,
+            # Exact at any length, so a long number gets the option checks'
+            # own message.
+            parse_int=_metadata_int,
         )
     except MetadataError as error:
         raise MetadataError(f"{source}: {error}") from None

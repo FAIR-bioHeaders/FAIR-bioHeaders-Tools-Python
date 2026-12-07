@@ -51,10 +51,16 @@ FHGFF3_SCHEMA = json.loads(
 SCHEMAS = {"FHR": SCHEMA, "FHP": FHP_SCHEMA, "FHGFF3": FHGFF3_SCHEMA}
 
 from . import _engine  # noqa: E402  (opt-in Rust backend, Project 14)
+from . import _integers  # noqa: E402
 from . import extensions  # noqa: E402
 from . import schema_validator  # noqa: E402
 from . import selection  # noqa: E402  (needs the copies above for its cache)
 from ._engine import engine, set_engine  # noqa: E402,F401
+from ._integers import (  # noqa: E402,F401
+    MAX_INTEGER_DIGITS,
+    ExactInt,
+    IntegerLimitError,
+)
 from .selection import UnsupportedSchemaVersion  # noqa: E402,F401
 
 for _kind, _name in selection.BUNDLED["current"]["files"].items():
@@ -578,12 +584,27 @@ class _Loader(yaml.SafeLoader):
                 keys.add(key)
         return super().construct_mapping(node, deep=deep)
 
+    def construct_yaml_int(self, node):
+        # Exact at any length (R13), without the process's int/str limit.
+        value = self.construct_scalar(node)
+        if value.lstrip("+-").isdigit():
+            return _integers.parse(value)
+        return super().construct_yaml_int(node)
+
+
+_Loader.add_constructor("tag:yaml.org,2002:int", _Loader.construct_yaml_int)
+
 
 def load_yaml(text):
+    """Load R12 YAML metadata. Integers are exact at any length (R13); one over
+    ``MAX_INTEGER_DIGITS`` digits raises :class:`IntegerLimitError`."""
     try:
-        return yaml.load(text, Loader=_Loader)
+        data = yaml.load(text, Loader=_Loader)
     except RecursionError:
         raise ValueError("metadata is nested too deeply") from None
+    return _integers.settle(
+        data, header_type(data) if isinstance(data, dict) else "FHR"
+    )
 
 
 class _Dumper(yaml.SafeDumper):
@@ -606,8 +627,14 @@ class _Dumper(yaml.SafeDumper):
             return self.represent_scalar("tag:yaml.org,2002:str", data, style='"')
         return super().represent_str(data)
 
+    def represent_int(self, data):
+        # Exact at any length (R13), without the process's int/str limit.
+        return self.represent_scalar("tag:yaml.org,2002:int", _integers.text(data))
+
 
 _Dumper.add_representer(str, _Dumper.represent_str)
+_Dumper.add_representer(int, _Dumper.represent_int)
+_Dumper.add_representer(_integers.ExactInt, _Dumper.represent_int)
 
 
 class _FastaDumper(_Dumper):
@@ -1190,7 +1217,7 @@ class _MetadataHTML(HTMLParser):
         elif kind == "object" or "itemscope" in attrs or node["values"]:
             value = self._object(node["values"])
         elif kind in _JSON_TYPES:
-            value = json.loads(text)
+            value = _integers.loads(text, " ".join(_tokens(attrs.get("itemprop"))))
             if not _JSON_TYPES[kind](value):
                 raise ValueError(f"Microdata value {text!r} is not a JSON {kind}")
         else:
@@ -1231,7 +1258,7 @@ def _html_value(key, value):
         kind = "integer"
     elif isinstance(value, float):
         kind = "number"
-    content = value if isinstance(value, str) else json.dumps(value)
+    content = value if isinstance(value, str) else _integers.dumps(value)
     return f'<span itemprop="{prop}" data-fhr-type="{kind}">{escape(content)}</span>'
 
 
@@ -1246,7 +1273,8 @@ class fhr:
             raise ValueError("FHR metadata must be an object with string keys")
         normalized = _json_value(data)
         check_finite(normalized)
-        json.dumps(normalized, allow_nan=False)
+        _integers.settle(normalized, header_type(normalized))
+        _integers.dumps(normalized, allow_nan=False)
         self.__dict__.clear()
         self.__dict__.update(deepcopy(normalized))
 
@@ -1273,10 +1301,10 @@ class fhr:
         self._input_json_python(stream)
 
     def _input_json_python(self, stream):
-        self._input(json.loads(_text(stream), object_pairs_hook=_unique_object))
+        self._input(_integers.loads(_text(stream), object_pairs_hook=_unique_object))
 
     def output_json(self):
-        return json.dumps(self.__dict__, ensure_ascii=False, indent=2) + "\n"
+        return _integers.dumps(self.__dict__, ensure_ascii=False, indent=2) + "\n"
 
     def input_jsonld(self, stream, ignore_unknown_terms=False, warn=None):
         """Read FHR JSON-LD (FAIR-bioHeaders-Specification docs/JSONLD.md).
@@ -1287,7 +1315,7 @@ class fhr:
         """
         from . import jsonld
 
-        document = json.loads(_text(stream), object_pairs_hook=_unique_object)
+        document = _integers.loads(_text(stream), object_pairs_hook=_unique_object)
         if jsonld.fhp_is_document(document) or jsonld.fhp_looks_like_record(document):
             record = jsonld.fhp_canonical_record(document, warn=warn)
         else:
@@ -1337,7 +1365,7 @@ class fhr:
         if profile != "canonical":
             raise ValueError(f"Unknown JSON-LD profile: {profile}")
         document = jsonld.to_jsonld(self.__dict__, export=export)
-        return json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+        return _integers.dumps(document, ensure_ascii=False, indent=2) + "\n"
 
     def _input_header(self, stream, prefix, gff3=False):
         if _engine.active():
@@ -1482,7 +1510,7 @@ class fhr:
             if definition.get("type") in {"number", "integer"} and isinstance(
                 data[key], str
             ):
-                data[key] = json.loads(data[key])
+                data[key] = _integers.loads(data[key], key)
         if isinstance(data.get("assemblySoftware"), dict):
             data["assemblySoftware"] = [data["assemblySoftware"]]
         if isinstance(data.get("assemblySoftware"), list):
@@ -1499,7 +1527,9 @@ class fhr:
                     .get("type")
                 )
                 if kind in {"number", "integer"} and isinstance(value, str):
-                    data["vitalStats"][key] = json.loads(value)
+                    data["vitalStats"][key] = _integers.loads(
+                        value, f"vitalStats.{key}"
+                    )
         self._input(data)
 
     def output_microdata(self):
@@ -1538,7 +1568,8 @@ class fhr:
 
     def _fhr_validate_python(self):
         check_finite(self.__dict__)
-        json.dumps(self.__dict__, allow_nan=False)
+        _integers.settle(self.__dict__, self.header_type())
+        _integers.dumps(self.__dict__, allow_nan=False)
         selected = schema_for(self.__dict__)
         schema_validator.validator(selected).validate(self.__dict__)
         schema_validator.check_checksums(self.__dict__, selected)

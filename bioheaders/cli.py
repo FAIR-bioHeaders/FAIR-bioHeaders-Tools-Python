@@ -28,9 +28,11 @@ from . import (
     GFF3_VERSION,
     HEADER,
     MAX_METADATA_BYTES,
+    IntegerLimitError,
     NonFiniteValueError,
     __version__,
     _engine,
+    _integers,
     cross_check,
     extensions,
     fhgm,
@@ -858,9 +860,18 @@ def run(action):
         return _run(action)
 
 
+#: The exit status of an R13 limit outcome (FORMAT.md R13): an integer literal
+#: over ``MAX_INTEGER_DIGITS`` digits. The record is neither valid nor invalid,
+#: so this differs from 1, the status of an invalid record.
+LIMIT_EXIT = 4
+
+
 def _run(action):
     try:
         return action() or 0
+    except IntegerLimitError as error:
+        print(error, file=sys.stderr)
+        return LIMIT_EXIT
     except ValidationError as error:
         print(
             f"{_label(error)}: schema validation failed at {error.json_path}: "
@@ -2081,8 +2092,9 @@ def _verify_links_engine(args, kind):
     reader raises on (``python-raises``) or an engine limit refuses
     (``engine-limit``), a parent whose reason is the engine's text
     rather than the Python reader's (``inexact-message``), a target holding
-    an integer over Python's limit, or an interpreter whose integer limit
-    is not the default the engine reads parents by (``integer-limit``), and
+    an integer over the toolkit's R13 limit, or a parent the engine read by
+    Python's default integer limit, which the Python reader does not apply
+    (``integer-limit``), and
     an engine without ``ParentRow.reference`` (``missing-feature``).
 
     A target the engine rejects only for scalars the Python reader reads
@@ -2092,8 +2104,6 @@ def _verify_links_engine(args, kind):
     reason = _links_engine_guard(args)
     if reason is None and not _engine.has_feature("parent_reference"):
         reason = "missing-feature"
-    if reason is None and not _engine.int_limit_modelled():
-        reason = "integer-limit"
     if reason is not None:
         _engine.trace_fallback("verify-links", reason)
         return None
@@ -2133,6 +2143,7 @@ def _verify_links_engine(args, kind):
         parents[index] = parent
     data = fhr()
     data.__dict__.update(report.target.metadata or {})
+    _integers.settle(data.__dict__)  # exact integers print exactly (R13)
     note_header_type(data.header_type())
     _warn_schema(data)
     warnings = [
@@ -2151,11 +2162,19 @@ def _engine_parent(path, reference):
     be the Python reader's (``inexact-message``: an inexact ``unread``
     reason, or an inexact ``raised`` view, which Python may read)."""
     if reference.status == "read":
+        if _engine.python_int_limit(reference.metadata):
+            # Over the toolkit's R13 integer limit: the Python reader's
+            # limit outcome, which the engine does not model.
+            return None, "integer-limit"
         metadata = dict(reference.metadata)
         return (path, reference.checksum, reference.header_type, None, metadata), None
     if reference.status == "unread":
         if not reference.exact:
             return None, "inexact-message"
+        if _engine.stale_int_limit(reference.reason):
+            # The engine read an integer by Python's default limit; the
+            # Python reader reads it exactly (R13).
+            return None, "integer-limit"
         return (path, None, None, reference.reason, None), None
     if reference.status == "limit":
         return None, "engine-limit"

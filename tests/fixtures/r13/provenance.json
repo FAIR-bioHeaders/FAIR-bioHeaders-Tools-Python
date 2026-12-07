@@ -1,0 +1,31 @@
+{
+  "status": "FAIR-bioHeaders-Specification main after PR #318 and #320 (R13, decision 10 on #296); not yet in a release tag",
+  "repository": "FAIR-bioHeaders/FAIR-bioHeaders-Specification",
+  "revision": "f17af9a24433093ee7e37ee2f2807d0536557740",
+  "files": [
+    {
+      "path": "conformance/valid/fasta-extension-huge-integer.fhr.fasta",
+      "local": "tests/fixtures/r13/valid/fasta-extension-huge-integer.fhr.fasta",
+      "expected": "valid",
+      "sha256": "b6600ada08524fee326cdb34edae1b2ecaa4fa35c7129527cbae728760e3ddd8"
+    },
+    {
+      "path": "conformance/valid/fasta-vital-stats-huge-integer.fhr.fasta",
+      "local": "tests/fixtures/r13/valid/fasta-vital-stats-huge-integer.fhr.fasta",
+      "expected": "valid",
+      "sha256": "d64b1af81e29968149b6876a8795db8369e7fe5e317ad94fa9d3fd4ff6a8532c"
+    },
+    {
+      "path": "conformance/invalid/fasta-extension-float-overflow.fhr.fasta",
+      "local": "tests/fixtures/r13/invalid/fasta-extension-float-overflow.fhr.fasta",
+      "expected": "invalid",
+      "sha256": "9e467ff6624d7b408e94e88f06174843d7a2329ea67b971dcd1c5c6c7f8d8aa1"
+    },
+    {
+      "path": "conformance/invalid/fasta-float-overflow-vital-stats.fhr.fasta",
+      "local": "tests/fixtures/r13/invalid/fasta-float-overflow-vital-stats.fhr.fasta",
+      "expected": "invalid",
+      "sha256": "597f072afc6c4d5c92c23f763e95ad0b847b192198e100e16595a2810ca288f4"
+    }
+  ]
+}

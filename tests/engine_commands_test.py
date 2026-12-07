@@ -24,7 +24,7 @@ import pytest
 from engine_backend_test import require_engine
 
 import bioheaders
-from bioheaders import _engine, cli, fhr
+from bioheaders import MAX_INTEGER_DIGITS, _engine, _integers, cli, fhr
 from bioheaders.cli import combine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -517,8 +517,9 @@ REFUSED_GENOMES = {
     "invalid-utf8": b"\xff",
     "nel": "a\u0085b".encode(),
     "line-separator": "a\u2028b".encode(),
-    "decimal-int-over-limit": b"9" * 4301,
-    "hex-int-over-limit": b"0x" + b"f" * 4000,
+    # Over the toolkit's R13 limit (MAX_INTEGER_DIGITS): the limit outcome.
+    "decimal-int-over-limit": b"9" * (MAX_INTEGER_DIGITS + 1),
+    "hex-int-over-limit": b"0x" + b"f" * 83100,
 }
 
 
@@ -542,8 +543,36 @@ def test_links_parent_the_python_reader_refuses(
         assert out == "" and err and reasons == [("verify-links", "python-raises")]
         return
     assert "g.fa: not checked (" in out and "matched (g.fa)" not in out
-    assert reasons in ([], [("verify-links", "inexact-message")])
+    assert reasons in (
+        [],
+        [("verify-links", "inexact-message")],
+        [("verify-links", "integer-limit")],  # the R13 limit outcome
+    )
     assert spy.reports == [not reasons]
+
+
+def test_links_parent_with_an_integer_over_pythons_limit(
+    metadata, tmp_path, monkeypatch, capsys, trace
+):
+    """A parent holding a 5,000-digit integer is read exactly (R13) and
+    matched in both modes. The engine reads parents by Python's default
+    4,300-digit limit, which the toolkit's reader does not apply, so that
+    route takes the Python path (``integer-limit``)."""
+    monkeypatch.chdir(tmp_path)
+    _reference_target(tmp_path)
+    data = _genome(metadata, seqcol_id=SEQCOL)
+    record = fhr()
+    record.input_fasta(data)
+    record.__dict__["x-big"] = 10**5000 - 1
+    record.schema = "https://w3id.org/fair-bioheaders/fhr/v0.5.0"
+    record.schemaVersion = "2.1"
+    (tmp_path / "g.fa").write_bytes(combine(record, FASTA, "fasta"))
+    (code, out, err), spy = both(
+        monkeypatch, capsys, "verify-links", "ref.gff3", "g.fa"
+    )
+    assert "Exceeds the limit" not in out + err
+    assert "g.fa: not checked" not in out
+    assert fallbacks(trace) == [("verify-links", "integer-limit")]
 
 
 def test_links_legacy_fhr_json_parent(metadata, family, monkeypatch, capsys, trace):
@@ -1022,7 +1051,8 @@ def test_links_header_family_mismatch_stays_on_the_python_path(
 # ----------------------------------------------- Python's integer limit
 
 #: A decimal literal Python's ``int()`` refuses, and a hex literal it reads
-#: but cannot print, both over the default 4,300-digit conversion limit.
+#: but cannot print, both over the default 4,300-digit conversion limit. The
+#: toolkit reads and prints both exactly (R13), without that limit.
 OVER_LIMIT = {"decimal": "9" * 4301, "hex": "0x" + "f" * 3572}
 
 
@@ -1046,13 +1076,13 @@ def with_header_line(data, line):
     ],
     ids=["verify", "verify-stdin", "verify-links", "validate", "convert", "combine"],
 )
-def test_integers_over_pythons_limit_take_the_python_path(
+def test_integers_over_pythons_limit_keep_the_engine_reading(
     metadata, tmp_path, monkeypatch, capsys, trace, argv, value
 ):
-    """#280 review finding 5: the engine keeps integers of any length
-    exactly, while the Python reader refuses a long decimal literal and
-    cannot print a long value. A record holding one runs the Python path,
-    so the output and exit status are the reference's."""
+    """#280 review finding 5, then R13 (Tools-Python#41): both paths keep
+    integers of any length exactly, so a record holding one over Python's
+    4,300-digit conversion limit is read, validated and written in both
+    modes with the same output, and the engine's reading stands."""
     data = with_header_line(build(metadata), f"x-other: {OVER_LIMIT[value]}")
     stamped = checksum_of(build(metadata))
     limit = getattr(sys, "get_int_max_str_digits", None)
@@ -1081,14 +1111,9 @@ def test_integers_over_pythons_limit_take_the_python_path(
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
 
     (code, _, err), _ = both(monkeypatch, capsys, *argv, before=before)
-    if limit is not None:
-        assert code != 0, err
-        assert not (tmp_path / "out.yaml").exists()
-        assert not (tmp_path / "out.fa").exists()
-    else:  # no limit before Python 3.10.7: both backends read the record
-        assert code == 0, err
-    assert [reason for _, reason in fallbacks(trace)] == ["integer-limit"]
-    assert [e for e in events(trace) if e["event"] != "fallback"] == []
+    assert code == 0, err
+    assert fallbacks(trace) == []
+    assert events(trace) == []
 
 
 # ------------------------------------------------- engine feature detection
@@ -1268,22 +1293,21 @@ def divergences(trace):
 @needs_int_limit
 @pytest.mark.parametrize("value", ["decimal", "hex"])
 @pytest.mark.parametrize("argv", HEADER_COMMANDS, ids=HEADER_COMMAND_IDS)
-def test_a_lowered_integer_limit_is_the_one_applied(
+def test_a_lowered_integer_limit_is_not_applied(
     metadata, tmp_path, monkeypatch, capsys, trace, argv, value
 ):
-    """#30 re-review finding 2: the limit is read at call time, not taken to
-    be 4,300. Under a limit of 1,000, a 2,000-digit integer takes the Python
-    path (``integer-limit``), which refuses it."""
+    """#30 re-review finding 2, then R13 (Tools-Python#41): the toolkit's
+    readers and writers do not depend on the process's limit. Under a limit
+    of 1,000, a 2,000-digit integer is read exactly in both modes, and the
+    engine's reading stands."""
     number = "9" * 2000 if value == "decimal" else "0x" + "f" * 1700
     before = _header_files(
         tmp_path, monkeypatch, stamped(metadata, f"x-other: {number}")
     )
     with int_digits(1000):
         (code, _, err), _ = both(monkeypatch, capsys, *argv, before=before)
-    assert code != 0 and "Exceeds the limit (1000 digits)" in err, err
-    assert not (tmp_path / "out.yaml").exists()
-    assert not (tmp_path / "out.fa").exists()
-    assert [reason for _, reason in fallbacks(trace)] == ["integer-limit"]
+    assert code == 0, err
+    assert fallbacks(trace) == []
     assert divergences(trace) == []
 
 
@@ -1293,16 +1317,14 @@ def test_a_lifted_integer_limit_reads_long_integers(
     metadata, tmp_path, monkeypatch, capsys, trace, argv
 ):
     """#30 re-review findings 1 and 2: with no limit, both backends read a
-    5,000-digit integer. Only ``verify-links``, whose parents the engine
-    reads by the default limit, takes the Python path (``integer-limit``)."""
+    5,000-digit integer, and the engine's reading stands."""
     before = _header_files(
         tmp_path, monkeypatch, stamped(metadata, "x-other: " + "9" * 5000)
     )
     with int_digits(0):
         (code, _, err), _ = both(monkeypatch, capsys, *argv, before=before)
     assert code == 0, err
-    expected = ["integer-limit"] if argv[0] == "verify-links" else []
-    assert [reason for _, reason in fallbacks(trace)] == expected
+    assert fallbacks(trace) == []
     assert divergences(trace) == []
 
 
@@ -1347,41 +1369,58 @@ def test_the_integer_limit_fallback_installs_pythons_reading(
     assert fallbacks(trace) == [(command, "integer-limit")]
 
 
-@pytest.mark.parametrize("operation", ["header-report", "fhgm"])
-def test_engine_models_need_the_default_integer_limit(monkeypatch, trace, operation):
-    """#30 re-review finding 2: the engine reads parents, FHGM numbers and
-    GFF3 header reports by Python's default limit, so under another limit
-    those routes take the Python path (``integer-limit``)."""
+def test_engine_fhgm_model_needs_the_default_integer_limit(monkeypatch, trace):
+    """#30 re-review finding 2: the engine reads FHGM numbers by Python's
+    default limit, which FHGM's own reader still applies, so under another
+    limit that route takes the Python path (``integer-limit``)."""
     require_engine()
     monkeypatch.setattr(_engine, "int_limit_modelled", lambda: False)
-    if operation == "header-report":
-        result = _engine.header_report("x.gff3", None, lambda: "python report")
-        assert result == "python report"
-        assert fallbacks(trace) == [("gff3-header-report", "integer-limit")]
-    else:
-        assert _engine.fhgm_check_models(b"", [], None, {}) is None
-        assert fallbacks(trace) == [("fhgm-check-models", "integer-limit")]
+    assert _engine.fhgm_check_models(b"", [], None, {}) is None
+    assert fallbacks(trace) == [("fhgm-check-models", "integer-limit")]
 
 
-def test_int_limit_follows_the_interpreter():
-    """``python_int_limit`` is Python's own refusal, at any limit."""
-    for limit in (640, 1000, 4300, 0):
+def test_engine_header_report_by_pythons_old_limit_takes_the_python_path(
+    tmp_path, trace
+):
+    """The engine reads GFF3 header reports by Python's default 4,300-digit
+    limit, which the toolkit's reader no longer applies (R13): a report
+    holding that limit's message takes the Python path (``integer-limit``),
+    which reads the integer exactly."""
+    require_engine()
+    from bioheaders import gff3
+
+    source = (ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes()
+    marker = b"#~documentation"
+    path = tmp_path / "a.gff3"
+    path.write_bytes(
+        source.replace(marker, b"#~x-big: " + b"9" * 5000 + b"\n" + marker)
+    )
+    reports = {}
+    for mode in ("python", "rust"):
+        with backend(mode):
+            reports[mode] = gff3.header_report(str(path), None)
+    assert reports["rust"] == reports["python"]
+    assert reports["python"]["yaml"]["ok"] is True
+    assert fallbacks(trace) == [("gff3-header-report", "integer-limit")]
+
+
+def test_int_limit_is_the_toolkits_r13_limit():
+    """``python_int_limit`` is the toolkit's R13 limit (MAX_INTEGER_DIGITS
+    digits), not the interpreter's, at any interpreter limit."""
+    for limit in (640, 4300, 0):
         with int_digits(limit):
-            for digits in (639, 640, 999, 1000, 1001, 4300, 4301):
-                for value in (10**digits - 1, -(10**digits)):
-                    try:
-                        str(value)
-                        refused = False
-                    except ValueError:
-                        refused = True
-                    assert _engine.python_int_limit({"a": [value]}) == refused
+            for digits in (4301, MAX_INTEGER_DIGITS):
+                assert not _engine.python_int_limit({"a": [10**digits - 1]})
+                assert _engine.python_int_limit({"a": [-(10**digits)]}) == (
+                    digits == MAX_INTEGER_DIGITS
+                )
 
 
 #: Header changes the engine cannot read as Python does: an integer over
-#: Python's limit, a decimal Python reads as an integer, an exponent beyond
+#: the toolkit's R13 limit, a decimal Python reads as an integer, an exponent beyond
 #: 64 bits (read as 0.0) and a surrogate escape (kept as a lone surrogate).
 STREAM_CASES = {
-    "decimal": {"line": "x-other: " + "9" * 4301},
+    "decimal": {"line": "x-other: " + "9" * 4301},  # over a 4,300-digit R13 limit
     "fraction": {"old": b";~  L50: 1\n", "new": b";~  L50: 0.99999999999999999999\n"},
     "exponent": {"line": "x-other: 1.0e-9223372036854775808"},
     "surrogate": {"line": 'x-other: "\\ud800"'},
@@ -1404,6 +1443,8 @@ def test_streams_over_the_replay_limit_replay_their_header_block(
     before = _header_files(
         tmp_path, monkeypatch, stamped(metadata, **STREAM_CASES[case])
     )
+    if case == "decimal":  # the R13 limit, lowered to keep the input small
+        monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4300)
     both(monkeypatch, capsys, *argv, before=before)
     assert divergences(trace) == []
     reasons = {reason for _, reason in fallbacks(trace)}

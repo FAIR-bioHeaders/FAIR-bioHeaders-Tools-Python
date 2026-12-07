@@ -48,6 +48,8 @@ import warnings
 from collections import deque
 from contextlib import redirect_stderr, redirect_stdout
 
+from . import _integers
+
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.6"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
@@ -440,6 +442,7 @@ FALLBACK_REASONS = (
     "missing-feature",  # an engine build without the ABI 0.5 W6 follow-up
     "surrogate",  # a string with a lone UTF-16 surrogate, which the engine cannot hold
     "gzip-magic",  # a hook input, verify stream or convert header block decoded to the gzip magic
+    "not-json",  # a record that is not JSON data (a NaN or infinity, a non-string key)
 )
 
 #: The reference text for the ``not``/``contains`` "at most one annotates"
@@ -490,11 +493,37 @@ def python_int_digits():
 
 
 def int_limit_modelled():
-    """Whether the engine's model of the Python reader holds for this
-    interpreter: its integer limit is the default ``PY_INT_DIGITS``. If not,
-    the engine routes that read as the Python reader does take the Python
-    path (a traced ``integer-limit`` fallback)."""
+    """Whether the engine's model of a Python reader that is still bound by
+    the interpreter's integer limit holds: the limit is the default
+    ``PY_INT_DIGITS``. FHGM's reader is such a reader; the FHR, FHP, FHGFF3
+    and FHT readers are not (``bioheaders._integers``). If not, the FHGM
+    route takes the Python path (a traced ``integer-limit`` fallback)."""
     return python_int_digits() == PY_INT_DIGITS
+
+
+#: Python's own message for an integer over its int/str conversion limit.
+PY_INT_LIMIT_TEXT = "for integer string conversion"
+
+
+def stale_int_limit(value):
+    """Whether ``value`` (an engine report or reason) holds Python's message
+    for an integer over its default int/str conversion limit. The engine's
+    ``gff3_header_report`` and ``verify-links`` parent readings model the
+    toolkit's reader as bound by that limit, which it no longer is (it reads
+    integers exactly up to ``MAX_INTEGER_DIGITS`` digits, R13), so such a
+    result is not the Python path's and that path runs instead (a traced
+    ``integer-limit`` fallback)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if PY_INT_LIMIT_TEXT in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
 
 
 def has_feature(name):
@@ -518,15 +547,14 @@ def has_feature(name):
 
 
 def python_int_limit(value):
-    """Whether ``value`` (engine metadata) holds an integer Python cannot read
-    or print under its current limit on integer string conversion
-    (``python_int_digits``; 0 is no limit). The engine keeps such integers
-    exactly; the Python reader raises on a decimal literal while it builds
-    the YAML, and on any such value when it prints one, so the Python path
-    runs instead (a traced ``integer-limit`` fallback)."""
-    digits = python_int_digits()
-    if not digits:
-        return False
+    """Whether ``value`` (engine metadata) holds an integer over the toolkit's
+    R13 limit, ``MAX_INTEGER_DIGITS`` digits. The engine keeps such integers
+    exactly; the Python reader reports them as a limit outcome
+    (``IntegerLimitError``), so the Python path runs instead (a traced
+    ``integer-limit`` fallback). Shorter integers, also those over Python's
+    own int/str conversion limit, are read and printed exactly by both paths
+    (``bioheaders._integers``), so the engine's reading stands."""
+    digits = _integers.MAX_INTEGER_DIGITS
     # 10**digits has more than digits * log2(10) bits: an integer with no
     # more bits than that is below it (3.3219 < log2(10)).
     bits = int(digits * 3.3219)
@@ -696,6 +724,8 @@ def _install_read(record, report, replay, python_reader, command):
 def _install(record, metadata):
     if not isinstance(metadata, dict):
         raise ValueError("FHR metadata must be an object with string keys")
+    # The engine's integers are exact at any length; make them print so.
+    _integers.settle(metadata)
     record.__dict__.clear()
     record.__dict__.update(metadata)
 
@@ -733,10 +763,18 @@ def validate(record, python_validate):
         # Read from a "\ud800" escape: no engine string can hold it.
         trace_fallback("validate", "surrogate")
         return python_validate()
+    if python_int_limit(data):
+        # Over the toolkit's R13 integer limit: the Python path's limit outcome.
+        trace_fallback("validate", "integer-limit")
+        return python_validate()
     try:
-        text = json.dumps(data, allow_nan=False)
+        # Integers of any length are written exactly; the engine reads them so.
+        text = _integers.dumps(data, allow_nan=False)
     except (TypeError, ValueError):
-        return python_validate()  # not JSON data: the Python checks report it
+        # Not JSON data (a NaN or infinity, a non-string key): the Python
+        # checks report it.
+        trace_fallback("validate", "not-json")
+        return python_validate()
     report = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")
     if report.valid:
         return None
@@ -761,7 +799,7 @@ def python_reading_passes(report):
     if not isinstance(record, dict) or python_int_limit(record):
         return False
     try:
-        text = json.dumps(record, allow_nan=False)
+        text = _integers.dumps(record, allow_nan=False)
     except (TypeError, ValueError):
         return False
     again = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")
@@ -1249,8 +1287,9 @@ def header_report(path, genome, python):
     ``python-raises`` trace, but the Python path's own outcome is returned,
     which may be its exception or, since Tools-Python#31, the structured
     report for a malformed ``derivedFrom``), and an engine limit
-    (``engine-limit``), and an interpreter whose integer limit is not the
-    default the engine models (``integer-limit``, ``int_limit_modelled``)."""
+    (``engine-limit``), and a report holding Python's message for an
+    integer over its default conversion limit, by which the engine reads
+    (``integer-limit``, ``stale_int_limit``)."""
     command = "gff3-header-report"
 
     def text_path(value):
@@ -1263,10 +1302,6 @@ def header_report(path, genome, python):
     # keep its own error.
     if not text_path(path) or (genome is not None and not text_path(genome)):
         trace_fallback(command, "argument-type")
-        return python()
-    if not int_limit_modelled():
-        # The engine reports integers by Python's default limit.
-        trace_fallback(command, "integer-limit")
         return python()
     # The GFF3, then the genome: each must be a regular file the engine can
     # read whole. A FIFO or standard input could be read only once, and the
@@ -1298,6 +1333,10 @@ def header_report(path, genome, python):
     except OSError:
         # The genome could not be read: the Python path raises its own error.
         trace_fallback(command, "unreadable")
+        return python()
+    if result.exact and stale_int_limit(result.report):
+        # The engine read an integer by Python's default limit.
+        trace_fallback(command, "integer-limit")
         return python()
     if result.exact and not _vacuous_annotates_report(result.report):
         return result.report

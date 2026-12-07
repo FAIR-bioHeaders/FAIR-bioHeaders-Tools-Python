@@ -22,7 +22,7 @@ import re
 import sys
 from importlib.resources import files
 
-from . import extensions
+from . import _integers, extensions
 
 CONTEXT = json.loads(
     files(__package__).joinpath("fhr.context.jsonld").read_text(encoding="utf-8")
@@ -380,6 +380,56 @@ def _typed(key, value):
     return copy.deepcopy(value)
 
 
+# R13 (FAIR-bioHeaders-Specification docs/JSONLD.md J1, #319): an integer literal is
+# exact and never overflows. A JSON-LD processor converts a JSON number outside the
+# finite binary64 range to a double, which fails, so the canonical writer writes such
+# an integer as an xsd:integer typed literal and the canonical reader restores it.
+# Integers a finite binary64 can hold keep the JSON number form.
+XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
+_MAX_EXACT_DOUBLE = int(sys.float_info.max)
+_MAX_DOUBLE_DIGITS = len(str(_MAX_EXACT_DOUBLE))
+_INTEGER_TEXT = re.compile(r"-?[1-9][0-9]*")
+
+
+def _beyond_double(value):
+    """Whether the int ``value`` is outside the finite binary64 range."""
+    return value.bit_length() > 1024 or abs(value) > _MAX_EXACT_DOUBLE
+
+
+def _exact_numbers(value):
+    """``value`` with each integer outside the finite binary64 range as the
+    writer's xsd:integer typed literal (J1)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if _beyond_double(value):
+            return {"@value": _integers.text(value), "@type": XSD_INTEGER}
+        return value
+    if isinstance(value, list):
+        return [_exact_numbers(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _exact_numbers(item) for key, item in value.items()}
+    return value
+
+
+def is_integer_literal(node):
+    """Whether ``node`` is the canonical writer's exact-huge-integer value object
+    (J1): exactly ``@value`` and ``@type``, the full xsd:integer IRI, and a
+    decimal string, in the writer's spelling, whose magnitude is above the
+    finite binary64 range. Any other spelling is not canonical."""
+    if not isinstance(node, dict) or set(node) != {"@value", "@type"}:
+        return False
+    text = node["@value"]
+    if node["@type"] != XSD_INTEGER or not isinstance(text, str):
+        return False
+    if not _INTEGER_TEXT.fullmatch(text):
+        return False
+    digits = len(text.lstrip("-"))
+    if digits != _MAX_DOUBLE_DIGITS:
+        return digits > _MAX_DOUBLE_DIGITS
+    return abs(int(text)) > _MAX_EXACT_DOUBLE
+
+
 def to_jsonld(data, export=None):
     """Return the JSON-LD document for FHR metadata ``data`` (rule J7).
 
@@ -405,7 +455,7 @@ def to_jsonld(data, export=None):
         if key == "documentation" and is_web_url(value):
             document[URL_TERM] = value
         else:
-            document[key] = _typed(key, value)
+            document[key] = _exact_numbers(_typed(key, value))
     if export:
         for key in ("keywords", "url"):
             if key in export:
@@ -731,11 +781,15 @@ def unmapped_keys(data):
     return found
 
 
-def _plain(node, root):
-    """True if ``node`` has no JSON-LD keyword except @type (and root @context/@id)."""
+def _plain(node, root, integers=False):
+    """True if ``node`` has no JSON-LD keyword except @type (and root @context/@id);
+    with ``integers``, the FHR writer's exact-huge-integer value object is
+    allowed too (J1)."""
     if isinstance(node, list):
-        return all(_plain(item, False) for item in node)
+        return all(_plain(item, False, integers) for item in node)
     if not isinstance(node, dict):
+        return True
+    if integers and is_integer_literal(node):
         return True
     for key, item in node.items():
         if key == "@type":
@@ -748,7 +802,7 @@ def _plain(node, root):
         elif key.startswith("@"):
             if not (root and key in ("@context", "@id")):
                 return False
-        elif not _plain(item, False):
+        elif not _plain(item, False, integers):
             return False
     return True
 
@@ -787,10 +841,12 @@ def is_canonical(document):
         return False
     if "@id" in document and not isinstance(document["@id"], str):
         return False
-    return _plain(document, True)
+    return _plain(document, True, integers=True)
 
 
 def _without_types(value):
+    if is_integer_literal(value):
+        return _integers.parse(value["@value"])
     if isinstance(value, dict):
         return {k: _without_types(item) for k, item in value.items() if k != "@type"}
     if isinstance(value, list):

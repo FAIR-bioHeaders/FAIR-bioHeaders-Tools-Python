@@ -21,7 +21,7 @@ from html import escape
 from html.parser import HTMLParser
 from importlib.resources import files
 
-from . import schema_validator, selection
+from . import _integers, schema_validator, selection
 
 FHT_DRAFT_ITEMTYPE = (
     "https://raw.githubusercontent.com/FAIR-bioHeaders/FHT-Specification/main/fht.json"
@@ -412,7 +412,9 @@ def _parse_typed(raw, datatype):
     if datatype == "string":
         return raw
     try:
-        value = json.loads(raw)
+        value = _integers.loads(raw)  # integers exact at any length (R13)
+    except _integers.IntegerLimitError:
+        raise
     except ValueError as error:
         raise MicrodataError(f"{datatype} value is not JSON: {raw!r}") from error
     if datatype == "integer":
@@ -750,7 +752,7 @@ def _write_property(name, value):
     if isinstance(value, bool):
         datatype, text = "boolean", json.dumps(value)
     elif isinstance(value, int):
-        datatype, text = "integer", json.dumps(value)
+        datatype, text = "integer", _integers.text(value)
     elif isinstance(value, float):
         datatype, text = "number", json.dumps(value, allow_nan=False)
     else:

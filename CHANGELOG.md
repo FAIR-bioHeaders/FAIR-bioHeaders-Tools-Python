@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+- **Integer literals are exact at any length (FAIR-bioHeaders-Specification
+  FORMAT.md R13, #318).** CPython refuses `int`/`str` conversion past 4,300
+  digits by default, so every command and the API stopped on a longer
+  integer in metadata (a YAML header, JSON, JSON-LD or HTML) with Python's
+  own message and exit status 1, the status of an invalid record; `assess`
+  called the record invalid and `export-dcmi` rejected it. Engine mode fell
+  back to the same Python error (`integer-limit`). Now the readers and
+  writers convert long integers through `decimal` (`bioheaders._integers`:
+  `ExactInt`, an `int` that prints exactly, and an exact JSON writer)
+  without changing `sys.set_int_max_str_digits`, so no process-wide state
+  changes and other threads and the caller's own limit are untouched. A
+  documented resource limit applies: an integer literal over 100,000 digits
+  (`bioheaders.MAX_INTEGER_DIGITS`; conversion is quadratic) is an R13
+  limit outcome, neither valid nor invalid. Commands print the value's
+  location and the limit and exit with status 4; the API raises
+  `bioheaders.IntegerLimitError`, a `ValueError`; `assess` reports
+  conformance as not assessed (`input-unreadable`, the report contract's
+  nearest reason). Engine mode keeps the engine's exact reading up to the
+  limit (no `integer-limit` fallback), installs it as `ExactInt`, and takes
+  the Python path over it; `gff3.header_report` and `verify-links` parents,
+  which the engine reads by Python's default 4,300-digit limit, take the
+  Python path when the engine's result carries that limit's message. The
+  `metadata --json` reader is exact too; its `--stat` keeps its 30-character
+  bound. The four R13 vectors are vendored from the specification
+  (`tests/fixtures/r13`, revision f17af9a; not yet in a release).
+
+- **Canonical JSON-LD keeps huge integers exactly (FAIR-bioHeaders-Specification
+  JSONLD.md J1, #319, #320).** An integer outside the finite binary64 range
+  (above about 1.8e308, for example the 400-digit `totalBasePairs` of
+  `fasta-vital-stats-huge-integer`) was written as a bare JSON number, which
+  PyLD cannot expand (`OverflowError`), and the specification's typed-literal
+  form was refused ("datatype ...XMLSchema#integer; allowed: none"). The
+  writer now emits `{"@value": "<digits>", "@type":
+  "http://www.w3.org/2001/XMLSchema#integer"}` exactly as the specification's
+  writer does, and the canonical reader restores the integer; only that
+  spelling is canonical. FHP JSON-LD is unchanged.
+
+- Engine-mode `fhr.fhr_validate` of a record that cannot be written as JSON
+  (a NaN or infinity built in Python, not read through an engine read hook)
+  ran the Python checks without a trace event; it is now traced as fallback
+  reason `not-json`.
+
 - The engine pin moves to the released `core-v0.6.0` (`b1f1468`;
   `fair-bioheaders-tools` 0.6.0 on PyPI, ABI 0.6); the Engine mode workflow
   still builds that commit from source. The ABI is unchanged from the
