@@ -28,6 +28,7 @@ NOT_ASSESSED_REASONS = (
     "unsupported-header-type",
     "unsupported-schema-version",
     "input-unreadable",
+    "limit-outcome",
 )
 LINK_RANKS = {
     "checksum": 1,
@@ -357,7 +358,15 @@ class AssessmentReport:
     pair_classification: Optional[str] = None
     findings: List[Finding] = field(default_factory=list)
     online: Optional[List[OnlineCheck]] = None
-    report_version: str = "1.0.0"
+
+    @property
+    def report_version(self):
+        """The earliest report contract this report satisfies: 1.1.0 added the
+        ``limit-outcome`` reason, so a report that uses it is 1.1.0 and any
+        other report stays 1.0.0, readable by 1.0.0 readers."""
+        if any(result.reason == "limit-outcome" for result in self.results):
+            return "1.1.0"
+        return "1.0.0"
 
     def to_json(self):
         result = {
