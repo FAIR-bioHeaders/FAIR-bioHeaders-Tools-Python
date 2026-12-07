@@ -644,7 +644,7 @@ def test_fhp_jsonld_round_trip_is_exact():
     expected = (FHP_R13 / "expected.fhp.jsonld").read_text(encoding="utf-8")
     back = jsonld.fhp_canonical_record(json.loads(expected))
     assert back == record
-    assert type(back["sequenceStats"]["totalResidues"]) is int
+    assert isinstance(back["sequenceStats"]["totalResidues"], int)
     again = fhr()
     again.input_jsonld(expected)
     assert again.sequenceStats == record["sequenceStats"]
