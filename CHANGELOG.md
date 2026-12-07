@@ -14,6 +14,20 @@
   and schema are unchanged. The fixture is vendored in
   `tests/fixtures/fhp-jsonld-r13` with its provenance.
 
+- **`assess` names the R13 limit outcome (assessment report contract 1.1.0).**
+  A header that is a limit outcome is now reported with conformance
+  `not_assessed`, reason `limit-outcome` (added by FAIR-bioHeaders-Specification
+  in report contract 1.1.0),
+  instead of `input-unreadable`; the indicators that cite conformance
+  (RDA-R1.3-01M and RDA-R1.3-02M) carry the same reason, and the header lines'
+  evidence concept is `fair-bioheaders-limit-outcome` rather than
+  `fair-bioheaders-invalid`. A report states the earliest report contract it
+  satisfies: `report_version` is `1.1.0` only when a result or the
+  conformance section pairs `not_assessed` with `limit-outcome`, and every other report stays
+  `1.0.0`, unchanged for 1.0.0 readers. The batch summary keeps `1.0.0` (it has no reasons). The bundled
+  `assessment-report.schema.json` is the specification's 1.1.0 contract,
+  byte-identical.
+
 - **Integer literals are exact at any length (FAIR-bioHeaders-Specification
   FORMAT.md R13, #318).** CPython refuses `int`/`str` conversion past 4,300
   digits by default, so every command and the API stopped on a longer

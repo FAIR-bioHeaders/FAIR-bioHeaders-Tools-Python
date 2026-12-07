@@ -80,12 +80,11 @@ def _version_text(value):
 
 def _limit(error, header_type, cited, version_text, used):
     """An integer over the toolkit's limit (``error``): the R13 limit outcome,
-    which is neither valid nor invalid, so the record is not assessed. The
-    report contract's reasons have no limit outcome; ``input-unreadable`` is
-    the nearest: this implementation could not read the record."""
+    which is neither valid nor invalid, so the record is not assessed, with
+    the report contract's ``limit-outcome`` reason (report contract 1.1.0)."""
     del error
     return ConformanceResult(
-        header_type, cited, version_text, used, "not_assessed", "input-unreadable"
+        header_type, cited, version_text, used, "not_assessed", "limit-outcome"
     )
 
 

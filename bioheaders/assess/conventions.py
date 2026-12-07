@@ -592,7 +592,7 @@ def build_evidence(reading, format_name):
                 "first part is kept",
             )
         if prefix and data.startswith(prefix):
-            _fhr_line(builder, line.number, text, prefix, metadata)
+            _fhr_line(builder, line.number, text, prefix, metadata, result)
         elif format_name == "gff3":
             builder.gff3(line.number, text)
         elif format_name == "vcf":
@@ -619,12 +619,16 @@ def build_evidence(reading, format_name):
     return builder.evidence, findings, result, metadata
 
 
-def _fhr_line(builder, number, text, prefix, metadata):
+def _fhr_line(builder, number, text, prefix, metadata, result=None):
     body = header_text(text.encode("utf-8"), prefix)
     root = re.match(r"^([^\s#\-][^:]*?)\s*:(\s|$)", body)
     if metadata is None:
         evidence = builder.add(number, text, "fair-bioheaders")
-        evidence.concepts = ["fair-bioheaders-invalid"]
+        # A limit outcome (R13) is neither valid nor invalid (report contract 1.1.0).
+        limit = result is not None and result.reason == "limit-outcome"
+        evidence.concepts = [
+            "fair-bioheaders-limit-outcome" if limit else "fair-bioheaders-invalid"
+        ]
         if root:
             evidence.key = root.group(1)
             evidence.normalised_key = builder.synonyms_normalise(evidence.key)
