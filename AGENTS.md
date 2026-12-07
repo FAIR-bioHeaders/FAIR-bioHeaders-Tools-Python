@@ -152,10 +152,11 @@ Since ABI 0.5, two more paths run through the engine.
   - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
     whitespace, K3's Unicode version, or a header number Python reads otherwise,
     `python-number`);
-  - an interpreter whose integer limit is not the default 4300 (`integer-limit`;
-    FHGM's own reader still uses Python's limit). `gff3.header_report` instead
-    falls back (`integer-limit`) when the engine's report holds Python's
-    4300-digit message, as for `verify-links` parents;
+  - an integer over Python's default 4300-digit limit: the engine marks it
+    `python-number`, a `divergence`, and the Python path, exact at any length,
+    decides. `gff3.header_report` falls back (`integer-limit`) when the
+    engine's report holds Python's 4300-digit message, as for `verify-links`
+    parents;
   - an engine without `fhgm_bundle` (`missing-feature`).
 
   Every input is held in memory, as on the Python path.
@@ -164,7 +165,9 @@ Since ABI 0.5, two more paths run through the engine.
   and writers go through `bioheaders._integers` (`ExactInt`, `dumps`), not
   `sys.set_int_max_str_digits`, so the process's limit is never changed, and
   the engine's metadata is installed as `ExactInt`. Over
-  `MAX_INTEGER_DIGITS` (100,000) digits the Python reader reports the R13
+  `MAX_INTEGER_DIGITS` (100,000) digits, or `MAX_INTEGER_DIGITS_TOTAL`
+  (1,000,000) digits of long literals in one document
+  (`_integers.exceeds_limits`), the Python reader reports the R13
   limit outcome (`IntegerLimitError`, CLI exit status 4); `verify`,
   `verify-links`, `validate` and the read hooks behind `validate`, `convert`,
   `combine` and the API run the Python path (`integer-limit`) for a record

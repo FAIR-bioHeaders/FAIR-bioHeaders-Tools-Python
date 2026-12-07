@@ -476,33 +476,11 @@ def _vacuous_annotates_report(report):
     )
 
 
-#: Python's default limit on integer string conversion
-#: (``sys.get_int_max_str_digits()``), the one the engine models where it
-#: reads as the Python reader does (``verify-links`` parents, FHGM number
-#: marks, ``gff3.header_report``).
-PY_INT_DIGITS = 4300
-_INT_LIMITS: "dict[int, int]" = {}  # 10**digits, built on first use
-
-
-def python_int_digits():
-    """Python's current limit on integer string conversion, read at call
-    time: ``sys.get_int_max_str_digits()``, 0 for no limit (also on Python
-    3.10.0 to 3.10.6, which have none)."""
-    limit = getattr(sys, "get_int_max_str_digits", None)
-    return limit() if limit is not None else 0
-
-
-def int_limit_modelled():
-    """Whether the engine's model of a Python reader that is still bound by
-    the interpreter's integer limit holds: the limit is the default
-    ``PY_INT_DIGITS``. FHGM's reader is such a reader; the FHR, FHP, FHGFF3
-    and FHT readers are not (``bioheaders._integers``). If not, the FHGM
-    route takes the Python path (a traced ``integer-limit`` fallback)."""
-    return python_int_digits() == PY_INT_DIGITS
-
-
-#: Python's own message for an integer over its int/str conversion limit.
-PY_INT_LIMIT_TEXT = "for integer string conversion"
+#: Python's own message for an integer over its int/str conversion limit, from
+#: its start, so that other text (a genome name) cannot match it.
+PY_INT_LIMIT_TEXT = re.compile(
+    r"(?:^|: )Exceeds the limit \([0-9]+ digits\) for integer string conversion"
+)
 
 
 def stale_int_limit(value):
@@ -517,7 +495,7 @@ def stale_int_limit(value):
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if PY_INT_LIMIT_TEXT in item:
+            if PY_INT_LIMIT_TEXT.search(item):
                 return True
         elif isinstance(item, dict):
             stack.extend(item.values())
@@ -547,31 +525,16 @@ def has_feature(name):
 
 
 def python_int_limit(value):
-    """Whether ``value`` (engine metadata) holds an integer over the toolkit's
-    R13 limit, ``MAX_INTEGER_DIGITS`` digits. The engine keeps such integers
-    exactly; the Python reader reports them as a limit outcome
-    (``IntegerLimitError``), so the Python path runs instead (a traced
-    ``integer-limit`` fallback). Shorter integers, also those over Python's
-    own int/str conversion limit, are read and printed exactly by both paths
-    (``bioheaders._integers``), so the engine's reading stands."""
-    digits = _integers.MAX_INTEGER_DIGITS
-    # 10**digits has more than digits * log2(10) bits: an integer with no
-    # more bits than that is below it (3.3219 < log2(10)).
-    bits = int(digits * 3.3219)
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, dict):
-            stack.extend(item.values())
-        elif isinstance(item, (list, tuple)):
-            stack.extend(item)
-        elif isinstance(item, int) and not isinstance(item, bool):
-            if item.bit_length() > bits:
-                if digits not in _INT_LIMITS:
-                    _INT_LIMITS[digits] = 10**digits
-                if abs(item) >= _INT_LIMITS[digits]:
-                    return True
-    return False
+    """Whether ``value`` (engine metadata) holds what the toolkit's readers
+    report as R13's limit outcome: an integer over ``MAX_INTEGER_DIGITS``
+    digits, or long integers over ``MAX_INTEGER_DIGITS_TOTAL`` digits in
+    total (``_integers.exceeds_limits``). The engine keeps such integers
+    exactly; the Python reader raises ``IntegerLimitError``, so the Python
+    path runs instead (a traced ``integer-limit`` fallback). Shorter
+    integers, also those over Python's own int/str conversion limit, are
+    read and printed exactly by both paths (``bioheaders._integers``), so the
+    engine's reading stands."""
+    return _integers.exceeds_limits(value)
 
 
 def trace_fallback(command, reason):
@@ -1092,8 +1055,9 @@ def fhgm_check_models(data, predecessors, report, entry):
     a ``repr`` judged on another Unicode version than this interpreter's, or
     a header number whose exact value is not the one Python reads
     (``python-number``). An engine without ``fhgm_bundle`` falls back as
-    ``missing-feature``, and an interpreter whose integer limit is not the
-    default the engine models as ``integer-limit`` (``int_limit_modelled``)."""
+    ``missing-feature``. The engine marks an integer over Python's default
+    4,300-digit limit as ``python-number``, a divergence, so such a run takes
+    the Python path, whose reader keeps it exactly (R13)."""
     command = "fhgm-check-models"
     blobs = (bytes, bytearray)
     if (
@@ -1105,10 +1069,6 @@ def fhgm_check_models(data, predecessors, report, entry):
         return None
     if not has_feature("fhgm_bundle"):
         trace_fallback(command, "missing-feature")
-        return None
-    if not int_limit_modelled():
-        # The engine marks numbers by Python's default integer limit.
-        trace_fallback(command, "integer-limit")
         return None
     native = _native_engine()
     contract = "native" if entry.get("status") == "released" else "draft"

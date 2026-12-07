@@ -59,7 +59,15 @@ import warnings
 from importlib.resources import files
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from . import HEADER, _engine, header_text, load_yaml, selection, sequence_parts
+from . import (
+    HEADER,
+    IntegerLimitError,
+    _engine,
+    header_text,
+    load_yaml,
+    selection,
+    sequence_parts,
+)
 from .schema_validator import draft_validator, validator
 from .selection import shown
 
@@ -382,6 +390,8 @@ def parse_snapshot(data: Union[bytes, bytearray]) -> dict:
     ]
     try:
         header = load_yaml("\n".join(lines))
+    except IntegerLimitError:
+        raise  # R13's limit outcome: neither valid nor invalid, so no B1
     except Exception as error:  # any reader refusal is an unreadable carrier
         raise ModelCheckError(
             f"the FHGFF3 header cannot be read: {error}", "B1"

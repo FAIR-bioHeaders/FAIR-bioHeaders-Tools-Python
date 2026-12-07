@@ -14,16 +14,25 @@
   without changing `sys.set_int_max_str_digits`, so no process-wide state
   changes and other threads and the caller's own limit are untouched. A
   documented resource limit applies: an integer literal over 100,000 digits
-  (`bioheaders.MAX_INTEGER_DIGITS`; conversion is quadratic) is an R13
-  limit outcome, neither valid nor invalid. Commands print the value's
-  location and the limit and exit with status 4; the API raises
-  `bioheaders.IntegerLimitError`, a `ValueError`; `assess` reports
-  conformance as not assessed (`input-unreadable`, the report contract's
-  nearest reason). Engine mode keeps the engine's exact reading up to the
+  (`bioheaders.MAX_INTEGER_DIGITS`; conversion is quadratic), or literals of
+  more than 600 digits totalling over 1,000,000 digits in one document
+  (`MAX_INTEGER_DIGITS_TOTAL`), is an R13 limit outcome, neither valid nor
+  invalid, and wins over any other error in the record. Commands print the
+  value's location and the limit and exit with status 4, `verify-links` also
+  for a parent; the API raises `bioheaders.IntegerLimitError`, a
+  `ValueError`; `assess` reports conformance as not assessed
+  (`input-unreadable`, the report contract's nearest reason); `npp`
+  reports a `limit-outcome` schema layer and exits 4; FHGM reports the
+  limit outcome rather than a B1 refusal. `assess --format json`, its batch
+  summary, the `npp` JSON report and every JSON-LD writer print long
+  integers exactly. `ExactInt` formats exactly with decimal format specs;
+  printf-style `%d` stays Python's own conversion. Engine mode keeps the engine's exact reading up to the
   limit (no `integer-limit` fallback), installs it as `ExactInt`, and takes
   the Python path over it; `gff3.header_report` and `verify-links` parents,
   which the engine reads by Python's default 4,300-digit limit, take the
   Python path when the engine's result carries that limit's message. The
+  FHGM route is no longer sent to the Python path under a non-default
+  interpreter limit (FHGM's reader is exact too). The
   `metadata --json` reader is exact too; its `--stat` keeps its 30-character
   bound. The four R13 vectors are vendored from the specification
   (`tests/fixtures/r13`, revision f17af9a; not yet in a release).
@@ -37,7 +46,9 @@
   writer now emits `{"@value": "<digits>", "@type":
   "http://www.w3.org/2001/XMLSchema#integer"}` exactly as the specification's
   writer does, and the canonical reader restores the integer; only that
-  spelling is canonical. FHP JSON-LD is unchanged.
+  spelling is canonical. The schema.org export profile writes such an
+  integer the same way (the toolkit's choice; the specification does not
+  cover the export). FHP JSON-LD is unchanged.
 
 - Engine-mode `fhr.fhr_validate` of a record that cannot be written as JSON
   (a NaN or infinity built in Python, not read through an engine read hook)

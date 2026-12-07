@@ -321,6 +321,11 @@ def _metadata_int(text):
     value = _integers.parse(text)
     if not isinstance(value, int):
         # No option takes so long a number (--stat takes 30 characters).
+        if value.total:
+            raise MetadataError(
+                f"the numbers total {value.digits} digits, more than the limit of "
+                f"{_integers.MAX_INTEGER_DIGITS_TOTAL} digits in one document"
+            )
         raise MetadataError(
             f"a number of {value.digits} digits is longer than the integer limit "
             f"of {_integers.MAX_INTEGER_DIGITS} digits"
@@ -441,14 +446,15 @@ def options_from_json(content, source="--json"):
             f"{source}: the document is not UTF-8 (byte {error.start})"
         ) from None
     try:
-        document = json.loads(
-            text,
-            object_pairs_hook=_unique_object,
-            parse_constant=_refuse_constant,
-            # Exact at any length, so a long number gets the option checks'
-            # own message.
-            parse_int=_metadata_int,
-        )
+        with _integers.budget():
+            document = json.loads(
+                text,
+                object_pairs_hook=_unique_object,
+                parse_constant=_refuse_constant,
+                # Exact at any length, so a long number gets the option
+                # checks' own message.
+                parse_int=_metadata_int,
+            )
     except MetadataError as error:
         raise MetadataError(f"{source}: {error}") from None
     except json.JSONDecodeError as error:

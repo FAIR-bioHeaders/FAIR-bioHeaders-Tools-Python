@@ -3,11 +3,9 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Serialise assessment reports (contracts/cli.md "Outputs", research R-12)."""
 
-import json
-
 from jsonschema import Draft202012Validator, FormatChecker
 
-from .. import selection
+from .. import _integers, selection
 from . import data
 
 
@@ -42,7 +40,7 @@ def validate_report(report):
 def to_json(report):
     """Return the report as JSON text: sorted keys, UTF-8, LF, trailing newline."""
     validate_report(report)
-    return json.dumps(report, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+    return _integers.dumps(report, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
 
 
 # Human-readable forms -------------------------------------------------------

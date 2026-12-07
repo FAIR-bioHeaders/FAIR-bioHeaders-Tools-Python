@@ -66,15 +66,15 @@ def _load(raw: bytes) -> Any:
             raise ValueError(f"non-finite JSON number: {value}")
         return result
 
-    return _integers.settle(
-        json.loads(
+    with _integers.budget():
+        data = json.loads(
             raw.decode("utf-8-sig"),
             object_pairs_hook=unique,
             parse_constant=constant,
             parse_float=finite,
             parse_int=_integers.json_int,  # exact at any length (R13)
         )
-    )
+    return _integers.settle(data)
 
 
 def _pointer(parts) -> str:

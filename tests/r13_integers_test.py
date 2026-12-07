@@ -332,11 +332,9 @@ def test_the_limit_outcome_has_its_own_exit_status(
 ):
     """Over the limit, every command exits 4 (not 1, invalid) in both modes,
     names the value and the limit, and writes nothing."""
-    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
     with_value = with_long(metadata, where)
     (tmp_path / "meta.json").write_text(_integers.dumps(with_value))
     (tmp_path / "seq.fa").write_bytes(FASTA)
-    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 10_000)
     (tmp_path / "t.fhr.fa").write_bytes(combine(fhr(**with_value), FASTA, "fasta"))
     monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
     monkeypatch.chdir(tmp_path)
@@ -501,3 +499,246 @@ def test_stream_input_reads_long_integers(metadata, monkeypatch, capsys):
             monkeypatch, capsys, mode, "verify", "--type", "fasta", "-"
         )
         assert status == 0, err
+
+
+# ------------------------------------------------ review of #42: reports
+
+
+def _long_fasta(metadata, value=LONG):
+    return combine(fhr(**with_long(metadata, "vitalStats", value)), FASTA, "fasta")
+
+
+def test_assess_json_and_batch_reports_print_long_integers(
+    metadata, tmp_path, monkeypatch, capsys
+):
+    """``assess --format json`` and the ``--output`` batch files carry the
+    record's values; a 5,000-digit one is written exactly."""
+    (tmp_path / "v.fa").write_bytes(_long_fasta(metadata))
+    monkeypatch.chdir(tmp_path)
+    for mode in modes():
+        status, out, err = run(
+            monkeypatch, capsys, mode, "assess", "v.fa", "--format", "json"
+        )
+        assert status == 0, err
+        report = _integers.loads(out)
+        assert report["conformance"]["result"] == "valid"
+        status, _, err = run(
+            monkeypatch, capsys, mode, "assess", "v.fa", "--output", f"out-{mode}"
+        )
+        assert status == 0, err
+        for path in (tmp_path / f"out-{mode}").glob("*.json"):
+            _integers.loads(path.read_text())
+
+
+def test_npp_report_prints_long_integers_and_limit_outcomes(
+    metadata, tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "v.fa").write_bytes(_long_fasta(metadata))
+    monkeypatch.chdir(tmp_path)
+    status, out, err = run(monkeypatch, capsys, "python", "npp", "v.fa")
+    assert status == 0, err
+    assert _integers.loads(out)["layers"]["schema"]["outcome"] == "valid"
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
+    status, out, err = run(monkeypatch, capsys, "python", "npp", "v.fa")
+    assert status == cli.LIMIT_EXIT, err
+    report = _integers.loads(out)
+    assert report["layers"]["schema"]["outcome"] == "limit-outcome"
+    assert report["outcome"] == "fail"
+
+
+# ------------------------------------- review of #42: JSON-LD export profile
+
+
+@pytest.mark.parametrize("value", [LONG, 2**1100], ids=["5000-digits", "2**1100"])
+def test_export_profile_writes_typed_literals(metadata, value):
+    """The schema.org export applies the canonical writer's R13 rule: an
+    integer outside the binary64 range is an xsd:integer typed literal, also
+    one under Python's 4,300-digit limit (2**1100)."""
+    record = fhr(**with_long(metadata, "vitalStats", value))
+    text = record.output_jsonld(profile="export")
+    expected = {"@value": _integers.text(value), "@type": XSD_INTEGER}
+    assert expected in _values(_integers.loads(text))
+    pyld = pytest.importorskip("pyld.jsonld")
+    assert _integers.text(value) in json.dumps(pyld.expand(json.loads(text)))
+
+
+def _values(node):
+    if isinstance(node, dict):
+        yield node
+        for item in node.values():
+            yield from _values(item)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _values(item)
+
+
+def test_export_profile_keeps_ordinary_integers_as_numbers(metadata):
+    record = fhr(**with_long(metadata, "vitalStats", 12345))
+    text = record.output_jsonld(profile="export")
+    assert not any(
+        isinstance(item, dict) and item.get("@type") == XSD_INTEGER
+        for item in _values(json.loads(text))
+    )
+
+
+def test_script_element_writes_long_integers():
+    document = {"@context": {}, "n": ExactInt(LONG)}
+    assert "9" * 5000 in jsonld.script_element(document)
+
+
+# --------------------------------------- review of #42: FHGM, verify-links
+
+
+def test_fhgm_limit_outcome_is_not_a_b1_refusal(monkeypatch):
+    from fhgm_test import carrier, header, record
+
+    from bioheaders import fhgm
+
+    monkeypatch.setenv(fhgm.DRAFT_ENV, "1")
+    data = carrier(header([record()]))
+    first = data.index(b"\n") + 1
+    data = data[:first] + b"#~x-big: " + b"9" * 5000 + b"\n" + data[first:]
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
+    with pytest.raises(IntegerLimitError):
+        fhgm.parse_snapshot(data)
+
+
+# --------------------------------------------- review of #42: _integers
+
+
+def test_parse_ignores_leading_zeros_for_the_limit(monkeypatch):
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 1000)
+    assert _integers.parse("0" * 5000 + "9" * 1000) == 10**1000 - 1
+    assert isinstance(
+        _integers.parse("+" + "0" * 5000 + "9" * 1001), _integers._Oversize
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "",
+        "d",
+        "n",
+        ",",
+        "_",
+        "+",
+        " ",
+        "+,d",
+        ">6000",
+        "<6000",
+        "^6001",
+        "*^6001",
+        "=6000",
+        "06000",
+        "x",
+        "o",
+        "b",
+    ],
+)
+@pytest.mark.parametrize("sign", [1, -1])
+def test_exact_int_formats_like_python(spec, sign):
+    value = sign * LONG
+    if not hasattr(sys, "set_int_max_str_digits"):
+        expected = format(value, spec)
+    else:
+        previous = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(0)
+        try:
+            expected = format(value, spec)
+        finally:
+            sys.set_int_max_str_digits(previous)
+    assert format(ExactInt(value), spec) == expected
+    assert f"{ExactInt(value):{spec}}" == expected
+
+
+def test_printf_percent_d_is_documented_as_pythons_own():
+    assert "%d" in _integers.__doc__
+    assert "%s" % ExactInt(LONG) == "9" * 5000
+
+
+def test_circular_structures_are_refused_like_json():
+    loop = []
+    loop.append(loop)
+    with pytest.raises(ValueError, match="Circular reference detected"):
+        _integers.dumps(loop)
+    loop.append(ExactInt(LONG))
+    with pytest.raises(ValueError, match="Circular reference detected"):
+        _integers.dumps(loop)
+    looped = {"a": LONG}
+    looped["self"] = looped
+    assert _integers.settle(looped)["a"] == LONG
+    assert not _integers.exceeds_limits(looped)
+
+
+def test_programmatic_integer_far_over_the_limit_fails_fast():
+    """An int far over the limit is refused from its bit length, not after a
+    quadratic conversion (10**1_000_000 took 16 s before)."""
+    import time
+
+    huge = 10**1_000_000
+    start = time.perf_counter()
+    for call in (
+        lambda: _integers.dumps({"x": huge}),
+        lambda: _integers.text(huge),
+        lambda: str(ExactInt(huge)),
+        lambda: fhr(**{"genome": "g", "x": huge}).output_json(),
+        lambda: fhr(**{"genome": "g", "x": huge}).output_yaml(),
+    ):
+        with pytest.raises(IntegerLimitError):
+            call()
+    assert time.perf_counter() - start < 5
+
+
+def test_the_documented_total_limit(monkeypatch):
+    """Long literals in one document count against MAX_INTEGER_DIGITS_TOTAL:
+    past it the document is a limit outcome, named at the literal that
+    crossed it."""
+    assert _integers.MAX_INTEGER_DIGITS_TOTAL == 1_000_000
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS_TOTAL", 12_000)
+    three = "".join(f"x-{n}: {'9' * 5000}\n" for n in range(3))
+    with pytest.raises(IntegerLimitError) as error:
+        fhr().input_yaml("genome: g\n" + three)
+    assert error.value.total and error.value.location == "x-2"
+    assert "15000 digits" in str(error.value) and "12000" in str(error.value)
+    record = fhr()
+    record.input_yaml("genome: g\n" + three.split("x-2")[0])  # two fit
+    with pytest.raises(IntegerLimitError):
+        fhr().input_json(
+            json.dumps({"a": "PLACE"}).replace(
+                '"PLACE"', "[" + ",".join(["9" * 5000] * 3) + "]"
+            )
+        )
+    # The engine's reading is judged by the same totals (python_int_limit).
+    assert _engine.python_int_limit({"a": [LONG, LONG, LONG]})
+    assert not _engine.python_int_limit({"a": [LONG, LONG]})
+    # Separate documents each have their own total.
+    for _ in range(3):
+        fhr().input_yaml("genome: g\n" + three.split("x-2")[0])
+
+
+def test_hex_literals_count_against_the_limits(monkeypatch):
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 1000)
+    with pytest.raises(IntegerLimitError):
+        fhr().input_yaml("genome: g\nx-h: 0x" + "f" * 900 + "\n")
+    record = fhr()
+    record.input_yaml("genome: g\nx-h: 0x" + "f" * 700 + "\n")
+    assert str(record.__dict__["x-h"]) == _integers.text(16**700 - 1)
+
+
+def test_limit_outcome_wins_over_an_invalid_field(metadata, monkeypatch):
+    """A record with both an over-limit integer and an invalid field is a
+    limit outcome: it is not judged (documented in the README)."""
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
+    with pytest.raises(IntegerLimitError):
+        fhr().input_yaml("genome: 5\nmasking: nonsense\nx-big: " + "9" * 5000 + "\n")
+
+
+def test_stale_limit_match_is_anchored():
+    assert not _engine.stale_int_limit(
+        {"message": "genome named 'x for integer string conversion' not found"}
+    )
+    assert _engine.stale_int_limit(
+        "g.fa: Exceeds the limit (4300 digits) for integer string conversion: "
+        "value has 5000 digits"
+    )

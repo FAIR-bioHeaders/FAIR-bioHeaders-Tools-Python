@@ -517,10 +517,34 @@ REFUSED_GENOMES = {
     "invalid-utf8": b"\xff",
     "nel": "a\u0085b".encode(),
     "line-separator": "a\u2028b".encode(),
-    # Over the toolkit's R13 limit (MAX_INTEGER_DIGITS): the limit outcome.
+}
+
+#: Parent header values over the toolkit's R13 limit (MAX_INTEGER_DIGITS):
+#: the limit outcome, which ``verify-links`` reports with exit status 4.
+OVER_LIMIT_GENOMES = {
     "decimal-int-over-limit": b"9" * (MAX_INTEGER_DIGITS + 1),
     "hex-int-over-limit": b"0x" + b"f" * 83100,
 }
+
+
+@pytest.mark.parametrize("name", sorted(OVER_LIMIT_GENOMES))
+@pytest.mark.parametrize("extra", [(), ("--require-all",)])
+def test_links_parent_over_the_integer_limit_is_a_limit_outcome(
+    name, extra, metadata, tmp_path, monkeypatch, capsys, trace
+):
+    """A parent holding an integer over the R13 limit is neither matched nor
+    "not checked": the run is a limit outcome (exit 4) in both modes, the
+    engine route taking the Python path (``integer-limit``)."""
+    monkeypatch.chdir(tmp_path)
+    _reference_target(tmp_path)
+    data = _refused_genome(metadata, OVER_LIMIT_GENOMES[name])
+    (tmp_path / "g.fa").write_bytes(data)
+    (code, out, err), _ = both(
+        monkeypatch, capsys, "verify-links", *extra, "ref.gff3", "g.fa"
+    )
+    assert code == cli.LIMIT_EXIT, err
+    assert "x-junk is an integer of" in err and "limit outcome" in err
+    assert fallbacks(trace) == [("verify-links", "integer-limit")]
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED_GENOMES))
@@ -543,11 +567,7 @@ def test_links_parent_the_python_reader_refuses(
         assert out == "" and err and reasons == [("verify-links", "python-raises")]
         return
     assert "g.fa: not checked (" in out and "matched (g.fa)" not in out
-    assert reasons in (
-        [],
-        [("verify-links", "inexact-message")],
-        [("verify-links", "integer-limit")],  # the R13 limit outcome
-    )
+    assert reasons in ([], [("verify-links", "inexact-message")])
     assert spy.reports == [not reasons]
 
 
@@ -1369,14 +1389,25 @@ def test_the_integer_limit_fallback_installs_pythons_reading(
     assert fallbacks(trace) == [(command, "integer-limit")]
 
 
-def test_engine_fhgm_model_needs_the_default_integer_limit(monkeypatch, trace):
-    """#30 re-review finding 2: the engine reads FHGM numbers by Python's
-    default limit, which FHGM's own reader still applies, so under another
-    limit that route takes the Python path (``integer-limit``)."""
+def test_engine_fhgm_route_is_not_gated_by_the_interpreter_limit(monkeypatch, trace):
+    """FHGM's reader keeps integers exactly (R13) whatever the process's
+    limit, so a lowered limit no longer sends the route to the Python path;
+    the engine's own ``python-number`` mark covers a long integer
+    (tests/engine_fhgm_test.py::test_differential_numbers)."""
     require_engine()
-    monkeypatch.setattr(_engine, "int_limit_modelled", lambda: False)
-    assert _engine.fhgm_check_models(b"", [], None, {}) is None
-    assert fallbacks(trace) == [("fhgm-check-models", "integer-limit")]
+    from fhgm_test import carrier, header, record
+
+    from bioheaders import fhgm
+
+    monkeypatch.setenv(fhgm.DRAFT_ENV, "1")
+    data = carrier(header([record()]))
+    reports = {}
+    with int_digits(1000):
+        for mode in ("python", "rust"):
+            with backend(mode):
+                reports[mode] = fhgm.check_models(data).lines()
+    assert reports["rust"] == reports["python"]
+    assert ("fhgm-check-models", "integer-limit") not in fallbacks(trace)
 
 
 def test_engine_header_report_by_pythons_old_limit_takes_the_python_path(

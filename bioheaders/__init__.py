@@ -589,7 +589,7 @@ class _Loader(yaml.SafeLoader):
         value = self.construct_scalar(node)
         if value.lstrip("+-").isdigit():
             return _integers.parse(value)
-        return super().construct_yaml_int(node)
+        return _integers.account(super().construct_yaml_int(node))
 
 
 _Loader.add_constructor("tag:yaml.org,2002:int", _Loader.construct_yaml_int)
@@ -599,7 +599,8 @@ def load_yaml(text):
     """Load R12 YAML metadata. Integers are exact at any length (R13); one over
     ``MAX_INTEGER_DIGITS`` digits raises :class:`IntegerLimitError`."""
     try:
-        data = yaml.load(text, Loader=_Loader)
+        with _integers.budget():
+            data = yaml.load(text, Loader=_Loader)
     except RecursionError:
         raise ValueError("metadata is nested too deeply") from None
     return _integers.settle(
@@ -1313,6 +1314,11 @@ class fhr:
         (rules J3 to J5) need the ``jsonld`` extra. ``ignore_unknown_terms``
         reports terms without an FHR field through ``warn`` instead of failing.
         """
+        with _integers.budget():  # one document for MAX_INTEGER_DIGITS_TOTAL
+            self._input_jsonld(stream, ignore_unknown_terms, warn)
+
+    def _input_jsonld(self, stream, ignore_unknown_terms, warn):
+        """The body of ``input_jsonld``."""
         from . import jsonld
 
         document = _integers.loads(_text(stream), object_pairs_hook=_unique_object)
@@ -1429,6 +1435,10 @@ class fhr:
         return self._output_header("#~")
 
     def input_microdata(self, stream):
+        with _integers.budget():  # one document for MAX_INTEGER_DIGITS_TOTAL
+            self._input_microdata(stream)
+
+    def _input_microdata(self, stream):
         text = _text(stream)
         from . import fhgff3_microdata, fhp_microdata, fht_microdata
         from ._microdata import document_families

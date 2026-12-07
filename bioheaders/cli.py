@@ -1996,6 +1996,8 @@ def _parent(path):
     try:
         data._input_header_lines(scan.header, scan.prefix)
         computed = scan.checksum()
+    except IntegerLimitError:
+        raise  # R13's limit outcome: exit status 4, not "not checked"
     except ValueError as error:
         return None, None, str(error), None
     schema = data.__dict__.get("schema")
@@ -2434,7 +2436,9 @@ score. No network access is made unless --online is given; then only the
 identifiers and URLs in the header are resolved (through doi.org,
 identifiers.org or the URL itself), never file contents. Exit codes:
 0 assessed (any statuses), 1 an input could not be read, 2 usage error,
-3 --fail-on-mismatch and a recorded link did not match the related file.
+3 --fail-on-mismatch and a recorded link did not match the related file. A
+header holding an integer literal over the toolkit's 100,000-digit limit (an
+R13 limit outcome) is assessed with its conformance not assessed.
 
 Indicator identifiers and titles from: FAIR Data Maturity Model Working Group
 (2020). FAIR Data Maturity Model. Specification and Guidelines. Research Data
@@ -2956,7 +2960,6 @@ def _npp_html_preview(args, report):
 
 def _npp(args):
     """Layered verification report for the adopted NPP slice (prototype)."""
-    import json
 
     from . import npp_report
 
@@ -3013,7 +3016,7 @@ def _npp(args):
     if args.text:
         print(npp_report.render_text(report))
     else:
-        print(json.dumps(report, indent=1, sort_keys=True))
+        print(_integers.dumps(report, indent=1, sort_keys=True))
     return npp_report.outcome_exit_code(report)
 
 
@@ -3068,7 +3071,9 @@ SUBCOMMANDS = (
         "derivedFrom against candidate files by their FAIR-bioHeaders checksums; "
         "nothing is written. Exit codes: 0 no recorded parent failed to match, 1 "
         "an input could not be read or validated, 2 usage error, 3 a recorded "
-        "parent did not match (or, with --require-all, could not be checked).",
+        "parent did not match (or, with --require-all, could not be checked), 4 "
+        "the input or a parent holds an integer literal over the toolkit's "
+        "100,000-digit limit (an R13 limit outcome, neither valid nor invalid).",
         _links_arguments,
         _verify_links,
         sequence="input",
@@ -3123,7 +3128,8 @@ SUBCOMMANDS = (
         "and the accepted mapping slice recorded as provenance. Exit codes: 0 all "
         "executed layers pass (recorded parents may be unchecked without "
         "--require-all candidates), 1 a layer failed or the input could not be "
-        "read, 2 usage error. Prototype (FAIR-bioHeaders-Tools#169 PR-A): no JATS "
+        "read, 2 usage error, 4 the header holds an integer literal over the "
+        "100,000-digit R13 limit (schema layer limit-outcome). Prototype (FAIR-bioHeaders-Tools#169 PR-A): no JATS "
         "projection, no registration, no biological certification; production "
         "Janeway compatibility is an open gate (specification #249, Q3b).",
         _npp_arguments,

@@ -291,7 +291,7 @@ def script_text(text):
 
 def script_element(document):
     """A ``<script type="application/ld+json">`` element holding ``document``."""
-    text = json.dumps(document, ensure_ascii=False, indent=2)
+    text = _integers.dumps(document, ensure_ascii=False, indent=2)
     return f'<script type="application/ld+json">\n{script_text(text)}\n</script>\n'
 
 
@@ -730,12 +730,16 @@ def to_export(data, export=None):
                 "unitText": label,
             }
         )
-    return {"@context": copy.deepcopy(EXPORT_CONTEXT), "@graph": graph}
+    # The canonical writer's R13 rule applies here too (not set by the
+    # specification for the export profile): an integer outside the finite
+    # binary64 range is an xsd:integer typed literal, so a JSON-LD processor
+    # keeps it exactly instead of failing to convert it to a double.
+    return {"@context": copy.deepcopy(EXPORT_CONTEXT), "@graph": _exact_numbers(graph)}
 
 
 def export_text(data, export=None):
     """The export as JSON text, formatted like FAIR-bioHeaders-Specification's fixtures."""
-    return json.dumps(to_export(data, export), ensure_ascii=False, indent=2) + "\n"
+    return _integers.dumps(to_export(data, export), ensure_ascii=False, indent=2) + "\n"
 
 
 def is_export(document):
@@ -1369,7 +1373,8 @@ def fhp_to_jsonld(record, context=None):
 def fhp_jsonld_text(record, context=None):
     """The canonical FHP JSON-LD as formatted text."""
     return (
-        json.dumps(fhp_to_jsonld(record, context), ensure_ascii=False, indent=2) + "\n"
+        _integers.dumps(fhp_to_jsonld(record, context), ensure_ascii=False, indent=2)
+        + "\n"
     )
 
 

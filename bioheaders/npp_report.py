@@ -51,7 +51,7 @@ import tempfile
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, fhr, read_chunks, selection
+from . import IntegerLimitError, __version__, fhr, read_chunks, selection
 from .selection import UnsupportedSchemaVersion
 
 PROFILE_NAME = "npp-fhr-publication"
@@ -79,8 +79,11 @@ _CHUNK = 1 << 20
 # verify-links exit codes. 0 is pass ONLY when the in-process classifier also
 # says every recorded link matched or was legitimately unchecked-tolerated.
 _LINKS_KNOWN = {0, 1, 2, 3}
+#: The schema layer's outcome for an integer literal over the toolkit's R13
+#: limit (MAX_INTEGER_DIGITS): neither valid nor invalid.
+LIMIT_OUTCOME = "limit-outcome"
 _PASS_OUTCOMES = {"pass", "pass-unchecked-parents", "pass-with-unchecked-links"}
-_SCHEMA_FAILURES = {"invalid", "refused-unsupported-schema"}
+_SCHEMA_FAILURES = {"invalid", "refused-unsupported-schema", LIMIT_OUTCOME}
 
 
 def _fd_digest_and_identity(fd):
@@ -338,6 +341,7 @@ def build_report(path, parents=(), require_all=True, kind=None):
         # --- logical scan from the SAME descriptor revision
         scan = data = None
         scan_error = None
+        scan_limit = False
         try:
             with os.fdopen(os.dup(capture.fileno()), "rb") as raw_stream:
                 magic = os.pread(capture.fileno(), 2, 0)
@@ -353,6 +357,9 @@ def build_report(path, parents=(), require_all=True, kind=None):
             data._input_header_lines(scan.header, scan.prefix)
         except Exception as error:
             scan_error = f"{type(error).__name__}: {error}"
+            scan_limit = isinstance(error, IntegerLimitError)
+            if scan_limit:
+                data = None  # not judged: no schema layer on a partial record
         finally:
             capture.close()
 
@@ -414,7 +421,7 @@ def build_report(path, parents=(), require_all=True, kind=None):
         # --- layer 1: schema validity (version-aware; unsupported contracts refused)
         schema = {"outcome": None}
         if data is None:
-            schema["outcome"] = "invalid"
+            schema["outcome"] = LIMIT_OUTCOME if scan_limit else "invalid"
             schema["detail"] = f"header could not be read: {scan_error}"
         else:
             try:
@@ -423,6 +430,9 @@ def build_report(path, parents=(), require_all=True, kind=None):
                 schema["outcome"] = "valid"
             except UnsupportedSchemaVersion as error:
                 schema["outcome"] = "refused-unsupported-schema"
+                schema["detail"] = str(error)
+            except IntegerLimitError as error:
+                schema["outcome"] = LIMIT_OUTCOME
                 schema["detail"] = str(error)
             except ValueError as error:
                 schema["outcome"] = "invalid"
@@ -704,8 +714,14 @@ def build_report(path, parents=(), require_all=True, kind=None):
 
 
 def outcome_exit_code(report):
-    """Map a report to the toolkit's documented exit-code family."""
-    return 0 if report["outcome"] in _PASS_OUTCOMES else 1
+    """Map a report to the toolkit's documented exit-code family: 4 for an
+    R13 limit outcome in the schema layer, as every command."""
+    if report["outcome"] in _PASS_OUTCOMES:
+        return 0
+    schema = report.get("layers", {}).get("schema", {})
+    if schema.get("outcome") == LIMIT_OUTCOME:
+        return 4
+    return 1
 
 
 def render_text(report):

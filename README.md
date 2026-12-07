@@ -192,12 +192,18 @@ NaN and infinite numbers (FORMAT.md R13), naming the field, including a float th
 overflows binary64 such as `1.0e+400`. Integer literals are exact at any length
 (R13): they are read and written exactly past Python's 4,300-digit `int`
 conversion limit, without changing that process-wide setting. The toolkit applies a
-documented resource limit of 100,000 digits (`bioheaders.MAX_INTEGER_DIGITS`;
-conversion time grows with the square of the length): a longer integer literal is
+documented resource limit of 100,000 digits per literal
+(`bioheaders.MAX_INTEGER_DIGITS`; conversion time grows with the square of the
+length) and of 1,000,000 digits for the literals of more than 600 digits in one
+document, a header, metadata file or JSON-LD or HTML document
+(`bioheaders._integers.MAX_INTEGER_DIGITS_TOTAL`), on top of the existing input
+size limits (1 MiB of header lines, 64 MiB of metadata). Past either, the record is
 an R13 limit outcome, neither valid nor invalid. Every command reports it with
-the value's location and the limit and exits with status 4, not 1; the library
-raises `bioheaders.IntegerLimitError` (a `ValueError`), and `assess` reports the
-record's conformance as not assessed (`input-unreadable`). They also print a
+the value's location and the limit and exits with status 4, not 1, also when the
+record has other errors (it is not judged) and when the value is in a
+`verify-links` parent; the library raises `bioheaders.IntegerLimitError` (a
+`ValueError`), `assess` reports the record's conformance as not assessed
+(`input-unreadable`), and `npp` reports a `limit-outcome` schema layer. They also print a
 warning, without changing the exit status, when a required value is empty in
 schemaVersion 2.0 or 1.0 metadata (until the next major schemaVersion), naming
 each empty string, list or object, an author without a non-empty `name`, or a
@@ -511,7 +517,10 @@ extra package, and everything works offline.
   1.8e308) is written as `{"@value": "<digits>", "@type":
   "http://www.w3.org/2001/XMLSchema#integer"}`, so a JSON-LD processor keeps it exactly,
   and read back as that integer (J1, FAIR-bioHeaders-Specification#319). Only that exact
-  spelling is canonical.
+  spelling is canonical. The schema.org export (`--jsonld-profile export`) writes such an
+  integer the same way; the specification does not set this for the export, so it is this
+  toolkit's choice, made so that a JSON-LD processor can read the export. FHP JSON-LD writes
+  integers as JSON numbers.
 - Other JSON-LD forms that use the FHR context or none (expanded, with value objects or
   explicit IRIs, or one record in `@graph`) are read by JSON-LD expansion (rules J3 to J5).
   The only context allowed is the FHR context, by its URL or as an embedded copy, alone and on
