@@ -1,0 +1,17 @@
+{
+  "status": "FHP-Specification PR #50 head (FHP JSON-LD R13 typed literal); not merged, not released. Repin to the merge commit after it merges.",
+  "repository": "FAIR-bioHeaders/FHP-Specification",
+  "revision": "a7b75782eec19b47a523195412ab6269c4857a55",
+  "files": [
+    {
+      "path": "tests/fixtures/fhp/jsonld/huge-integer/record.fhp.json",
+      "local": "tests/fixtures/fhp-jsonld-r13/record.fhp.json",
+      "sha256": "0608d6feff25a2b414d86c589442b4d6c9a32f12d995fd9d9400569bd187efa2"
+    },
+    {
+      "path": "tests/fixtures/fhp/jsonld/huge-integer/expected.fhp.jsonld",
+      "local": "tests/fixtures/fhp-jsonld-r13/expected.fhp.jsonld",
+      "sha256": "d25593df4314360a239d3b85c95eca9ab1b5c54d2d406fcc2a61d524e1375537"
+    }
+  ]
+}

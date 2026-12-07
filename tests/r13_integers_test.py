@@ -605,6 +605,102 @@ def test_script_element_writes_long_integers():
     assert "9" * 5000 in jsonld.script_element(document)
 
 
+# ------------------------------- FHP JSON-LD (FHP-Specification PR #50)
+
+FHP_R13 = ROOT / "tests" / "fixtures" / "fhp-jsonld-r13"
+FHP_R13_PROVENANCE = json.loads((FHP_R13 / "provenance.json").read_text())
+
+
+def _fhp_huge_record():
+    return _integers.loads((FHP_R13 / "record.fhp.json").read_text())
+
+
+def test_fhp_jsonld_fixture_provenance():
+    for entry in FHP_R13_PROVENANCE["files"]:
+        data = (ROOT / entry["local"]).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry["local"]
+
+
+def test_fhp_jsonld_writes_the_specifications_typed_literals():
+    """FHP canonical JSON-LD applies R13 as the FHR form does: an integer
+    outside the finite binary64 range is the xsd:integer typed literal, and
+    the output equals FHP-Specification's writer byte for byte."""
+    record = _fhp_huge_record()
+    expected = (FHP_R13 / "expected.fhp.jsonld").read_text(encoding="utf-8")
+    assert fhr(**copy.deepcopy(record)).output_jsonld() == expected
+    document = jsonld.fhp_to_jsonld(record)
+    residues = record["sequenceStats"]["totalResidues"]
+    assert document["sequenceStats"]["totalResidues"] == {
+        "@value": str(residues),
+        "@type": XSD_INTEGER,
+    }
+    assert document["sequenceStats"]["sequenceCount"] == 147520
+    assert document["source"][0]["sequenceCount"]["@type"] == XSD_INTEGER
+    assert jsonld.fhp_is_canonical(json.loads(expected))
+
+
+def test_fhp_jsonld_round_trip_is_exact():
+    record = _fhp_huge_record()
+    expected = (FHP_R13 / "expected.fhp.jsonld").read_text(encoding="utf-8")
+    back = jsonld.fhp_canonical_record(json.loads(expected))
+    assert back == record
+    assert type(back["sequenceStats"]["totalResidues"]) is int
+    again = fhr()
+    again.input_jsonld(expected)
+    assert again.sequenceStats == record["sequenceStats"]
+
+
+def test_fhp_jsonld_long_typed_literal_is_exact():
+    """Past Python's 4,300-digit default the literal is still exact."""
+    record = _fhp_huge_record()
+    record["sequenceStats"]["totalResidues"] = LONG
+    text = fhr(**copy.deepcopy(record)).output_jsonld()
+    document = _integers.loads(text)
+    assert document["sequenceStats"]["totalResidues"]["@value"] == "9" * 5000
+    again = fhr()
+    again.input_jsonld(text)
+    assert again.sequenceStats["totalResidues"] == LONG
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        {"@value": "1" + "0" * 400, "@type": "xsd:integer"},
+        {"@value": "+1" + "0" * 400, "@type": XSD_INTEGER},
+        {"@value": "01" + "0" * 400, "@type": XSD_INTEGER},
+        {"@value": "12", "@type": XSD_INTEGER},
+        {"@value": 10**400, "@type": XSD_INTEGER},
+        {"@value": "1" + "0" * 400, "@type": XSD_INTEGER, "@language": "en"},
+    ],
+)
+def test_fhp_only_the_writers_integer_literal_is_canonical(node):
+    document = json.loads((FHP_R13 / "expected.fhp.jsonld").read_text())
+    document["sequenceStats"]["totalResidues"] = node
+    assert not jsonld.fhp_is_canonical(document)
+    with pytest.raises(ValueError, match="canonical FHP"):
+        jsonld.fhp_canonical_record(document)
+
+
+def test_fhp_jsonld_bare_number_is_still_read():
+    """A document written before the rule holds the bare number; it reads back."""
+    record = _fhp_huge_record()
+    document = json.loads((FHP_R13 / "expected.fhp.jsonld").read_text())
+    document["sequenceStats"]["totalResidues"] = record["sequenceStats"][
+        "totalResidues"
+    ]
+    document["source"][0]["sequenceCount"] = record["source"][0]["sequenceCount"]
+    assert jsonld.fhp_canonical_record(document) == record
+
+
+def test_fhp_jsonld_pyld_keeps_the_digits():
+    pyld = pytest.importorskip("pyld.jsonld")
+    record = _fhp_huge_record()
+    expanded = pyld.expand(jsonld.fhp_to_jsonld(record))
+    text = json.dumps(expanded)
+    assert str(record["sequenceStats"]["totalResidues"]) in text
+    assert str(record["source"][0]["sequenceCount"]) in text
+
+
 # --------------------------------------- review of #42: FHGM, verify-links
 
 

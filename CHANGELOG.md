@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **FHP canonical JSON-LD keeps huge integers exactly (FHP-Specification PR
+  #50, FORMAT.md R13).** The FHP writer wrote an integer outside the finite
+  binary64 range as a bare JSON number, which a JSON-LD processor cannot
+  expand. It now writes the same `xsd:integer` typed literal as the FHR
+  canonical form, `{"@value": "<digits>", "@type":
+  "http://www.w3.org/2001/XMLSchema#integer"}`, byte-identical to
+  FHP-Specification's reference writer, and `fhp_is_canonical` and
+  `fhp_canonical_record` accept that spelling only and restore the exact
+  integer. A document with the bare number is still read. The FHP context
+  and schema are unchanged. The fixture is vendored in
+  `tests/fixtures/fhp-jsonld-r13` with its provenance.
+
 - **Integer literals are exact at any length (FAIR-bioHeaders-Specification
   FORMAT.md R13, #318).** CPython refuses `int`/`str` conversion past 4,300
   digits by default, so every command and the API stopped on a longer
