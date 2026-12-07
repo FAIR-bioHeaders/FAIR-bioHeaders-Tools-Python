@@ -11,7 +11,7 @@
   evidence concept is `fair-bioheaders-limit-outcome` rather than
   `fair-bioheaders-invalid`. A report states the earliest report contract it
   satisfies: `report_version` is `1.1.0` only when a result or the
-  conformance section carries `limit-outcome`, and every other report stays
+  conformance section pairs `not_assessed` with `limit-outcome`, and every other report stays
   `1.0.0`, unchanged for 1.0.0 readers. The batch summary keeps `1.0.0` (it has no reasons). The bundled
   `assessment-report.schema.json` is the specification's 1.1.0 contract,
   byte-identical.

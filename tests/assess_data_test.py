@@ -6,6 +6,7 @@
 import json
 import os
 import re
+import subprocess
 from importlib.resources import files
 from pathlib import Path
 
@@ -33,7 +34,6 @@ SPEC = Path(
         ROOT.parent / "FAIR-bioHeaders-Specification",
     )
 )
-CONTRACTS = SPEC / "specs" / "010-fair-header-assessment" / "contracts"
 
 # RDA FAIR Data Maturity Model v1.0, Table 1 (doi:10.15497/rda00050).
 RDA_IDS = [
@@ -221,6 +221,18 @@ def test_data_files_are_package_resources():
     ["assessment-report.schema.json", "rubric.schema.json", "synonyms.schema.json"],
 )
 def test_schemas_are_byte_identical_to_the_specification(name):
-    if not CONTRACTS.is_dir():
-        pytest.skip("FHR-Specification checkout not found beside this repository")
-    assert (DATA / name).read_bytes() == (CONTRACTS / name).read_bytes()
+    if not SPEC.is_dir():
+        if os.environ.get("FHR_REQUIRE_SPECIFICATION"):
+            pytest.fail("required Specification checkout is missing")
+        pytest.skip("Specification checkout not found beside this repository")
+    local = DATA / name
+    pins = json.loads((ROOT / "bioheaders/pins.json").read_text(encoding="utf-8"))
+    row = next(
+        r
+        for r in pins["references"]
+        if r.get("local") == local.relative_to(ROOT).as_posix()
+    )
+    authority = subprocess.check_output(
+        ["git", "-C", str(SPEC), "show", f"{row['revision']}:{row['path']}"]
+    )
+    assert local.read_bytes() == authority

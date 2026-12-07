@@ -58,6 +58,11 @@ jobs:
           git clone --quiet --depth 1 --branch "$release" https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification.git "$RUNNER_TEMP/FAIR-bioHeaders-Specification"
           test "$(git -C "$RUNNER_TEMP/FAIR-bioHeaders-Specification" rev-parse HEAD)" = "$expected"
           git -C "$RUNNER_TEMP/FAIR-bioHeaders-Specification" fetch --quiet --depth 1 origin '+refs/tags/*:refs/tags/*'
+          # Fetch assessment contracts pinned between Specification releases.
+          jq -r '.references[] | select(.class == "draft-contract" and (.local | startswith("bioheaders/assess/data/"))) | .revision' bioheaders/pins.json |
+            sort -u | while read -r rev; do
+              git -C "$RUNNER_TEMP/FAIR-bioHeaders-Specification" fetch --quiet --depth 1 origin "$rev"
+            done
       - name: Test installed commands and library
         env:
           FHR_REQUIRE_FAIDX_TOOLS: '1'
