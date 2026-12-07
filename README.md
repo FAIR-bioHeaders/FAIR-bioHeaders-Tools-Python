@@ -2,6 +2,7 @@
 
 [![Tests](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/workflows/pytest.yaml/badge.svg?branch=main)](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/workflows/pytest.yaml)
 [![Specification DOI](https://img.shields.io/badge/Specification_DOI-10.5281%2Fzenodo.6762549-blue)](https://doi.org/10.5281/zenodo.6762549)
+[![Python toolkit DOI](https://img.shields.io/badge/Python_toolkit_DOI-10.5281%2Fzenodo.24576019-blue)](https://doi.org/10.5281/zenodo.24576019)
 [![File Converter DOI](https://img.shields.io/badge/File_Converter_DOI-10.5281%2Fzenodo.6762547-blue)](https://doi.org/10.5281/zenodo.6762547)
 
 Convert and validate FAIR-bioHeaders Reference genome (FHR) metadata in JSON,
@@ -22,7 +23,9 @@ this repository was imported from it with its history preserved (see
 [the relocation record](docs/relocation/README.md)). Package, import and command
 names are unchanged.
 
-### Published specification support in this checkout
+The [Python toolkit archive](https://doi.org/10.5281/zenodo.24576019) groups releases from this repository. Cite [v0.14.0](https://doi.org/10.5281/zenodo.24576020) for that exact release. The File Converter badge links the historical toolkit lineage.
+
+## Published specification support in this checkout
 
 Toolkit 0.14.0, like 0.13.1, deliberately bundles specification v0.6.1, v0.7.0 and v0.8.0
 from their immutable tags. FHT 1.0 uses normal validation, verification,
