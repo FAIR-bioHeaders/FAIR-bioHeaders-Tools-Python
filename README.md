@@ -23,7 +23,7 @@ this repository was imported from it with its history preserved (see
 [the relocation record](docs/relocation/README.md)). Package, import and command
 names are unchanged.
 
-#The [Python toolkit archive](https://doi.org/10.5281/zenodo.24576019) groups releases from this repository. Cite [v0.14.0](https://doi.org/10.5281/zenodo.24576020) for that exact release. The File Converter badge links the historical toolkit lineage.
+The [Python toolkit archive](https://doi.org/10.5281/zenodo.24576019) groups releases from this repository. Cite [v0.14.0](https://doi.org/10.5281/zenodo.24576020) for that exact release. The File Converter badge links the historical toolkit lineage.
 
 ## Published specification support in this checkout
 
