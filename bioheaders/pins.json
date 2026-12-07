@@ -760,6 +760,36 @@
       "bytes": 12039,
       "recorded_in": "bioheaders/schemas/bundled.json modelContracts.FHGM.files.record",
       "note": "Native model contract; implementation remains opt-in independently of publication."
+    },
+    {
+      "id": "fhp-r13-record.fhp.json@c8a326e",
+      "repository": "FAIR-bioHeaders/FHP-Specification",
+      "revision": "c8a326ef034d210380d24e81a0488d9d80bc7a87",
+      "revision_kind": "commit",
+      "path": "tests/fixtures/fhp/jsonld/huge-integer/record.fhp.json",
+      "local": "tests/fixtures/fhp-jsonld-r13/record.fhp.json",
+      "label": "draft, not acceptance",
+      "sha256": "0608d6feff25a2b414d86c589442b4d6c9a32f12d995fd9d9400569bd187efa2",
+      "bytes": 2406,
+      "note": "FHP JSON-LD exact-integer fixture from merged FHP-Specification #50.",
+      "recorded_in": "tests/fixtures/fhp-jsonld-r13/provenance.json",
+      "recorded": "2026-12-07",
+      "class": "conformance-suite"
+    },
+    {
+      "id": "fhp-r13-expected.fhp.jsonld@c8a326e",
+      "repository": "FAIR-bioHeaders/FHP-Specification",
+      "revision": "c8a326ef034d210380d24e81a0488d9d80bc7a87",
+      "revision_kind": "commit",
+      "path": "tests/fixtures/fhp/jsonld/huge-integer/expected.fhp.jsonld",
+      "local": "tests/fixtures/fhp-jsonld-r13/expected.fhp.jsonld",
+      "label": "draft, not acceptance",
+      "sha256": "d25593df4314360a239d3b85c95eca9ab1b5c54d2d406fcc2a61d524e1375537",
+      "bytes": 10140,
+      "note": "FHP JSON-LD exact-integer fixture from merged FHP-Specification #50.",
+      "recorded_in": "tests/fixtures/fhp-jsonld-r13/provenance.json",
+      "recorded": "2026-12-07",
+      "class": "conformance-suite"
     }
   ]
 }

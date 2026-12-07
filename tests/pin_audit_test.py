@@ -164,7 +164,8 @@ def test_shipped_digests_are_the_bytes_in_this_checkout():
     # silently lost its local file would otherwise stop being checked at all.
     # Actual v0.6.1/v0.7.0 adoption added seven schema/two context rows;
     # v0.8.0 adds four immutable header-reference rows and one native model.
-    assert checked == 43, "expected 43 rows with a local copy, saw {}".format(checked)
+    # FHP JSON-LD R13 adds the record and its expected serialization.
+    assert checked == 45, "expected 45 rows with a local copy, saw {}".format(checked)
 
 
 def test_released_rows_name_tags_and_drafts_name_commits():
