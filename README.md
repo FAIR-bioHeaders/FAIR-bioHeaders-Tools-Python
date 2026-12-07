@@ -206,7 +206,7 @@ the value's location and the limit and exits with status 4, not 1, also when the
 record has other errors (it is not judged) and when the value is in a
 `verify-links` parent; the library raises `bioheaders.IntegerLimitError` (a
 `ValueError`), `assess` reports the record's conformance as not assessed
-(`input-unreadable`), and `npp` reports a `limit-outcome` schema layer. They also print a
+(`limit-outcome`, report contract 1.1.0), and `npp` reports a `limit-outcome` schema layer. They also print a
 warning, without changing the exit status, when a required value is empty in
 schemaVersion 2.0 or 1.0 metadata (until the next major schemaVersion), naming
 each empty string, list or object, an author without a non-empty `name`, or a

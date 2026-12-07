@@ -8,6 +8,8 @@ from importlib.resources import files
 
 from assess_helpers import FIXTURES, assess, result
 
+from bioheaders.assess.model import AssessmentReport, ConformanceResult, InputFile
+
 CANONICAL = (
     "https://raw.githubusercontent.com/FAIR-bioHeaders/FHR-Specification/main/fhr.json"
 )
@@ -107,3 +109,19 @@ def test_no_fair_bioheaders_lines_means_no_conformance_section():
         assess("ncbi-refseq_gff3_GCF_000002985.6_WBcel235_genomic.gff")["conformance"]
         is None
     )
+
+
+def test_report_version_distinguishes_limit_outcome_from_invalid_diagnostic():
+    report = AssessmentReport(
+        tool_version="test",
+        rubric_version="test",
+        synonyms_version="test",
+        reference_versions={},
+        attribution="",
+        input=InputFile("sample.fa", 0, "none", "fasta", "name", "header"),
+    )
+    for status, version in [("invalid", "1.0.0"), ("not_assessed", "1.1.0")]:
+        report.conformance = ConformanceResult(
+            None, None, None, None, status, "limit-outcome"
+        )
+        assert report.report_version == version

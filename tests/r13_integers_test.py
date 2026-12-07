@@ -363,7 +363,7 @@ def test_assess_does_not_call_a_limit_outcome_invalid(metadata, tmp_path, monkey
     monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
     lines = [b";~genome: g\n", b";~x-big: " + b"9" * 5000 + b"\n"]
     result, read = check(lines, b";~")
-    assert (result.result, result.reason) == ("not_assessed", "input-unreadable")
+    assert (result.result, result.reason) == ("not_assessed", "limit-outcome")
     assert read is None
 
 
@@ -547,6 +547,57 @@ def test_assess_json_and_batch_reports_print_long_integers(
         assert status == 0, err
         for path in (tmp_path / f"out-{mode}").glob("*.json"):
             _integers.loads(path.read_text())
+
+
+def test_assess_report_names_the_limit_outcome(metadata, tmp_path, monkeypatch, capsys):
+    """Over the limit, ``assess`` reports conformance and the indicators that
+    cite it as not assessed with the ``limit-outcome`` reason, which report
+    contract 1.1.0 added; the report states 1.1.0 and conforms to the bundled
+    contract. A report without the reason stays 1.0.0 (the earliest contract
+    it satisfies), so a 1.0.0 reader still reads it."""
+    from jsonschema import Draft202012Validator, FormatChecker
+
+    from bioheaders.assess import data
+
+    validator = Draft202012Validator(
+        data.load().report_schema, format_checker=FormatChecker()
+    )
+    (tmp_path / "v.fa").write_bytes(_long_fasta(metadata))
+    monkeypatch.chdir(tmp_path)
+    status, out, err = run(
+        monkeypatch, capsys, "python", "assess", "v.fa", "--format", "json"
+    )
+    assert status == 0, err
+    report = _integers.loads(out)
+    assert report["report_version"] == "1.0.0"
+    assert not [r for r in report["results"] if r["reason"] == "limit-outcome"]
+    validator.validate(report)
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
+    status, out, err = run(
+        monkeypatch, capsys, "python", "assess", "v.fa", "--format", "json"
+    )
+    assert status == 0, err
+    report = _integers.loads(out)
+    assert report["report_version"] == "1.1.0"
+    conformance = report["conformance"]
+    assert (conformance["result"], conformance["reason"]) == (
+        "not_assessed",
+        "limit-outcome",
+    )
+    cited = {
+        r["indicator"]: (r["status"], r["reason"], r["method"])
+        for r in report["results"]
+        if r["reason"] == "limit-outcome"
+    }
+    assert cited == {
+        "RDA-R1.3-01M": ("not_assessed", "limit-outcome", "none"),
+        "RDA-R1.3-02M": ("not_assessed", "limit-outcome", "none"),
+    }
+    assert not [r for r in report["results"] if r["reason"] == "input-unreadable"]
+    header = [e for e in report["evidence"] if e["convention"] == "fair-bioheaders"]
+    assert header
+    assert all(e["concepts"] == ["fair-bioheaders-limit-outcome"] for e in header)
+    validator.validate(report)
 
 
 def test_npp_report_prints_long_integers_and_limit_outcomes(
