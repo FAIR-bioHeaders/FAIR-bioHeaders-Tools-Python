@@ -362,9 +362,12 @@ class AssessmentReport:
     @property
     def report_version(self):
         """The earliest report contract this report satisfies: 1.1.0 added the
-        ``limit-outcome`` reason, so a report that uses it is 1.1.0 and any
-        other report stays 1.0.0, readable by 1.0.0 readers."""
+        ``limit-outcome`` reason, so a report that uses it (in a result or in
+        the conformance section) is 1.1.0 and any other report stays 1.0.0,
+        readable by 1.0.0 readers."""
         if any(result.reason == "limit-outcome" for result in self.results):
+            return "1.1.0"
+        if self.conformance is not None and self.conformance.reason == "limit-outcome":
             return "1.1.0"
         return "1.0.0"
 

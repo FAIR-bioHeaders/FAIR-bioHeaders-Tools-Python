@@ -325,16 +325,16 @@
       "commit": "0ae18b00ee4bd71ab2dc28bae706b0f9d195076b"
     },
     {
-      "id": "assessment-report.schema.json@e3ded5b",
+      "id": "assessment-report.schema.json@4dae840",
       "class": "draft-contract",
       "repository": "FAIR-bioHeaders/FAIR-bioHeaders-Specification",
-      "revision": "e3ded5bbb8de70d9d514d096403586f72d622ae5",
+      "revision": "4dae84004907fecb5ae672607422aa42f9e6c419",
       "revision_kind": "commit",
       "path": "specs/010-fair-header-assessment/contracts/assessment-report.schema.json",
       "local": "bioheaders/assess/data/assessment-report.schema.json",
       "label": "draft, not acceptance",
-      "sha256": "e6ad06ebd3e524e72e5e4cd57dc48d5774024e38eb0ea1598b192fa2f68297c1",
-      "bytes": 15630,
+      "sha256": "d31d8b281bf8d877aa4183ff270daf1f37bad1dbe2ee9488d56394f0da5f6fd4",
+      "bytes": 15852,
       "note": "assess report contract 1.1.0 (limit-outcome), shipped byte-identical; pinned to the head of FAIR-bioHeaders-Specification PR #323 until it merges, then to its merge commit, and to the release tag once a specification release contains it (1.0.0 was f94e8eda at tag v0.6.0)",
       "recorded_in": "AGENTS.md repository map",
       "recorded": "2026-12-07"
