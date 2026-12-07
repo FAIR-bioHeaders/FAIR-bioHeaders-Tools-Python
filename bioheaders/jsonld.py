@@ -1300,7 +1300,9 @@ def fhp_looks_like_record(document):
 
 
 def fhp_is_canonical(document, context=None):
-    """Rule J1 for FHP: the bundled FHP context, and no keyword but @type."""
+    """Rule J1 for FHP: the bundled FHP context, and no keyword but @type, except
+    the writer's exact-huge-integer value object (FORMAT.md R13; FHP-Specification
+    docs/JSONLD.md, FHP section)."""
     if not isinstance(document, dict) or "@context" not in document:
         return False
     bundled = (load_fhp_context() if context is None else context)["@context"]
@@ -1313,7 +1315,7 @@ def fhp_is_canonical(document, context=None):
         return False
     if "@id" in document and not isinstance(document["@id"], str):
         return False
-    return _plain(document, True)
+    return _plain(document, True, integers=True)
 
 
 def _fhp_typed_node(kind, value):
@@ -1351,7 +1353,9 @@ def _fhp_typed(key, value):
 
 def fhp_to_jsonld(record, context=None):
     """The canonical JSON-LD document for an FHP record (loss-preserving, except
-    that extension fields are left out, as in FHR's rule J9)."""
+    that extension fields are left out, as in FHR's rule J9). An integer outside
+    the finite binary64 range is the xsd:integer typed literal (R13), as in the
+    FHR canonical form."""
     record = extensions.without_extensions(record)
     _check_reserved(record, "")
     for key in (URL_TERM, *FHP_RESERVED_ROOT):
@@ -1366,7 +1370,7 @@ def fhp_to_jsonld(record, context=None):
         if key == "documentation" and is_web_url(value):
             document[URL_TERM] = value
         else:
-            document[key] = _fhp_typed(key, value)
+            document[key] = _exact_numbers(_fhp_typed(key, value))
     return document
 
 

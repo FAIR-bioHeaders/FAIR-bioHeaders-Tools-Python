@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **FHP canonical JSON-LD keeps huge integers exactly (FHP-Specification PR
+  #50, FORMAT.md R13).** The FHP writer wrote an integer outside the finite
+  binary64 range as a bare JSON number, which a JSON-LD processor cannot
+  expand. It now writes the same `xsd:integer` typed literal as the FHR
+  canonical form, `{"@value": "<digits>", "@type":
+  "http://www.w3.org/2001/XMLSchema#integer"}`, byte-identical to
+  FHP-Specification's reference writer, and `fhp_is_canonical` and
+  `fhp_canonical_record` accept that spelling only and restore the exact
+  integer. A document with the bare number is still read. The FHP context
+  and schema are unchanged. The fixture is vendored in
+  `tests/fixtures/fhp-jsonld-r13` with its provenance.
+
 - **`assess` names the R13 limit outcome (assessment report contract 1.1.0).**
   A header that is a limit outcome is now reported with conformance
   `not_assessed`, reason `limit-outcome` (added by FAIR-bioHeaders-Specification

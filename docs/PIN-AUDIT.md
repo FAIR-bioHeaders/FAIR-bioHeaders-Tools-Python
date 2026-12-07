@@ -175,7 +175,7 @@ than added later:
 | --- | --- | --- | --- |
 | `released-contract` | a specification release's published bytes | **tag** | 38 |
 | `draft-contract` | the owning development repository at a recorded commit | commit | 5 |
-| `conformance-suite` | the owning repository's `conformance/manifest.json` at a recorded revision | commit / tag | 4 |
+| `conformance-suite` | the owning repository's conformance manifest or fixture at a recorded revision | commit / tag | 6 |
 | `base-carrier` | the released schema a draft embeds, at the tag that draft pins | **tag** | 2 |
 | `copied-tree` | a byte-copied upstream directory under one provenance record: (repository, revision, record) | **tag**, or commit for a labelled draft tree | 1 |
 
