@@ -1,7 +1,7 @@
 {
-  "status": "FHP-Specification PR #50 head (FHP JSON-LD R13 typed literal); not merged, not released. Repin to the merge commit after it merges.",
+  "status": "FHP-Specification PR #50 head after review (FHP JSON-LD R13 typed literal); not merged, not released. Repin to the merge commit after it merges.",
   "repository": "FAIR-bioHeaders/FHP-Specification",
-  "revision": "a7b75782eec19b47a523195412ab6269c4857a55",
+  "revision": "2f5e15e04f6435762cf395e6c4abefc2c768511e",
   "files": [
     {
       "path": "tests/fixtures/fhp/jsonld/huge-integer/record.fhp.json",
