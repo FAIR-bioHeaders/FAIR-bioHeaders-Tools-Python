@@ -51,7 +51,8 @@ tell it apart (`location`, `digits` and `limit` name the value and the limit). T
 CLI exits with status 4 for it. Shorter integers are exact at any length and need
 no `sys.set_int_max_str_digits` call; the toolkit never changes that setting.
 Values read this way are `bioheaders.ExactInt`, an `int` whose `str`, `repr` and
-decimal `format` are exact; printf-style `"%d" % value` is Python's own conversion
+decimal `format` are exact and match `int.__format__` (the `n` presentation
+does not apply the locale's digit grouping; it prints as `d`); printf-style `"%d" % value` is Python's own conversion
 and still applies the process's limit.
 
 Online assessment is opt-in; JSON-LD contexts and contract selection are offline.

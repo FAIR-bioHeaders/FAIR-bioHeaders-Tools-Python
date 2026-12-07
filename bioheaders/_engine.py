@@ -49,6 +49,7 @@ from collections import deque
 from contextlib import redirect_stderr, redirect_stdout
 
 from . import _integers
+from ._integers import IntegerLimitError
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.6"
@@ -476,32 +477,32 @@ def _vacuous_annotates_report(report):
     )
 
 
-#: Python's own message for an integer over its int/str conversion limit, from
-#: its start, so that other text (a genome name) cannot match it.
+#: Python's whole message for an integer over its int/str conversion limit
+#: (reading text, with the length; or writing an int), exactly as the engine
+#: reports it. Matched in full, so that no other text (a genome name in a
+#: message) can match it.
 PY_INT_LIMIT_TEXT = re.compile(
-    r"(?:^|: )Exceeds the limit \([0-9]+ digits\) for integer string conversion"
+    r"Exceeds the limit \([0-9]+ digits\) for integer string conversion"
+    r"(?:: value has [0-9]+ digits)?"
+    r"; use sys\.set_int_max_str_digits\(\) to increase the limit"
 )
 
 
 def stale_int_limit(value):
-    """Whether ``value`` (an engine report or reason) holds Python's message
-    for an integer over its default int/str conversion limit. The engine's
-    ``gff3_header_report`` and ``verify-links`` parent readings model the
-    toolkit's reader as bound by that limit, which it no longer is (it reads
-    integers exactly up to ``MAX_INTEGER_DIGITS`` digits, R13), so such a
-    result is not the Python path's and that path runs instead (a traced
-    ``integer-limit`` fallback)."""
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            if PY_INT_LIMIT_TEXT.search(item):
-                return True
-        elif isinstance(item, dict):
-            stack.extend(item.values())
-        elif isinstance(item, (list, tuple)):
-            stack.extend(item)
-    return False
+    """Whether ``value``, an engine ``gff3_header_report`` (its ``yaml``
+    layer failed) or a ``verify-links`` parent's ``unread`` reason, is
+    exactly Python's message for an integer over its default int/str
+    conversion limit. Those engine readings model the toolkit's reader as
+    bound by that limit, which it no longer is (it reads integers exactly up
+    to ``MAX_INTEGER_DIGITS`` digits, R13), so such a result is not the
+    Python path's and that path runs instead (a traced ``integer-limit``
+    fallback)."""
+    if isinstance(value, dict):
+        layer = value.get("yaml")
+        if not isinstance(layer, dict) or layer.get("ok") is not False:
+            return False
+        value = layer.get("message")
+    return isinstance(value, str) and PY_INT_LIMIT_TEXT.fullmatch(value) is not None
 
 
 def has_feature(name):
@@ -733,6 +734,8 @@ def validate(record, python_validate):
     try:
         # Integers of any length are written exactly; the engine reads them so.
         text = _integers.dumps(data, allow_nan=False)
+    except IntegerLimitError:
+        raise  # a limit outcome, never a not-json fallback
     except (TypeError, ValueError):
         # Not JSON data (a NaN or infinity, a non-string key): the Python
         # checks report it.
@@ -763,6 +766,8 @@ def python_reading_passes(report):
         return False
     try:
         text = _integers.dumps(record, allow_nan=False)
+    except IntegerLimitError:
+        raise  # a limit outcome, never the engine's verdict
     except (TypeError, ValueError):
         return False
     again = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")

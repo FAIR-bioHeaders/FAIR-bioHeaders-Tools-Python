@@ -113,20 +113,34 @@ def _group(digits, separator):
 
 
 def _format_decimal(value, spec):
-    """``format(value, spec)`` for a long int and a decimal spec, exactly.
-    Other presentations (``x``, ``b``, ``o``: power-of-two bases, which have no
-    limit; ``e``, ``f``, ``%``: through float) are Python's own."""
+    """``format(value, spec)`` for a long int and a decimal spec, exactly as
+    ``int.__format__`` gives it without the interpreter limit. Other
+    presentations (``x``, ``b``, ``o``: power-of-two bases, which have no
+    limit; ``e``, ``f``, ``%``: through float) are Python's own. The ``n``
+    presentation does not apply the locale's digit grouping (it prints as
+    ``d``)."""
     match = _DECIMAL_SPEC.fullmatch(spec)
     if value.bit_length() <= _SAFE_BITS or match is None:
         return int.__format__(int(value), spec)
+    int.__format__(0, spec)  # Python's own errors for a bad spec
     digits = _decimal_text(abs(value))
-    if match["group"]:
-        digits = _group(digits, match["group"])
     sign = "-" if value < 0 else {"+": "+", " ": " "}.get(match["sign"], "")
-    fill, align = match["fill"] or " ", match["align"]
-    if match["zero"] and not align:
-        fill, align = "0", "="
-    pad = max(0, int(match["width"] or 0) - len(sign) - len(digits))
+    zero = bool(match["zero"])
+    fill = match["fill"] or ("0" if zero else " ")
+    align = match["align"] or ("=" if zero else ">")
+    width = int(match["width"] or 0)
+    separator = match["group"]
+    if separator and fill == "0" and align == "=":
+        # Zero padding takes part in the grouping, as in CPython: enough
+        # zeros to fill the width, never a separator first.
+        least = width - len(sign)
+        count = len(digits)
+        while count + (count - 1) // 3 < least:
+            count += 1
+        return sign + _group(digits.rjust(count, "0"), separator)
+    if separator:
+        digits = _group(digits, separator)
+    pad = max(0, width - len(sign) - len(digits))
     if align == "=":
         return sign + fill * pad + digits
     body = sign + digits
@@ -223,17 +237,24 @@ def account(value):
 def exceeds_limits(value):
     """Whether JSON-like ``value`` holds an integer over MAX_INTEGER_DIGITS
     digits, or integers of more than 600 digits that total more than
-    MAX_INTEGER_DIGITS_TOTAL: what the readers report as a limit outcome."""
+    MAX_INTEGER_DIGITS_TOTAL: what the readers report as a limit outcome. A
+    container referenced more than once counts each time, as its JSON text
+    would; a cycle (which has no JSON text) is not followed round."""
     total = 0
-    stack = [value]
-    seen = set()
+    path = set()  # ids of the containers on the way to the current item
+    stack = [(False, value)]
     while stack:
-        item = stack.pop()
+        leaving, item = stack.pop()
+        if leaving:
+            path.discard(id(item))
+            continue
         if isinstance(item, (dict, list, tuple)):
-            if id(item) in seen:
+            if id(item) in path:
                 continue
-            seen.add(id(item))
-            stack.extend(item.values() if isinstance(item, dict) else item)
+            path.add(id(item))
+            stack.append((True, item))
+            values = item.values() if isinstance(item, dict) else item
+            stack.extend((False, child) for child in values)
         elif (
             isinstance(item, int)
             and not isinstance(item, bool)

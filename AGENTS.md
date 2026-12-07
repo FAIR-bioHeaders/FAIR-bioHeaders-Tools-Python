@@ -155,7 +155,7 @@ Since ABI 0.5, two more paths run through the engine.
   - an integer over Python's default 4300-digit limit: the engine marks it
     `python-number`, a `divergence`, and the Python path, exact at any length,
     decides. `gff3.header_report` falls back (`integer-limit`) when the
-    engine's report holds Python's 4300-digit message, as for `verify-links`
+    engine's failed `yaml` layer is exactly Python's 4300-digit message, as for `verify-links`
     parents;
   - an engine without `fhgm_bundle` (`missing-feature`).
 

@@ -471,6 +471,25 @@ def test_a_non_finite_record_traces_its_fallback(metadata, monkeypatch, capsys, 
     assert status == 1 and "not a finite number" in err
 
 
+def test_engine_json_writing_never_turns_a_limit_into_not_json(
+    metadata, monkeypatch, trace
+):
+    """Should the ``python_int_limit`` guard ever miss, the JSON writer's
+    IntegerLimitError (a ValueError) stays a limit outcome: it is not caught
+    as a ``not-json`` record or an engine verdict."""
+    require_engine()
+    monkeypatch.setattr(_engine, "python_int_limit", lambda value: False)
+    record = fhr(**dict(metadata, **{"x-big": 10**200_000}))
+    with bioheaders_engine("rust"):
+        with pytest.raises(IntegerLimitError):
+            record.fhr_validate()
+        with pytest.raises(IntegerLimitError):
+            _engine.python_reading_passes(
+                type("Report", (), {"metadata": {"x-big": 10**200_000}})()
+            )
+    assert ("validate", "not-json") not in fallbacks(trace)
+
+
 def test_engine_stale_limit_messages_are_detected():
     message = (
         "Exceeds the limit (4300 digits) for integer string conversion: value has "
@@ -631,6 +650,30 @@ def test_parse_ignores_leading_zeros_for_the_limit(monkeypatch):
         "*^6001",
         "=6000",
         "06000",
+        # The 0 flag with an explicit align or fill, and with grouping: the
+        # zero padding is grouped only with fill 0 and align = (implied or
+        # given), never starting with a separator (5,000 digits group to
+        # 6,666 characters).
+        "<06001",
+        ">06001",
+        "^06001",
+        "*<06001",
+        "0>6010,",
+        "0<6010,",
+        "#=6700,",
+        "06001,",
+        "06667,",
+        "06668,",
+        "06669,",
+        "06670,",
+        "+06670,",
+        " 06671_",
+        "-06672_",
+        "=06670,",
+        "0=06670_",
+        "*>06670_",
+        "<06670,",
+        "06001n",
         "x",
         "o",
         "b",
@@ -652,6 +695,19 @@ def test_exact_int_formats_like_python(spec, sign):
     assert f"{ExactInt(value):{spec}}" == expected
 
 
+@pytest.mark.parametrize("spec", [",n", "_n", ",_", "06001,x"])
+def test_exact_int_rejects_bad_specs_like_python(spec):
+    with pytest.raises(ValueError) as expected:
+        format(1, spec)
+    with pytest.raises(ValueError) as got:
+        format(ExactInt(LONG), spec)
+    assert str(got.value) == str(expected.value)
+
+
+def test_n_presentation_is_documented_without_locale_grouping():
+    assert "locale" in _integers._format_decimal.__doc__
+
+
 def test_printf_percent_d_is_documented_as_pythons_own():
     assert "%d" in _integers.__doc__
     assert "%s" % ExactInt(LONG) == "9" * 5000
@@ -669,6 +725,22 @@ def test_circular_structures_are_refused_like_json():
     looped["self"] = looped
     assert _integers.settle(looped)["a"] == LONG
     assert not _integers.exceeds_limits(looped)
+
+
+def test_shared_containers_count_each_time_toward_the_total(monkeypatch):
+    """A container referenced twice is written twice, so its long integers
+    count twice toward MAX_INTEGER_DIGITS_TOTAL; a cycle still ends."""
+    monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS_TOTAL", 12_000)
+    shared = [LONG, LONG]  # 10,000 digits
+    assert not _integers.exceeds_limits({"a": shared})
+    assert _integers.exceeds_limits({"a": shared, "b": shared})
+    assert _integers.exceeds_limits([shared, (shared,)])
+    nested = {"x": shared}
+    assert _integers.exceeds_limits([nested, nested])
+    loop = [LONG, LONG]
+    loop.append(loop)
+    assert not _integers.exceeds_limits(loop)
+    assert _integers.exceeds_limits([loop, loop])
 
 
 def test_programmatic_integer_far_over_the_limit_fails_fast():
@@ -738,7 +810,27 @@ def test_stale_limit_match_is_anchored():
     assert not _engine.stale_int_limit(
         {"message": "genome named 'x for integer string conversion' not found"}
     )
+    message = (
+        "Exceeds the limit (4300 digits) for integer string conversion: value has "
+        "5000 digits; use sys.set_int_max_str_digits() to increase the limit"
+    )
+    assert _engine.stale_int_limit(message)
     assert _engine.stale_int_limit(
+        "Exceeds the limit (4300 digits) for integer string conversion; use "
+        "sys.set_int_max_str_digits() to increase the limit"
+    )
+    # User text holding the message (a genome or file name) never matches.
+    assert not _engine.stale_int_limit("x: " + message)
+    assert not _engine.stale_int_limit(message + " in g.fa")
+    assert not _engine.stale_int_limit(
         "g.fa: Exceeds the limit (4300 digits) for integer string conversion: "
         "value has 5000 digits"
+    )
+    # In a header report only a failed yaml layer counts.
+    assert not _engine.stale_int_limit(
+        {"genome_link": {"ok": False, "message": message}}
+    )
+    assert not _engine.stale_int_limit({"yaml": {"ok": True, "message": message}})
+    assert not _engine.stale_int_limit(
+        {"yaml": {"ok": False, "message": "genome 'x: " + message + "'"}}
     )
