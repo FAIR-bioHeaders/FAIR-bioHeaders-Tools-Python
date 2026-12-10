@@ -118,7 +118,7 @@ def test_incompatible_engine_is_refused(monkeypatch):
 
 def test_install_hint_names_the_pinned_engine():
     """The hint follows .github/engine-pin.json's commit and ABI: with a
-    released engine at this ABI (PyPI 0.6.0 has ABI 0.6, not 0.7) it says to pip
+    released engine at this ABI (PyPI 0.7.0 has ABI 0.7) it says to pip
     install it; until one exists, to build from that commit."""
     pin = json.loads(
         (Path(__file__).parents[1] / ".github" / "engine-pin.json").read_text()

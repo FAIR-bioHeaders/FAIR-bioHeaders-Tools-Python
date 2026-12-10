@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The engine pin moves to the released `core-v0.7.0` (`0c4b06e`;
+  `fair-bioheaders-tools` 0.7.0 on PyPI, ABI 0.7); the Engine mode workflow
+  still builds that commit from source. The ABI is unchanged from the
+  previous pin (a Tools `main` commit, 9e22533, package version 0.6.0). The
+  engine-missing and ABI-mismatch errors now say `pip install
+  fair-bioheaders-tools` (`ENGINE_RELEASED`), as PyPI's 0.7.0 has ABI 0.7.
+
 - The engine pin moves to the FAIR-bioHeaders-Tools `main` merge commit of
   #309, `9e22533` (package version 0.6.0, ABI 0.7: the SeqCol limit
   `seqcol_memory_bytes` is separate from the in-memory decompressed-bytes

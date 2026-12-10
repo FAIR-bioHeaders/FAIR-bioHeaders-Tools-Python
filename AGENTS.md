@@ -197,7 +197,7 @@ Since ABI 0.5, two more paths run through the engine.
   (`gzip-magic`): the toolkit decompresses once, in `open_input`, and the
   engine would sniff and decompress it again.
 
-The pin names the Tools `main` merge commit of #309 (`9e22533`, package version 0.6.0, ABI 0.7, with the separate SeqCol limit; no release has ABI 0.7 yet). Between releases it may name a Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
+The pin names the released `core-v0.7.0` commit (`0c4b06e`; `fair-bioheaders-tools` 0.7.0 on PyPI, ABI 0.7, with the separate SeqCol limit). Between releases it may name a Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
 `.github/engine-pin.json` names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,
