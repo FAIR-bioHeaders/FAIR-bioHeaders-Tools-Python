@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The engine pin moves to the FAIR-bioHeaders-Tools `main` merge commit of
+  #309, `9e22533` (package version 0.6.0, ABI 0.7: the SeqCol limit
+  `seqcol_memory_bytes` is separate from the in-memory decompressed-bytes
+  limit). `REQUIRED_ABI` is now `0.7`. No release has ABI 0.7 yet (PyPI's
+  0.6.0 has ABI 0.6), so `ENGINE_RELEASED` is `False` and the install hint
+  says to build the engine from that commit until the next `core-v*`
+  release. The toolkit never computes SeqCol digests, so no toolkit
+  behavior changes.
+
 - **FHP canonical JSON-LD keeps huge integers exactly (FHP-Specification PR
   #50, FORMAT.md R13).** The FHP writer wrote an integer outside the finite
   binary64 range as a bare JSON number, which a JSON-LD processor cannot

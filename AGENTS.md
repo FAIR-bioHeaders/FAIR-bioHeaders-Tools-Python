@@ -96,7 +96,7 @@ The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` s
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
 The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
 `bioheaders.set_engine("rust")` selects the engine and raises `ImportError` when it is missing or
-has another ABI (no silent fallback). With the engine (ABI 0.6), `strip` and `verify-links` also
+has another ABI (no silent fallback). With the engine (ABI 0.7), `strip` and `verify-links` also
 run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
 the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
 and a legacy `/fhr.json` parent, stdin, non-regular and unreadable inputs stay on the Python
@@ -197,7 +197,7 @@ Since ABI 0.5, two more paths run through the engine.
   (`gzip-magic`): the toolkit decompresses once, in `open_input`, and the
   engine would sniff and decompress it again.
 
-The pin names the released `core-v0.6.0` commit (`b1f1468`; `fair-bioheaders-tools` 0.6.0 on PyPI, ABI 0.6, with the `validate-whole` operation). Between releases it may name a Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
+The pin names the Tools `main` merge commit of #309 (`9e22533`, package version 0.6.0, ABI 0.7, with the separate SeqCol limit; no release has ABI 0.7 yet). Between releases it may name a Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
 `.github/engine-pin.json` names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
 `scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
 tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,

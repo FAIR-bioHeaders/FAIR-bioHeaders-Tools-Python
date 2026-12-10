@@ -91,9 +91,9 @@ test does not establish that Janeway, Galaxy, or another consumer has migrated.
 
 | Artifact | Identity |
 |-----------|----------|
-| Published Toolkit | `fair-bioheaders` 0.14.0; consult its [PyPI metadata](https://pypi.org/project/fair-bioheaders/0.14.0/) for the published Python floor |
+| Published Toolkit | `fair-bioheaders` 0.14.1; consult its [PyPI metadata](https://pypi.org/project/fair-bioheaders/0.14.1/) for the published Python floor |
 | Published engine | `fair-bioheaders-tools` 0.6.0, ABI 0.6, Tools tag `core-v0.6.0` at `b1f1468eee8a6594a2d699137780fcca90faa74a` |
-| Toolkit engine pin | The released `core-v0.6.0`, Tools commit `b1f1468eee8a6594a2d699137780fcca90faa74a`, package version 0.6.0 and ABI 0.6 (see [engine-pin.json](../.github/engine-pin.json)); `pip install fair-bioheaders-tools` gives it |
+| Toolkit development pin (ABI 0.7) | Tools commit `9e22533e06f88a0c204e5adffb7691926efef6c1` (the merge of #309, which separates the SeqCol limit), package version 0.6.0 and ABI 0.7 (see [engine-pin.json](../.github/engine-pin.json)). It is not the PyPI 0.6.0 wheel, which has ABI 0.6; until an ABI 0.7 release, build the engine from this commit |
 | Bundled schema release | `v0.8.0` in [bundled.json](../bioheaders/schemas/bundled.json); check the corresponding release and file map |
 
 ## Current Support Boundaries
