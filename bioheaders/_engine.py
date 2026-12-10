@@ -56,7 +56,7 @@ REQUIRED_ABI = "0.7"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
 ENGINE_COMMIT = "9e22533e06f88a0c204e5adffb7691926efef6c1"
-#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
+#: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``.
 #: Until one does (PyPI's 0.6.0 has ABI 0.6), the hint says to build the
 #: engine from ``ENGINE_COMMIT``.
 ENGINE_RELEASED = False
