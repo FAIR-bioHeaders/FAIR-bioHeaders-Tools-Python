@@ -55,9 +55,9 @@ from ._integers import IntegerLimitError
 REQUIRED_ABI = "0.7"
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "0c4b06e089e841f42bf5eeb5c54fe39ae770f940"
+ENGINE_COMMIT = "d51dad2e4fb8dd5180e7894dfdbdcac3ee35b103"
 #: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
-#: (0.7.0 on PyPI has ABI 0.7). Until one does, the hint says to build the
+#: (0.8.0 on PyPI has ABI 0.7). Until one does, the hint says to build the
 #: engine from ``ENGINE_COMMIT``.
 ENGINE_RELEASED = True
 #: Bytes of a non-seekable input kept for replaying a failure's message.
