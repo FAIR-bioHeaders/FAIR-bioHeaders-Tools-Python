@@ -92,8 +92,8 @@ test does not establish that Janeway, Galaxy, or another consumer has migrated.
 | Artifact | Identity |
 |-----------|----------|
 | Published Toolkit | `fair-bioheaders` 0.14.1; consult its [PyPI metadata](https://pypi.org/project/fair-bioheaders/0.14.1/) for the published Python floor |
-| Published engine | `fair-bioheaders-tools` 0.8.0, ABI 0.7, Tools tag `core-v0.8.0` at `d51dad2e4fb8dd5180e7894dfdbdcac3ee35b103` |
-| Toolkit engine pin | The released `core-v0.8.0`, Tools commit `d51dad2e4fb8dd5180e7894dfdbdcac3ee35b103`, package version 0.8.0 and ABI 0.7 (see [engine-pin.json](../.github/engine-pin.json)); `pip install fair-bioheaders-tools` gives it |
+| Published engine | `fair-bioheaders-tools` 0.9.0, ABI 0.7, Tools tag `core-v0.9.0` at `0775c13938aec9081d613eb976de7e9775bf2f3c` |
+| Toolkit engine pin | The released `core-v0.9.0`, Tools commit `0775c13938aec9081d613eb976de7e9775bf2f3c`, package version 0.9.0 and ABI 0.7 (see [engine-pin.json](../.github/engine-pin.json)); `pip install fair-bioheaders-tools` gives it |
 | Bundled schema release | `v0.8.0` in [bundled.json](../bioheaders/schemas/bundled.json); check the corresponding release and file map |
 
 ## Current Support Boundaries

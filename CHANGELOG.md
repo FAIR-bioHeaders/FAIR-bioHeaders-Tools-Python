@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The engine pin moves to the released `core-v0.9.0` (`0775c13`;
+  `fair-bioheaders-tools` 0.9.0 on PyPI, ABI 0.7, unchanged from the
+  `core-v0.8.0` pin); the Engine mode workflow still builds that commit from
+  source. Engine 0.9.0 reports the first size limit crossed, in byte order
+  (FAIR-bioHeaders/FAIR-bioHeaders-Tools#319).
+
 - The engine pin moves to the released `core-v0.8.0` (`d51dad2`;
   `fair-bioheaders-tools` 0.8.0 on PyPI, ABI 0.7, unchanged from the
   `core-v0.7.0` pin); the Engine mode workflow still builds that commit from
