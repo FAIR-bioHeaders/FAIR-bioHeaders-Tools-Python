@@ -84,7 +84,7 @@ Appendix B and Appendix C.
 | Class | Meaning |
 | --- | --- |
 | **A** | Relocated Python-toolkit surface; maintained in Tools-Python; Tools copy is a gated cleanup candidate. |
-| **B** | Python-language surface of the Rust engine binding (PyO3 crate): shim, native acceptance tests, benchmark. |
+| **B** | Python-language surface of the Rust engine binding (PyO3 crate): shim, installed-wheel acceptance tests, benchmark. |
 | **C** | Rust development, CI, release or generator helper written in Python; must be replaced natively or moved to a Python-owning repository. |
 | **D** | Galaxy integration (wrappers, CI, round-trip harness, metadata helper). |
 | **E** | Historical evidence or benchmark artifact; not executable product. |
@@ -94,25 +94,119 @@ Counts are accounting only. **A file count is not functional parity**: 158 paths
 not mean 158 independent behaviours, and one Rust module may replace several Python
 modules or none.
 
-### 3.3 Audit rule (empty or unclassified fails)
+### 3.3 Audit (both blocks; empty or unclassified fails)
 
-Appendix A is machine-readable (`GROUP<TAB>path`). The audit is:
+Appendix A is the tracked-Python ledger (`GROUP<TAB>path`). Appendix B is the
+embedded-Python ledger (`GROUP<TAB>file:line`, or `GROUP<TAB>file` for a whole
+file). The audit below validates the group column **before** extracting values,
+runs under `set -eu`, and terminates on every mismatch. It exits nonzero for a
+missing, substituted, duplicated or unclassified entry, and for an empty
+inventory.
 
 ```sh
-# from the Tools worktree; DOC points at this file in the Tools-Python checkout
-DOC=${DOC:?set DOC to this docs/PATH_HANDOFF_MATRIX.md}
-sed -n '/^```inventory-paths$/,/^```$/p' "$DOC" \
-  | grep -v '^```' | cut -f2 | sort > /tmp/inventory_paths.txt
-git ls-tree -r --name-only HEAD | grep -E '\.(py|pyi|ipynb)$' | sort > /tmp/actual_paths.txt
-diff -u /tmp/actual_paths.txt /tmp/inventory_paths.txt
-! grep -q UNCLASSIFIED /tmp/inventory_paths.txt
-[ "$(wc -l < /tmp/inventory_paths.txt)" -eq "$(wc -l < /tmp/actual_paths.txt)" ]
-[ -s /tmp/inventory_paths.txt ]
+#!/bin/sh
+# Audit both inventory blocks of docs/PATH_HANDOFF_MATRIX.md.
+# Run from the FAIR-bioHeaders-Tools worktree at the pinned revision.
+# Usage: sh audit.sh /path/to/PATH_HANDOFF_MATRIX.md
+set -eu
+DOC=${1:?usage: audit.sh DOC}
+TAB=$(printf '\t')
+GROUP_IDS="A1 A2 A3 A4 A5 A6 B1 B2 B3 C1 C2 C3 C4 C5 C6 C7 D1 D2 D3 D4 E1 E2 F1 F2"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+block() { sed -n "/^\`\`\`$1\$/,/^\`\`\`\$/p" "$DOC" | grep -v '^```' || true; }
+valid_rows() {
+  awk -F"$TAB" -v groups="$GROUP_IDS" '
+    NF != 2 { printf "row %d: expected GROUP<TAB>value\n", NR; bad = 1; next }
+    $2 == "" { printf "row %d: empty value\n", NR; bad = 1 }
+    index(" " groups " ", " " $1 " ") == 0 {
+      printf "row %d: undefined group %s\n", NR, $1; bad = 1
+    }
+    END { exit bad }' "$1"
+}
+
+# ---- 1. Tracked Python paths (Appendix A)
+block inventory-paths > "$tmp/rows"
+[ -s "$tmp/rows" ] || fail "empty tracked-Python inventory"
+valid_rows "$tmp/rows" || fail "invalid tracked-Python rows"
+cut -f2 "$tmp/rows" | sort > "$tmp/inv"
+git ls-tree -r --name-only HEAD | grep -E '\.(py|pyi|ipynb)$' | sort > "$tmp/act" || true
+[ -s "$tmp/act" ] || fail "no tracked Python paths found"
+diff -u "$tmp/act" "$tmp/inv" || fail "inventory does not match the tracked tree"
+[ -z "$(uniq -d "$tmp/inv")" ] || fail "duplicate tracked-Python path"
+[ "$(wc -l < "$tmp/inv")" -eq "$(wc -l < "$tmp/act")" ] || fail "tracked-Python count mismatch"
+echo "PASS tracked-Python: $(wc -l < "$tmp/inv") paths"
+
+# ---- 2. Embedded/inline Python sites (Appendix B)
+scan() {
+  FILES=$(git ls-tree -r --name-only HEAD | grep -E \
+    '(^\.github/workflows/.*\.ya?ml$|^galaxy/.*\.(sh|xml)$|^release/.*\.sh$|^scripts/.*\.sh$|^crates/fair-bioheaders-tools-wasm/packaging/build\.sh$|^\.specify/scripts/bash/.*\.sh$)')
+  for f in $FILES; do
+    awk -v F="$f" '
+      !/^[[:space:]]*#/ && !/^[[:space:]]*<!--/ &&
+      !/(setup-python|python-version|python: [\x27$[]|matrix\.python|python -m pip|python3 -m pip|python -m venv|poetry |pip install|pip wheel|for candidate in \/opt\/python|vpy=)/ &&
+      !/(working-directory|manifest=|--manifest-path|mv ")[^ ]*fair-bioheaders-tools-python/ &&
+      !/(THIRD-PARTY-LICENSES-SUPPLEMENT|--supplement-root|cargo .*exclude .*fair-bioheaders-tools-python)/ &&
+      (/(^|[^A-Za-z])python(3)?([^A-Za-z]|$)/ || /vpy.*<</) { print F ":" FNR }
+    ' "$f"
+  done
+}
+scan > "$tmp/actual_sites"
+block python-sites > "$tmp/sites"
+[ -s "$tmp/sites" ] || fail "empty embedded-Python inventory"
+valid_rows "$tmp/sites" || fail "invalid embedded-Python rows"
+[ -s "$tmp/actual_sites" ] || fail "embedded scan found no sites"
+# Every explicit ledger entry must be a real scanned site; a whole-file entry
+# must cover at least one scanned site.
+awk -F"$TAB" 'NR==FNR { actual[$0] = 1; next }
+  {
+    if ($2 ~ /:[0-9]+$/) { if (!($2 in actual)) { printf "stale ledger entry: %s\n", $2; bad = 1 } }
+    else {
+      found = 0
+      for (a in actual) if (substr(a, 1, length($2) + 1) == $2 ":") { found = 1; break }
+      if (!found) { printf "stale whole-file entry: %s\n", $2; bad = 1 }
+    }
+  }
+  END { exit bad }' "$tmp/actual_sites" "$tmp/sites" || fail "ledger has entries not present in the scan"
+# Expand whole-file entries and require the scan to be a subset of the ledger.
+awk -F"$TAB" 'NR==FNR { actual[++n] = $0; next }
+  {
+    if ($2 ~ /:[0-9]+$/) print $2
+    else for (i = 1; i <= n; i++) if (substr(actual[i], 1, length($2) + 1) == $2 ":") print actual[i]
+  }' "$tmp/actual_sites" "$tmp/sites" > "$tmp/ledger_expanded"
+[ -z "$(sort "$tmp/ledger_expanded" | uniq -d)" ] || fail "duplicate embedded-Python entry"
+sort -u "$tmp/ledger_expanded" > "$tmp/ledger_sorted"
+sort "$tmp/actual_sites" > "$tmp/actual_sorted"
+comm -23 "$tmp/actual_sorted" "$tmp/ledger_sorted" > "$tmp/unaccounted"
+[ ! -s "$tmp/unaccounted" ] || { echo "unaccounted sites:" >&2; cat "$tmp/unaccounted" >&2; fail "embedded scan has unaccounted sites"; }
+echo "PASS embedded-Python: $(wc -l < "$tmp/actual_sorted") sites, all accounted for"
 ```
 
-At this revision the expected result is: no diff, no `UNCLASSIFIED`, 158 = 158,
-and a non-empty file. An inventory that is empty, omits a path or contains an
-unclassified path fails.
+Receipts at this revision (`af98c82`):
+
+```
+PASS tracked-Python:      158 paths
+PASS embedded-Python:      117 sites, all accounted for
+```
+
+Negative controls were run against copies of this file; every one exits nonzero:
+
+| Control | Result |
+| --- | --- |
+| One tracked path removed | `FAIL: inventory does not match the tracked tree` (exit 1) |
+| One tracked path substituted | same failure (exit 1) |
+| One tracked path duplicated | same failure (exit 1) |
+| Group changed to `UNCLASSIFIED` | `undefined group UNCLASSIFIED` (exit 1) |
+| Tracked-Python block emptied | `FAIL: empty tracked-Python inventory` (exit 1) |
+| One embedded site removed | `unaccounted sites` (exit 1) |
+| Embedded site changed to a stale line | `stale ledger entry` (exit 1) |
+| Embedded entry duplicated | `FAIL: duplicate embedded-Python entry` (exit 1) |
+| Embedded group changed to `UNCLASSIFIED` | `undefined group UNCLASSIFIED` (exit 1) |
+| Embedded ledger emptied | `FAIL: empty embedded-Python inventory` (exit 1) |
+
+An inventory that is empty, omits a path or site, substitutes a value or contains
+an unclassified entry therefore fails rather than passing silently.
 
 ## 4. Responsibility records
 
@@ -175,15 +269,15 @@ membership is in Appendix A.
 
 ### A5 · Python packaging, container, plugin and examples
 
-- **Class / paths:** A (non-`.py`); `pyproject.toml`, `poetry.lock`, `pytest.ini`, `.flake8`, `Dockerfile`, `.dockerignore`, `docker/`, `compat/`, `plugins/`, `examples/`, `references/`; the owned documentation/spec paths are in Appendix C.
-- **Function:** Python package metadata and lock, lint/test config, the Python toolkit container, compatibility distribution, Claude plugin, examples and reference data.
+- **Class / paths:** A (non-`.py`); `pyproject.toml`, `poetry.lock`, `pytest.ini`, `.flake8`, `Dockerfile`, `.dockerignore`, `docker/`, `compat/`, `plugins/`, `examples/`, `references/`; the owned documentation/spec paths are in Appendix C. The Python toolkit container workflows `container.yml` and `dockerfile.yml` belong here too.
+- **Function:** Python package metadata and lock, lint/test config, the Python toolkit container and its image workflows, compatibility distribution, Claude plugin, examples and reference data.
 - **Consuming repositories:** Tools-Python (future Python/PyPI/container ownership per the December 1 registry routing); Galaxy and Nextflow consume published toolkit/container artifacts.
-- **Intended owner:** Tools-Python (Python/PyPI/container), with Rust container ownership separate in #210.
+- **Intended owner:** Tools-Python (Python/PyPI/container). The Rust Alpine runtime container (`container-alpine.yml`) is separately Rust-owned in #210.
 - **Accepted replacement:** Tools-Python packaging at the pin; published toolkit 0.14.1.
-- **Immutable evidence:** relocation record; guard rules list every path; `Dockerfile` installs `fair_bioheaders` wheel, not the Rust engine.
+- **Immutable evidence:** relocation record; guard rules list every path; `Dockerfile` installs the `fair_bioheaders` wheel, not the Rust engine. `container.yml` downloads `fair_bioheaders-*-py3-none-any.whl` and pushes `ghcr.io/fair-bioheaders/fair-bioheaders`; `dockerfile.yml` downloads the same wheel, builds the image and smoke-tests `bioheaders`/`fhr-convert`. Neither workflow builds the Rust engine.
 - **Missing tests:** `tests/container_test.py` exists in the relocated suite but container evidence is platform-dependent.
 - **Rollback mechanism:** published 0.14.1 wheel and historical container tags.
-- **Retirement prerequisite:** #206 D6 step 5 and #210 artifact handoff; do not confuse this Dockerfile with the Rust engine container workflows (`container.yml`, `container-alpine.yml`).
+- **Retirement prerequisite:** #206 D6 step 5 and #210 artifact handoff; retarget the two image workflows with the toolkit rather than deleting their behavior.
 - **Owning issue:** #206; #210 for registry/artifact routing.
 
 ### A6 · Relocated helper scripts still invoked from Tools
@@ -205,25 +299,25 @@ membership is in Appendix A.
 - **Function:** the Python facade over the compiled `_native` extension: `Engine`, `Report`, error and result types, stream/container helpers, `OPERATIONS`, ABI/version constants.
 - **Consuming repositories:** the `fair-bioheaders-tools` engine wheel (PyPI); Tools-Python's `bioheaders/_engine.py` adapter; Janeway/Galaxy/Nextflow only through those supported layers.
 - **Intended owner:** Tools (Rust crate). The PyO3/C-ABI crate is Rust even though this facade is Python; #266 explicitly forbids deleting it merely because of its directory name.
-- **Accepted replacement:** none. The shim *is* the engine's Python surface. A Rust/PyO3-native API without a hand-written Python shim, or a formal test-only binding exception, is not yet decided.
+- **Accepted replacement:** none. The shim *is* the engine's Python surface. Whether it can be folded into the native module is undecided; no binding exception is assumed.
 - **Immutable evidence:** engine 0.9.0/ABI 0.7 release; `core-v0.9.0`; pyproject module name `fair_bioheaders_tools._native`.
 - **Missing tests:** no Rust-side unit test of the facade; acceptance is the Python suite in B2. The module docstring still says microdata is outside the engine while `microdata_export`/`microdata_embed` are exported (`__init__.py:19`, `:1524`, `:1540`) and `tests/test_conformance.py` still lists microdata as `OUTSIDE`; that stale expectation is a documented gap, not a pass.
 - **Rollback mechanism:** published engine 0.9.0 wheel; `core-v0.9.0` tag; ABI 0.7.
-- **Retirement prerequisite:** an accepted decision that either folds the facade into the native module or records a binding exception; parity tests for the decision.
+- **Retirement prerequisite:** an accepted decision on the facade's native form, plus the Python-native binding test handoff in B2. The Tools `cargo test` path must stay independent of any Python interpreter.
 - **Owning issue:** #214 (shared Rust API/C ABI); #266 for the disposition.
 
 ### B2 · PyO3 Python acceptance tests
 
 - **Class / paths:** B; 10 tracked Python files under `crates/fair-bioheaders-tools-python/tests/`.
 - **Function:** installed-wheel acceptance of the binding: API values/errors/ownership, conformance corpora, corpus guards, header report, microdata export/embed, parent links, strip, W6 (SeqCol/genomeReference/FHGM), writers.
-- **Consuming repositories:** Tools Rust CI (`engine-python.yml`, `engine-wheels.yml` through `release/installed-suite.sh`).
-- **Intended owner:** Tools (Rust crate test harness).
-- **Accepted maintenance:** these tests exist only in Tools (not in Tools-Python); they are the native-language acceptance required by #208 section 6.
+- **Consuming repositories:** the `fair-bioheaders-tools` engine wheel; Tools Rust CI runs them through `engine-python.yml`/`engine-wheels.yml` (`release/installed-suite.sh`).
+- **Intended owner:** Tools-Python for the Python-native client acceptance. The Rust PyO3 adapter they exercise stays in Tools.
+- **Accepted handoff:** none recorded yet. #266 requires the primary Python client tests to live in Tools-Python and the normal Tools test path to run without a Python interpreter. These tests exist only in Tools today, so that handoff is incomplete.
 - **Immutable evidence:** manifests under `crates/fair-bioheaders-tools/tests/corpus/`; installed-wheel guards in `conftest.py`; engine-wheels matrix.
-- **Missing tests:** they are the tests; the microdata conformance expectation noted in B1 is stale.
+- **Missing tests:** cross-repository coverage of the installed engine wheel from Tools-Python is missing. The microdata conformance expectation noted in B1 is stale.
 - **Rollback mechanism:** published engine wheel plus git revert.
-- **Retirement prerequisite:** a Rust-native test driver (for example `cargo test` with an embedded interpreter) with equivalent coverage, or a recorded test-only Python exception. They cannot simply be deleted.
-- **Owning issue:** #208; #214.
+- **Retirement prerequisite:** a Python-native installed-binding test handoff to Tools-Python with cross-repository coverage, while `cargo test` in Tools remains a complete Rust test path with no Python interpreter. An embedded-interpreter Rust test driver or a test-only exception is not an accepted substitute.
+- **Owning issue:** #208; #214; #206 for the cross-repository handoff.
 
 ### B3 · PyO3 benchmark
 
@@ -300,12 +394,12 @@ membership is in Appendix A.
 - **Immutable evidence:** the 95-line rules file; workflow self-test.
 - **Missing tests:** the workflow runs `--self-test`; no separate unit suite.
 - **Rollback mechanism:** the guard itself; it must not be removed before the cleanup it protects.
-- **Retirement prerequisite:** D6 step 5 completion. Its `transition` list currently includes `release.yml`, `container.yml` and `dockerfile.yml`, which also carry Rust engine release/container behavior; that list must be reconciled with #210 before retirement (see gap G-10).
+- **Retirement prerequisite:** D6 step 5 completion. Its `transition` list includes `release.yml`, which is Rust engine release ownership and must be reconciled with #210 before retirement (G-10); `container.yml` and `dockerfile.yml` are correctly Python transitions (A5).
 - **Owning issue:** #206; #266.
 
 ### C6 · Inline Python in Rust-owned workflows
 
-- **Class / paths:** C; workflow snippets listed in Appendix B: `engine-python.yml:133,223`, `engine-wheels.yml:200`, `wasm.yml:352`, `container.yml:95`, `dockerfile.yml:55`, `declared-references.yml:36` (invokes A6), plus the Python-toolkit transition workflows (`capability-matrix.yml:32`, `pin-audit.yml:54`) and Galaxy workflows (D1/D2).
+- **Class / paths:** C; workflow snippets listed in Appendix B: `engine-python.yml:133,223,288,310`, `engine-wheels.yml:196,200`, `wasm.yml:352`, `declared-references.yml:36` (invokes A6), plus the Python-toolkit transition workflows (`capability-matrix.yml:32,79,83`, `pin-audit.yml:54`, `pytest.yaml:29,50,51,94,126`) and Galaxy workflows (D1/D2). `container.yml:95` and `dockerfile.yml:55` belong to A5, not here.
 - **Function:** report generation, ABI/pin checks, no-Rust install diagnosis, bench fixture generation, `pyld` import probes.
 - **Consuming repositories:** Tools CI/release workflows.
 - **Intended owner:** Tools (Rust) for Rust-owned workflows; Tools-Python for the transition workflows.
@@ -318,7 +412,7 @@ membership is in Appendix A.
 
 ### C7 · Python embedded in Rust-owned shell scripts
 
-- **Class / paths:** C; `release/installed-suite.sh:60` (installed receipt), `scripts/smoke_container_image.sh:119` (OCI index parsing) and `:196` (`pyld` probe), `crates/fair-bioheaders-tools-wasm/packaging/build.sh:87` (pom edit). `release/build-wheel.sh` invokes Python only to run maturin.
+- **Class / paths:** C; `release/installed-suite.sh:60,71` (installed receipt and Python-native test run), `scripts/smoke_container_image.sh:75,119,196` (OCI index parsing and `pyld` probe), `crates/fair-bioheaders-tools-wasm/packaging/build.sh:87` (pom edit). `release/build-wheel.sh` invokes Python only to run maturin. Exact lines are in Appendix B.
 - **Function:** installed-artifact receipt, container smoke test, Wasm Maven pom version edit, wheel build toolchain.
 - **Consuming repositories:** Tools engine wheels/release, container workflows, Wasm packaging.
 - **Intended owner:** Tools (Rust) for release/container helpers; the Wasm packaging stays with the separate Wasm/JavaScript ownership.
@@ -326,7 +420,7 @@ membership is in Appendix A.
 - **Immutable evidence:** installed-suite receipts from engine-wheels; container digests; Wasm release checks.
 - **Missing tests:** the snippets are exercised only by their workflows; the smoke script is manual.
 - **Rollback mechanism:** script git history.
-- **Retirement prerequisite:** native shell/Rust equivalents, or a recorded exception where the script is a build toolchain rather than project code.
+- **Retirement prerequisite:** native shell/Rust equivalents, or an explicitly approved exception where the script is a build toolchain rather than project code.
 - **Owning issue:** #210; Wasm ownership for `build.sh`.
 
 ### D1 · Galaxy CI helpers
@@ -339,7 +433,7 @@ membership is in Appendix A.
 - **Immutable evidence:** Galaxy upstream PR #24967 (datatype), open IUC PRs #8985/#9129; wrapper versions 0.14.0+galaxy0 on EU.
 - **Missing tests:** `prepare_galaxy26_tests_test.py` exists and runs in the workflow.
 - **Rollback mode / mechanism:** wrapper XML and `.shed.yml` remain; Galaxy upstream versions are pinned by the server, not by this repo.
-- **Retirement prerequisite:** an explicit decision that Galaxy Python lives in a Galaxy-owned repository (or an accepted non-product exception); keep wrapper commands, datatypes and actual job-input bytes intact.
+- **Retirement prerequisite:** an explicit decision that Galaxy Python lives in a Galaxy-owned repository (or an explicitly approved non-product exception); keep wrapper commands, datatypes and actual job-input bytes intact.
 - **Owning issue:** #204; #305 in Specification.
 
 ### D2 · Galaxy round-trip harness
@@ -452,7 +546,7 @@ removable today merely because its replacement file exists elsewhere.
 | 9 | C6, C7 | Native equivalents exist for Rust-owned workflows/scripts | Per-site replacement. |
 | 10 | D1, D2, D3, D4 | Galaxy ownership is decided (#204/#305) | Must move together with wrapper behavior. |
 | 11 | C1 | Rust-native release checker passes parity and refusal tests | Highest risk: every core release uses it. |
-| 12 | B2, B1 | Rust-native binding acceptance (or a recorded test-only exception) exists | The binding artifact must keep working. |
+| 12 | B2, B1 | Python-native binding tests are handed off to Tools-Python with cross-repository coverage, and Tools `cargo test` needs no Python interpreter | The binding artifact must keep working. |
 | 13 | C5 | Last, after the cleanup it guards | Self-retiring guard. |
 
 ## 6. Genuine implementation gaps
@@ -460,15 +554,15 @@ removable today merely because its replacement file exists elsewhere.
 These are real missing implementations or decisions, not cleanup bookkeeping.
 
 - **G-1 · No Rust release tooling.** `release/engine_release.py` (C1) performs every engine release check and has no Rust equivalent.
-- **G-2 · No Rust-native binding test driver.** The installed-wheel acceptance of the PyO3 binding is Python-only (B2).
-- **G-3 · Python facade remains.** The PyO3 binding exposes a hand-written Python facade (B1); folding it into the native module or accepting a binding exception is undecided.
+- **G-2 · Python-native binding tests are not handed off.** The installed-wheel acceptance of the PyO3 binding is Python-only and lives in Tools (B2), while #266 requires the primary Python client tests in Tools-Python with the normal Tools test path needing no Python interpreter. Cross-repository coverage is absent.
+- **G-3 · Python facade remains.** The PyO3 binding exposes a hand-written Python facade (B1); folding it into the native module is undecided. No binding exception is assumed.
 - **G-4 · Parity generation is Python-only and untested in CI.** The nine generators (C4) are documented as "not run in CI", with no owner after retirement.
 - **G-5 · Bundle refresh is Python-only.** `refresh_bundle.py` (C2) has no Rust replacement.
 - **G-6 · Entity generation depends on a CPython oracle.** `gen_entity_corpus.py` and `gen_html_entities.py` (C3).
 - **G-7 · Galaxy Python has no agreed home outside Tools.** D1-D4 are working Galaxy support that cannot simply be deleted; #204/#305 must decide ownership.
 - **G-8 · Inline workflow Python.** Several Rust-owned workflows contain Python heredocs (C6).
 - **G-9 · Shell-embedded Python.** Release, container and Wasm scripts contain Python (C7).
-- **G-10 · Guard transition list contradicts Rust ownership.** `.github/python-owned-paths.txt` marks `release.yml`, `container.yml` and `dockerfile.yml` as Python-transition paths, while #210 now owns Rust engine release/container behavior. Resolve before the guard retires.
+- **G-10 · Guard transition list and Rust release ownership.** `.github/python-owned-paths.txt` marks `release.yml` as a Python-transition path although #210 now owns the Rust engine release (it publishes `fair-bioheaders-tools` and the Wasm artifacts on `core-v*` tags). `container.yml` and `dockerfile.yml` are correctly Python transitions: they build and smoke-test the Python toolkit image from the `fair_bioheaders` wheel (A5). Reconcile `release.yml` before the guard retires; do not reclassify the two image workflows as Rust.
 - **G-11 · Stale duplicate engine adapter.** The Tools `bioheaders/_engine.py` at ABI 0.1 is not the maintained 0.7 adapter; it must not be cited as compatibility evidence.
 - **G-12 · Stale microdata expectation in the binding.** The binding docstring says microdata is outside the engine and the conformance test lists it as `OUTSIDE` while microdata export/embed is exported and tested. Reconcile the expectation.
 - **G-13 · faidx has no Rust implementation.** `bioheaders/faidx.py` remains a Python capability. `specs/006-rust-core-read-verify/spec.md:63` records builders, faidx and CLI orchestration as staying in Python (D7); this is an explicit deferral, not a removal candidate.
@@ -489,6 +583,12 @@ These are real missing implementations or decisions, not cleanup bookkeeping.
 | MP-4 | Frozen 2026-11-28 at the #293 acceptance. | Any removal must prove it does not alter frozen behavior; DRAFT is not consent. |
 | faidx | Python implementation, explicit deferral (G-13). | Stays in Tools-Python; not a Rust removal candidate. |
 | Wasm / JavaScript | Wasm crate is Rust-owned in Tools; JavaScript lives in its own repository with separate packaging. | Do not conflate Wasm packaging Python (`build.sh`) with the JavaScript implementation; JS support claims are verified independently. |
+
+### 7.1 Review record and retained rollout authority
+
+- **Reused review:** the completed [#304 post-merge delta review](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools/issues/215#issuecomment-7754409990) (Iceman, family undisclosed; no actionable findings; delta `c256e742..d90aac23`, reviewed head `d90aac23`). It covers the `verify_paths` fuzz/differential delta, **not** this inventory; it is reused as the current Rust-delta review record rather than re-run.
+- **Pins stay distinct:** the accepted G1 pair uses toolkit `c8b9ff1`. That is not the current Tools-Python pin `92eaa3bc9`, not the toolkit CI pin `8d62a524`, and not engine `core-v0.9.0`/ABI 0.7. No later pin inherits G1's acceptance.
+- **Retained by David and Adam:** comparison window and stop rule, wider engine activation, the toolkit default switch, external deployment, Galaxy/VGP placement (Adam), Janeway production access, and publication/deposit/outreach. This inventory records them as decisions, not as completed work.
 
 ## 8. Non-Python-owned surfaces accounted for (not executable Python)
 
@@ -669,27 +769,103 @@ F1	.agent/.claude/skills/zenodo/scripts/zenodo_api.py
 
 ## Appendix B · Embedded and inline Python sites
 
-These are not separate tracked `.py` files. Each site is accounted for under the
-group shown.
+These are separate from the 158 tracked `.py` paths in Appendix A. The ledger is
+machine-readable (`GROUP<TAB>file:line`, or `GROUP<TAB>file` for every scanned
+line in that file) and is audited by section 3.3 against the scan embedded in the
+audit. Over-inclusion of a line that merely mentions an interpreter is deliberate
+and visible; omission is not.
 
-| Site | Group | Function |
-| --- | --- | --- |
-| `.github/workflows/capability-matrix.yml:32` | A6/C6 | Heredoc check of the capability matrix. |
-| `.github/workflows/capability-matrix.yml:50,76,77` | A6/C6 | Invokes the renderer and resolves interpreter paths. |
-| `.github/workflows/declared-references.yml:36` | A6/C6 | Runs the declared-reference audit. |
-| `.github/workflows/engine-python.yml:133` | C6 | Report-only reproducibility comparison of two wheels. |
-| `.github/workflows/engine-python.yml:223` | C6 | ABI/pin check of the installed toolkit. |
-| `.github/workflows/engine-wheels.yml:200` | C6 | Diagnoses the no-Rust source install. |
-| `.github/workflows/pin-audit.yml:54` | A6/C6 | Pin-audit report; the workflow is a Python transition. |
-| `.github/workflows/wasm.yml:352` | C6 | Generates the Wasm benchmark fixture. |
-| `.github/workflows/container.yml:95`, `.github/workflows/dockerfile.yml:55`, `.github/workflows/galaxy-tools.yml:56`, `scripts/smoke_container_image.sh:196` | C6/C7/D | `python -c "import pyld"` probes. |
-| `.github/workflows/galaxy-roundtrip.yml:67` | D2 | Round-trip report. |
-| `.github/workflows/pytest.yaml:29,50,51,94,126` | A3/A6 | Python-toolkit CI invocations. |
-| `.specify/scripts/bash/common.sh:115,276,417,420` | F2 | Third-party spec-kit JSON/registry helpers. |
-| `crates/fair-bioheaders-tools-wasm/packaging/build.sh:87` | C7 | Edits the Maven pom version. |
-| `release/installed-suite.sh:60` | C7 | Installed engine receipt. |
-| `release/build-wheel.sh:65-72` | C7 | Creates a venv to run maturin (toolchain use). |
-| `scripts/smoke_container_image.sh:119` | C7 | Parses the OCI index and computes its digest. |
+Galaxy shell and XML sites are kept separate from the tracked Galaxy `.py`
+helpers (D1-D3): `galaxy/roundtrip/run_local.sh:40,66,75` (D2) and
+`galaxy/tools/fair_bioheaders/fair_bioheaders_metadata.xml:62` (D3). The Cheetah
+template token `@BASE_TYPE@` in `galaxy/tools/fair_bioheaders/macros.xml:58-65`
+(`#set`, `#if`, `#return`) is executable Galaxy template code, not a Python
+interpreter invocation; it is recorded here in prose under D3 and is not part of
+the machine scan.
+
+`container.yml:95` and `dockerfile.yml:55` are probes inside the Python toolkit
+image (A5), not Rust workflow code. `engine-python.yml:288` is an inline
+`python -c` that reads the bundled schema release.
+
+```python-sites
+A5	.github/workflows/container.yml:95
+A5	.github/workflows/dockerfile.yml:55
+A5	.github/workflows/pytest.yaml:72
+A6	.github/workflows/capability-matrix.yml:32
+A6	.github/workflows/capability-matrix.yml:79
+A6	.github/workflows/capability-matrix.yml:83
+A6	.github/workflows/declared-references.yml:36
+A6	.github/workflows/pin-audit.yml:54
+A6	.github/workflows/pytest.yaml:126
+A6	.github/workflows/pytest.yaml:29
+A6	.github/workflows/pytest.yaml:50
+A6	.github/workflows/pytest.yaml:51
+A6	.github/workflows/pytest.yaml:94
+C1	.github/workflows/engine-python.yml:109
+C1	.github/workflows/engine-python.yml:40
+C1	.github/workflows/engine-python.yml:56
+C1	.github/workflows/engine-python.yml:70
+C1	.github/workflows/engine-python.yml:78
+C1	.github/workflows/engine-wheels.yml:40
+C1	.github/workflows/release.yml:191
+C1	.github/workflows/release.yml:195
+C1	.github/workflows/release.yml:222
+C1	.github/workflows/release.yml:225
+C1	.github/workflows/release.yml:64
+C1	.github/workflows/wasm.yml:186
+C1	.github/workflows/wasm.yml:233
+C1	.github/workflows/wasm.yml:236
+C1	release/stage-release.sh:29
+C1	release/stage-release.sh:34
+C1	release/stage-release.sh:48
+C1	release/stage-release.sh:49
+C5	.github/workflows/python-owned-paths.yml:21
+C5	.github/workflows/python-owned-paths.yml:37
+C5	.github/workflows/python-owned-paths.yml:44
+C5	.github/workflows/python-owned-paths.yml:51
+C5	.github/workflows/python-owned-paths.yml:54
+C6	.github/workflows/engine-python.yml:106
+C6	.github/workflows/engine-python.yml:133
+C6	.github/workflows/engine-python.yml:173
+C6	.github/workflows/engine-python.yml:193
+C6	.github/workflows/engine-python.yml:197
+C6	.github/workflows/engine-python.yml:223
+C6	.github/workflows/engine-python.yml:255
+C6	.github/workflows/engine-python.yml:270
+C6	.github/workflows/engine-python.yml:286
+C6	.github/workflows/engine-python.yml:288
+C6	.github/workflows/engine-python.yml:298
+C6	.github/workflows/engine-python.yml:310
+C6	.github/workflows/engine-python.yml:96
+C6	.github/workflows/engine-wheels.yml:196
+C6	.github/workflows/engine-wheels.yml:200
+C6	.github/workflows/wasm.yml:352
+C7	.github/workflows/engine-wheels.yml:143
+C7	.github/workflows/engine-wheels.yml:148
+C7	.github/workflows/engine-wheels.yml:149
+C7	.github/workflows/engine-wheels.yml:188
+C7	crates/fair-bioheaders-tools-wasm/packaging/build.sh:87
+C7	release/installed-suite.sh:18
+C7	release/installed-suite.sh:52
+C7	release/installed-suite.sh:60
+C7	release/installed-suite.sh:65
+C7	release/installed-suite.sh:71
+C7	scripts/smoke_container_image.sh:119
+C7	scripts/smoke_container_image.sh:196
+C7	scripts/smoke_container_image.sh:75
+D1	.github/workflows/galaxy-tools.yml:56
+D1	.github/workflows/galaxy-tools.yml:58
+D1	.github/workflows/galaxy-tools.yml:90
+D1	.github/workflows/galaxy-tools.yml:92
+D2	.github/workflows/galaxy-roundtrip.yml:59
+D2	.github/workflows/galaxy-roundtrip.yml:67
+D2	galaxy/roundtrip/run_local.sh:40
+D2	galaxy/roundtrip/run_local.sh:66
+D2	galaxy/roundtrip/run_local.sh:75
+D3	galaxy/tools/fair_bioheaders/fair_bioheaders_metadata.xml:62
+F2	.specify/scripts/bash/common.sh
+F2	.specify/scripts/bash/create-new-feature.sh
+```
 
 ## Appendix C · Python-owned non-`.py` surfaces
 
@@ -700,9 +876,11 @@ files: `pyproject.toml`, `poetry.lock`, `pytest.ini`, `.flake8`, `Dockerfile`,
 `specs/005-metadata-json-options/`. `specs/006-*` onward stay in Tools.
 
 The guard's `transition` workflows are `pytest.yaml`, `release.yml`,
-`container.yml`, `dockerfile.yml`, `capability-matrix.yml` and `pin-audit.yml`;
-`release.yml`, `container.yml` and `dockerfile.yml` also carry Rust ownership
-(G-10). Exemptions are the assessment data schemas, `tests/galaxy_metadata_tool_test.py`,
+`container.yml`, `dockerfile.yml`, `capability-matrix.yml` and `pin-audit.yml`.
+`container.yml` and `dockerfile.yml` are correctly Python transitions: both build
+and smoke-test the Python toolkit image (A5). `release.yml` is the ownership
+conflict: it is the Rust engine/Wasm release (G-10). Exemptions are the assessment
+data schemas, `tests/galaxy_metadata_tool_test.py`,
 `scripts/audit_declared_references.py`, `scripts/check_reference_controls.py` and
 `docs/TERMS.md`.
 
