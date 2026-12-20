@@ -39,7 +39,7 @@ Janeway deployment.
 | --- | --- | --- |
 | Tools tree inventoried here | `af98c828ae9f4be4b8cdbd2da19efac6a50b61a5` (`main`, 2026-12-15) | Tools `git rev-parse origin/main` |
 | Tools-Python source of truth | `92eaa3bc9f6f8c2a36dd84b005473b32c78ae409` (`main`, merge of Python #49) | Tools-Python `git rev-parse origin/main` |
-| Released engine | `fair-bioheaders-tools` 0.9.0, ABI 0.7, tag `core-v0.9.0` at `0775c13938aec9081d613eb976de7e9775bf2f3c` | Tools-Python `.github/engine-pin.json`; ABI constant `crates/fair-bioheaders-tools/src/engine.rs:35` |
+| Released engine | `fair-bioheaders-tools` 0.10.0, ABI 0.7, tag `core-v0.10.0` at `e58c81895ffdd6023319286974bd65a605187b1e` | Tools-Python `.github/engine-pin.json`; ABI constant `crates/fair-bioheaders-tools/src/engine.rs:35` |
 | Toolkit pinned by the engine CI | `8d62a524276f6fcfd304b8522c3877dcf3c6bc5c` | `.github/workflows/engine-python.yml` (`TOOLKIT_COMMIT`) |
 | Accepted G1 toolkit pair | `c8b9ff1` (Tools-Python PR #37 merge), an ancestor of `92eaa3bc9` | [G1 acceptance](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/issues/296#issuecomment-7520715031) |
 | Toolkit release identity | `fair-bioheaders` 0.14.1 (published) | [Tools-Python #4](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/issues/4) |
