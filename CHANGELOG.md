@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The engine pin moves to the released `core-v0.10.0` (`e58c818`;
+  `fair-bioheaders-tools` 0.10.0 on PyPI, ABI 0.7, unchanged from the
+  `core-v0.9.0` pin); the Engine mode workflow still builds that commit from
+  source. Engine 0.10.0 fixes the Wasm module's memory edge cases and very
+  long numbers (FAIR-bioHeaders/FAIR-bioHeaders-Tools#307 and the 0.10.0
+  notes in that repository's `crates/CHANGELOG.md`).
+
 - The engine pin moves to the released `core-v0.9.0` (`0775c13`;
   `fair-bioheaders-tools` 0.9.0 on PyPI, ABI 0.7, unchanged from the
   `core-v0.8.0` pin); the Engine mode workflow still builds that commit from
