@@ -56,6 +56,9 @@ REQUIRED_ABI = "0.7"
 
 #: The engine support profile the toolkit reads with: ``python``, the
 #: released contracts v0.3.0-v0.8.0 that ``bioheaders/schemas`` carries.
+#: Named explicitly so the binding's default, which moves to ``family-1``
+#: (raw-main read as v1.0.0; FAIR-bioHeaders-Tools specs/020), cannot change
+#: what the toolkit reads.
 PROFILE = "python"
 
 #: The FAIR-bioHeaders-Tools commit the engine is built from
@@ -193,10 +196,6 @@ def _native_engine():
         defaults = {name: value for name, value in _LIMITS.values()}
         lower = {name: value for name, value in limits if value <= defaults[name]}
         higher = {name: value for name, value in limits if value > defaults[name]}
-        # The toolkit reads Specification v0.8.0 (its bundled schemas), so it
-        # names the engine's matching ``python`` profile instead of relying on
-        # the binding's default, which may move to ``family-1`` (raw-main read
-        # as v1.0.0; FAIR-bioHeaders-Tools specs/020).
         _engines[key] = _check_installed().Engine(
             PROFILE, draft_lanes=lanes, limits=lower, raise_limits=higher
         )

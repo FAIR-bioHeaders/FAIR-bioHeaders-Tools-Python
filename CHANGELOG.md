@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The toolkit now names the engine's `python` profile explicitly
+  (`_engine.PROFILE`), so a later change of the engine binding's default
+  profile to `family-1` (FAIR-bioHeaders/FAIR-bioHeaders-Tools#360) does not
+  change what it reads. Behaviour is unchanged.
+
 - The engine pin moves to the released `core-v0.10.0` (`e58c818`;
   `fair-bioheaders-tools` 0.10.0 on PyPI, ABI 0.7, unchanged from the
   `core-v0.9.0` pin); the Engine mode workflow still builds that commit from

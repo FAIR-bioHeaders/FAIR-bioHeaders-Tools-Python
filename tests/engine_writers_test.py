@@ -700,12 +700,12 @@ def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
 
     trace = tmp_path / "trace.jsonl"
     monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
-    limited = fht.Engine(limits={"in_memory_decompressed_bytes": 16})
+    limited = fht.Engine(_engine.PROFILE, limits={"in_memory_decompressed_bytes": 16})
     monkeypatch.setattr(_engine, "_native_engine", lambda: limited)
     data = gzip.compress(yaml_of(record))
     text = _engine.convert(data, "yaml", "json", lambda: "python text")
     assert text == "python text"
-    tight = fht.Engine(limits={"header_bytes": 64})
+    tight = fht.Engine(_engine.PROFILE, limits={"header_bytes": 64})
     monkeypatch.setattr(_engine, "_native_engine", lambda: tight)
     meta = tmp_path / "meta.yaml"
     meta.write_bytes(yaml_of(record))
