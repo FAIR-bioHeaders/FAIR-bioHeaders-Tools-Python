@@ -53,6 +53,14 @@ from ._integers import IntegerLimitError
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.7"
+
+#: The engine support profile the toolkit reads with: ``python``, the
+#: released contracts v0.3.0-v0.8.0 that ``bioheaders/schemas`` carries.
+#: Named explicitly so the binding's default, which moves to ``family-1``
+#: (raw-main read as v1.0.0; FAIR-bioHeaders-Tools specs/020), cannot change
+#: what the toolkit reads.
+PROFILE = "python"
+
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
 ENGINE_COMMIT = "e58c81895ffdd6023319286974bd65a605187b1e"
@@ -189,7 +197,7 @@ def _native_engine():
         lower = {name: value for name, value in limits if value <= defaults[name]}
         higher = {name: value for name, value in limits if value > defaults[name]}
         _engines[key] = _check_installed().Engine(
-            draft_lanes=lanes, limits=lower, raise_limits=higher
+            PROFILE, draft_lanes=lanes, limits=lower, raise_limits=higher
         )
     return _engines[key]
 
