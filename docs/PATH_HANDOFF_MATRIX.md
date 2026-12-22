@@ -254,6 +254,29 @@ membership is in Appendix A.
 - **Retirement prerequisite:** #206 D6 step 5; Tools `pytest.yaml` retired or retargeted; Rust CI must not depend on this suite.
 - **Owning issue:** #206.
 
+#### Historical JATS coverage for A3 and A6 (Tools #266)
+
+[Tools-Python #54](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/pull/54)
+restored manual pytest dispatch. The [manual run](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools-Python/actions/runs/51106077984)
+at `74ec156b` covered the current toolkit. It did not replay the earlier profile.
+
+[The offline regression](../tests/jats_draft2_test.py) preserves the
+[Tools draft.2 runner's expectations](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools/blob/7813b509f55d63b8cb183c7a3b3baf73bf620b4a/scripts/check_jats_1_4.py).
+Its [test-only copy](../tests/data/jats14/historical-draft2.xml) is byte-identical
+to the [Specification 0.1.0-draft.2 golden](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/blob/efa67d71fecb90a7b47e47f6c036324d2f71d19b/mappings/proposals/fixtures/npp-fhr-publication/output-jats.xml).
+Both profiles use the same [35-file JATS 1.4 Archiving closure](../tests/data/jats14/schema-manifest.json).
+
+Run `poetry run pytest -q tests/jats_draft2_test.py tests/jats_xsd_test.py`.
+The historical replay checks four valid placements, two misplaced elements
+and two specific defects. Removing the forbidden keyword attribute and
+reordering the date children in memory must each restore validity. The
+current 0.1.1 validator must reject the original and pass its own fixture.
+These checks cover wrapped fragments only.
+
+Keep the transitional Tools job until the [D6 criteria](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools/issues/206#issuecomment-7172928109)
+are met or a narrower handoff is approved. If the replay needs to be
+reverted, the original Tools checks remain available.
+
 ### A4 · Root compatibility shims and entry points
 
 - **Class / paths:** A; 11 tracked Python files (`__init__.py`, `fhr.py`, `fhr/cli.py`, `fhr_convert.py`, `fhr_validate.py`, `fasta/*` 3, `gfa/*` 3).
