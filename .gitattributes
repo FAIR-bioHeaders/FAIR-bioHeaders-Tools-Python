@@ -5,3 +5,5 @@ tests/fixtures/fhp/** -text
 # FHGFF3 conformance fixtures and examples carry checksums over their exact bytes.
 tests/fixtures/fhgff3/** -text
 examples/fhgff3/** -text
+# Preserve the exact historical JATS fixture for the Tools #266 replay.
+tests/data/jats14/historical-draft2.xml -text
