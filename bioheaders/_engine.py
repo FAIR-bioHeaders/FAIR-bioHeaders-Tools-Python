@@ -52,7 +52,7 @@ from . import _integers
 from ._integers import IntegerLimitError
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
-REQUIRED_ABI = "0.7"
+REQUIRED_ABI = "0.8"
 
 #: The engine support profile the toolkit reads with: ``python``, the
 #: released contracts v0.3.0-v0.8.0 that ``bioheaders/schemas`` carries.
@@ -63,11 +63,11 @@ PROFILE = "python"
 
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "e58c81895ffdd6023319286974bd65a605187b1e"
+ENGINE_COMMIT = "3f4103b80df8b8ac001d09f4df77bad0f7794ad3"
 #: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
-#: (0.10.0 on PyPI has ABI 0.7). Until one does, the hint says to build the
+#: (0.10.0 on PyPI has ABI 0.7, not 0.8). Until one does, the hint says to build the
 #: engine from ``ENGINE_COMMIT``.
-ENGINE_RELEASED = True
+ENGINE_RELEASED = False
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
