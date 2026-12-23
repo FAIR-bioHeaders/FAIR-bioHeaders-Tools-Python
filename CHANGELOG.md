@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The engine pin moves to the FAIR-bioHeaders-Tools `main` merge commit of
+  #385, `3f4103b` (package version 0.10.0, ABI 0.8: the C ABI adds
+  `migrate`, additive). `REQUIRED_ABI` is now `0.8`. No release has ABI 0.8
+  yet (PyPI's 0.10.0 has ABI 0.7), so `ENGINE_RELEASED` is `False` and the
+  install hint says to build the engine from that commit until the next
+  `core-v*` release. No toolkit behavior changes.
+
 - The toolkit now names the engine's `python` profile explicitly
   (`_engine.PROFILE`), so a later change of the engine binding's default
   profile to `family-1` (FAIR-bioHeaders/FAIR-bioHeaders-Tools#360) does not
