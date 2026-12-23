@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `cross_check` reads the v1.0.0 taxon forms, but only when a record
+  selects an FHGFF3 2.0 contract (FAIR-bioHeaders/FAIR-bioHeaders-Tools#377,
+  specs/020 T022c, FAIR-bioHeaders/FAIR-bioHeaders-Specification#330). It
+  reads the anchored OBO PURL
+  `http(s)://purl.obolibrary.org/obo/NCBITaxon_<id>` as an NCBI taxid and
+  the ITIS URL as its exact TSN, with the engine's wording (T026b). Two ITIS
+  TSNs are compared with each other; an ITIS TSN next to an NCBI taxid is
+  reported as not directly comparable. The new `v1_taxon_forms(metadata)`
+  says whether a record reads them, and `cross_check` takes an optional
+  keyword `v1_forms`. The toolkit bundles no v1.0.0 yet, so earlier
+  contracts behave exactly as before.
+
 - The engine pin moves to the FAIR-bioHeaders-Tools `main` merge commit of
   #385, `3f4103b` (package version 0.10.0, ABI 0.8: the C ABI adds
   `migrate`, additive). `REQUIRED_ABI` is now `0.8`. No release has ABI 0.8
