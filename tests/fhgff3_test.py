@@ -699,11 +699,22 @@ def test_cross_check_v1_uri_shapes():
     assert _species(arabic, NCBI, True) == _not_compared(NCBI, True)
 
 
-def test_cross_check_reads_v1_forms_only_under_an_fhgff3_2_contract(monkeypatch):
+@pytest.mark.parametrize(
+    "version",
+    [
+        # The published fhgff3-2.0.json states the version this way.
+        {"enum": ["2.0"]},
+        {"const": "2.0"},
+    ],
+    ids=["enum", "const"],
+)
+def test_cross_check_reads_v1_forms_only_under_an_fhgff3_2_contract(
+    monkeypatch, version
+):
     from bioheaders import selection, v1_taxon_forms
 
     # The part of the FHGFF3 2.0 schema that v1_taxon_forms reads.
-    schema_2 = {"properties": {"schemaVersion": {"const": "2.0"}}}
+    schema_2 = {"properties": {"schemaVersion": version}}
     record = {
         "schema": "https://w3id.org/fair-bioheaders/fhgff3/v1.0.0",
         "schemaVersion": "2.0",
