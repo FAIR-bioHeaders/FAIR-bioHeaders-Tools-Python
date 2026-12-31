@@ -1,17 +1,17 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""Opt-in Rust engine backend for the Phase 1 read paths (Project 14).
+"""The Rust engine backend, the default (Project 14).
 
-The default backend is the pure-Python reader, unchanged. ``set_engine("rust")``
-or ``BIOHEADERS_ENGINE=rust`` (read once, at import) routes reading, validating
-and verifying FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
-through the ``fair-bioheaders-tools`` engine, as are the ``strip`` and
+``set_engine("python")`` or ``BIOHEADERS_ENGINE=python`` (read once, at import)
+selects the pure-Python reader instead, until it is removed. The engine reads,
+validates and verifies FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
+(the ``fair-bioheaders-tools`` package), and does the ``strip`` and
 ``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
 0.2). Since ABI 0.5 ``verify-links`` reads every parent as the Python reader
 does from the engine's single scan of it (``ParentRow.reference``), so its
 ``derivedFrom`` and ``genomeReference`` (D-08) comparisons are the Python
-path's own over the same values, and the opt-in FHGM model checks
+path's own over the same values, and the FHGM model checks, themselves opt-in,
 (``fhgm.check_models``) run in the engine. Since ABI 0.6 the engine reads
 the ``verify-links`` target and parents by path, in chunks, so no run is too
 large for it. Writers (including ``strip``'s
@@ -32,9 +32,9 @@ Python reader is replayed on the same bytes so that the exception class, its
 message and a schema error's ``json_path`` stay exactly as they were; where the
 Python reader accepts what the engine rejects (the deliberate decision-9
 changes: ECMA-262 ``pattern`` and deterministic ``format: uri``), an
-engine-derived exception of the same class is raised instead. Selecting the
-engine when it is not installed, or is an incompatible version, raises
-``ImportError``; there is no silent fallback.
+engine-derived exception of the same class is raised instead. An engine that is
+not installed, or is an incompatible version, raises ``ImportError``, also on
+``import bioheaders``; there is no silent fallback.
 """
 
 import io
@@ -63,11 +63,12 @@ PROFILE = "python"
 
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
-ENGINE_COMMIT = "3f4103b80df8b8ac001d09f4df77bad0f7794ad3"
+ENGINE_COMMIT = "5520b3ed59087d26d45127b74e3854150a3ba73e"
 #: Whether a published ``fair-bioheaders-tools`` release has ``REQUIRED_ABI``
-#: (0.10.0 on PyPI has ABI 0.7, not 0.8). Until one does, the hint says to build the
-#: engine from ``ENGINE_COMMIT``.
-ENGINE_RELEASED = False
+#: (0.11.0 has). If not, the hint says to build the engine from ``ENGINE_COMMIT``.
+ENGINE_RELEASED = True
+#: The released versions with ``REQUIRED_ABI``, as in ``pyproject.toml``.
+ENGINE_VERSIONS = ">=0.11.0,<0.12"
 #: Bytes of a non-seekable input kept for replaying a failure's message.
 REPLAY_LIMIT = 64 * 2**20
 BACKENDS = ("python", "rust")
@@ -125,7 +126,7 @@ _engines: dict = {}
 def install_hint():
     """How to install an engine with ``REQUIRED_ABI``."""
     if ENGINE_RELEASED:
-        return "install it with: pip install fair-bioheaders-tools"
+        return f"install it with: pip install 'fair-bioheaders-tools{ENGINE_VERSIONS}'"
     return (
         f"no fair-bioheaders-tools release has ABI {REQUIRED_ABI} yet, "
         f"so build it from FAIR-bioHeaders-Tools commit {ENGINE_COMMIT} (a Rust "
@@ -153,7 +154,7 @@ def _check_installed():
 
 
 def set_engine(name):
-    """Select the backend for the Phase 1 read paths: ``"python"`` or ``"rust"``."""
+    """Select the backend: ``"rust"`` or ``"python"``."""
     global _backend
     if name not in BACKENDS:
         raise ValueError(f"unknown engine {name!r}; use one of {', '.join(BACKENDS)}")
@@ -163,7 +164,7 @@ def set_engine(name):
 
 
 def engine():
-    """The selected backend: ``"python"`` (default) or ``"rust"``."""
+    """The selected backend: ``"rust"`` (default) or ``"python"``."""
     return _backend
 
 
@@ -203,9 +204,7 @@ def _native_engine():
 
 
 def _initial():
-    value = os.environ.get("BIOHEADERS_ENGINE", "").strip().lower()
-    if value:
-        set_engine(value)
+    set_engine(os.environ.get("BIOHEADERS_ENGINE", "").strip().lower() or "rust")
 
 
 # ----------------------------------------------------------------- input

@@ -7,7 +7,7 @@
     python scripts/check_engine_pin.py --pin PIN.json --checkout DIR
 
 Run it with the test environment's interpreter from a directory outside the
-checkout (engine.yml). It fails unless:
+checkout (pytest.yaml). It fails unless:
 
 - ``bioheaders`` and ``fair_bioheaders_tools`` are imported from installed
   files, not from the checkout DIR (review finding on #14: running through

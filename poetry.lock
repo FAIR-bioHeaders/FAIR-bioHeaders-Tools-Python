@@ -148,6 +148,23 @@ typing-extensions = {version = ">=4.6.0", markers = "python_version < \"3.13\""}
 test = ["pytest (>=6)"]
 
 [[package]]
+name = "fair-bioheaders-tools"
+version = "0.11.0"
+description = "FAIR-bioHeaders read/validate/verify engine (Rust) for Python"
+optional = false
+python-versions = ">=3.9"
+files = [
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:24cb8c2222406f1506b25b5954cf915fef9f775e007c879050ed8b5dfb7d4c59"},
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:7cf25ad9f86cba91791ffa7394aca09771ae7625c634b7cd11ffc82606babe82"},
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:b75ff1fcf59256c9fe9492bcaf87758e1ea69c9e08112e81db1bca3e2e3e1259"},
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:0218ef4e7a4152a23afa03a7d75aa9169e88debe58e0fbdc08770544da1dcc1c"},
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a7f192868af9f688d44640b58b381bc36b9b1b74b8d8c64c372aa3acbb543a78"},
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1ecc541f644aff5477b3a05a70cdc54a2803b878c4e672c87a2a76c241177278"},
+    {file = "fair_bioheaders_tools-0.11.0-cp39-abi3-win_amd64.whl", hash = "sha256:a0c1a0d93ecaff276551d2fa7fb555784053e7d4644130e9c011135fc65f6936"},
+    {file = "fair_bioheaders_tools-0.11.0.tar.gz", hash = "sha256:80a35db195e5b5bd9e5629305a6ddd97392faae81872b6e41cad090789ca41fb"},
+]
+
+[[package]]
 name = "fqdn"
 version = "1.6.0"
 description = "Validates fully-qualified domain names against RFC 1123, so that they are acceptable to modern browsers"
@@ -1503,4 +1520,4 @@ jsonld = ["pyld"]
 [metadata]
 lock-version = "2.0"
 python-versions = "^3.10"
-content-hash = "bcd8ea06292b0192904941bedf2bc0d83fbff4cd65f0ba3cba23f51471d3c9c1"
+content-hash = "f6151c692c67496e940ca45ea5babccad9be876750577926b4672448785f1ccc"

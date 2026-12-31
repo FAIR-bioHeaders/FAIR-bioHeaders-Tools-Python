@@ -53,7 +53,7 @@ $ .venv-npp-build/bin/maturin build --release --locked \
 $ .venv-npp-build/bin/pip wheel "$TOOLKIT" --no-deps -w dist-toolkit
 $ python3 -m venv .venv-npp-run
 $ .venv-npp-run/bin/pip install dist-toolkit/fair_bioheaders-0.14.0-py3-none-any.whl
-$ .venv-npp-run/bin/pip install --no-deps dist-engine/fair_bioheaders_tools-*.whl
+$ .venv-npp-run/bin/pip install --force-reinstall --no-deps dist-engine/fair_bioheaders_tools-*.whl
 ```
 
 The recorded 2026-11-30 run built engine `0.1.0.dev0` from
@@ -68,9 +68,9 @@ current pin because its version string differs (`0.1.0.dev0` != `0.1.0`); the
 commit-identity check additionally guards against a different commit that happens
 to produce identical version and ABI.
 
-The engine is opt-in. `BIOHEADERS_ENGINE=rust` selects it; a missing or ABI-mismatched
-engine raises `ImportError` rather than silently falling back. The default backend
-remains Python.
+The engine is the default and a dependency of the toolkit; a missing or ABI-mismatched
+engine raises `ImportError` rather than silently falling back. This receipt was recorded
+while it was opt-in. The commands build it from source to tie the wheel to a commit.
 
 ## Reproduce the installed receipt
 
@@ -151,8 +151,7 @@ regular-file path to `build_report`. The CLI remains the supported NPP interface
 - Unsupported contracts are refused explicitly; they are not silently treated as the
   current schema.
 - For a local source-built install, rollback means reinstalling the previously
-  recorded toolkit/engine wheels or removing the engine and using the default Python
-  backend. Do not describe a source merge or local wheel as a registry release.
+  recorded toolkit/engine wheels, or `BIOHEADERS_ENGINE=python`. Do not describe a source merge or local wheel as a registry release.
 - If an import originates in a checkout, rerun from outside the checkout with the
   runtime interpreter directly. If the engine ABI differs, install the exact pinned
   engine wheel; do not bypass the check.

@@ -1,7 +1,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""The opt-in Rust engine backend (Project 14, specs/006 FR-052a)."""
+"""The Rust engine backend (Project 14, specs/006 FR-052a)."""
 
 import base64
 import hashlib
@@ -26,13 +26,11 @@ FHR = (
 )
 
 
-#: Skip reason when the optional engine distribution is absent. The engine is
-#: built in FAIR-bioHeaders-Tools (crates/fair-bioheaders-tools-python); the
-#: default CI job runs without it, and engine.yml runs with it.
+#: Skip reason when the engine is absent, which only a run on the Python reader
+#: (``BIOHEADERS_ENGINE=python``) can get past. CI always has it.
 ENGINE_NOT_RUN = (
-    "NOT_RUN: engine mode needs the fair-bioheaders-tools engine, which is not "
-    "installed (this repository's engine.yml builds it from the Tools commit in "
-    ".github/engine-pin.json and runs the suite in engine mode)"
+    "NOT_RUN: this test needs the fair-bioheaders-tools engine, which is not "
+    "installed (.github/engine-pin.json names the release)"
 )
 
 
@@ -86,7 +84,35 @@ def test_required_engine_absent_fails_instead_of_skipping(monkeypatch):
         require_engine()
 
 
-def test_default_backend_is_python(monkeypatch):
+def test_default_backend_is_the_engine():
+    require_engine()
+    probe = "import bioheaders; print(bioheaders.engine())"
+    for value, expected in ((None, "rust"), ("", "rust"), ("python", "python")):
+        env = {k: v for k, v in os.environ.items() if k != "BIOHEADERS_ENGINE"}
+        if value is not None:
+            env["BIOHEADERS_ENGINE"] = value
+        run = subprocess.run(
+            [sys.executable, "-c", probe], env=env, capture_output=True, text=True
+        )
+        assert (run.returncode, run.stdout.strip()) == (0, expected), run.stderr
+
+
+def test_missing_engine_fails_on_import(tmp_path):
+    """No silent fallback: the message names the package to install."""
+    (tmp_path / "fair_bioheaders_tools.py").write_text("raise ImportError('absent')\n")
+    env = {k: v for k, v in os.environ.items() if k != "BIOHEADERS_ENGINE"}
+    env["PYTHONPATH"] = str(tmp_path)
+    run = subprocess.run(
+        [sys.executable, "-c", "import bioheaders"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 1
+    assert "pip install 'fair-bioheaders-tools>=0.11.0,<0.12'" in run.stderr
+
+
+def test_unknown_backend_is_refused():
     assert _engine.BACKENDS == ("python", "rust")
     with pytest.raises(ValueError, match="unknown engine"):
         bioheaders.set_engine("java")
@@ -118,8 +144,9 @@ def test_incompatible_engine_is_refused(monkeypatch):
 
 def test_install_hint_names_the_pinned_engine():
     """The hint follows .github/engine-pin.json's commit and ABI: with a
-    released engine at this ABI (PyPI 0.10.0 has ABI 0.7, not 0.8) it says to pip
-    install it; until one exists, to build from that commit."""
+    released engine at this ABI it says to pip install it; until one exists,
+    to build from that commit. pyproject.toml and the container name the same
+    versions."""
     pin = json.loads(
         (Path(__file__).parents[1] / ".github" / "engine-pin.json").read_text()
     )
@@ -127,7 +154,16 @@ def test_install_hint_names_the_pinned_engine():
     assert _engine.REQUIRED_ABI == pin["abi"]
     hint = _engine.install_hint()
     if _engine.ENGINE_RELEASED:
-        assert hint == "install it with: pip install fair-bioheaders-tools"
+        root = Path(__file__).parents[1]
+        assert (
+            f'fair-bioheaders-tools = "{_engine.ENGINE_VERSIONS}"'
+            in (root / "pyproject.toml").read_text()
+        )
+        assert (
+            f"fair-bioheaders-tools{_engine.ENGINE_VERSIONS}\n"
+            in (root / "docker" / "requirements.in").read_text()
+        )
+        assert f"'fair-bioheaders-tools{_engine.ENGINE_VERSIONS}'" in hint
     else:
         assert (
             f"@{pin['commit']}#subdirectory=crates/fair-bioheaders-tools-python" in hint

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The shared Rust engine is now the default** (FAIR-bioHeaders/FAIR-bioHeaders-Tools
+  specs/020 T070). `fair-bioheaders-tools` 0.11 is a required dependency, installed with the
+  toolkit. PyPI has wheels for Linux (glibc 2.28 or later, or musl; x86-64 and ARM), macOS
+  (x86-64 and ARM) and Windows (x86-64). Elsewhere pip builds it, which needs a Rust toolchain.
+  Results and messages stay the same, with one deliberate difference: JSON metadata is now held
+  to the limits YAML already had, 20,000 nodes and 64 levels of nesting. `BIOHEADERS_ENGINE=python` or
+  `bioheaders.set_engine("python")` still selects the Python reader, which will be removed.
+  `import bioheaders` raises `ImportError` when the engine is missing or has another ABI.
+
 - `cross_check` reads the v1.0.0 taxon forms, but only when a record
   selects an FHGFF3 2.0 contract (FAIR-bioHeaders/FAIR-bioHeaders-Tools#377,
   specs/020 T022c, FAIR-bioHeaders/FAIR-bioHeaders-Specification#330). It

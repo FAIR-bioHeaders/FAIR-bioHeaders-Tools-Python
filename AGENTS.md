@@ -105,20 +105,21 @@ it as current authority.
 
 The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` stays in FAIR-bioHeaders-Tools, the source of truth for tooling integration (maintainer decision 29, FAIR-bioHeaders-Tools#206), with tools-iuc as the published copy. Its `@TOOL_VERSION@` is therefore no longer a release holder here (`scripts/check_release_versions.py` checks eight holders, including the `Toolkit version:` line of `docs/CAPABILITY-MATRIX.md`, and refuses current or previous release versions hardcoded in `tests/` or `scripts/`). After every `fair-bioheaders` release, open a FAIR-bioHeaders-Tools PR that bumps `@TOOL_VERSION@` (and resets `@VERSION_SUFFIX@` to 0), coordinated with Adam, then the tools-iuc PR; keep the wrappers' options in step with the CLI.
 
-## Opt-in Rust engine backend (Project 14)
+## The Rust engine backend (Project 14)
 
-`bioheaders/_engine.py` is the opt-in adapter to the `fair-bioheaders-tools` engine (the Rust
+`bioheaders/_engine.py` is the adapter to the `fair-bioheaders-tools` engine (the Rust
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
-The default backend stays the pure-Python reader; `BIOHEADERS_ENGINE=rust` or
-`bioheaders.set_engine("rust")` selects the engine and raises `ImportError` when it is missing or
-has another ABI (no silent fallback). With the engine (ABI 0.8), `strip` and `verify-links` also
+The engine is a required dependency and the default backend; `import bioheaders` raises
+`ImportError` when it is missing or has another ABI (no silent fallback).
+`BIOHEADERS_ENGINE=python` or `bioheaders.set_engine("python")` selects the pure-Python reader,
+which will be removed. With the engine (ABI 0.8), `strip` and `verify-links` also
 run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
 the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
 and a legacy `/fhr.json` parent, stdin, non-regular and unreadable inputs stay on the Python
 path. Since ABI 0.6 the engine reads the `verify-links` target and parents by path, in chunks, so
 no run is too large for it (no size limit); an input changed after the toolkit checked it
 (another file at the path, or no longer a regular file) falls back as `changed`. Each such
-fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; the `Engine mode` workflow fails only
+fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; `pytest.yaml` fails
 on divergences (`python-accepted`, `scripts/check_engine_trace.py`). Since ABI 0.3 the writers
 run through it too (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
 specs/007-engine-writers): `combine`'s stamped output (streamed into the toolkit's writer),
@@ -212,15 +213,15 @@ Since ABI 0.5, two more paths run through the engine.
   (`gzip-magic`): the toolkit decompresses once, in `open_input`, and the
   engine would sniff and decompress it again.
 
-The pin names the Tools `main` merge commit of #385 (`3f4103b`; package version 0.10.0, ABI 0.8, which adds `migrate`). No release has ABI 0.8 yet (PyPI's 0.10.0 has ABI 0.7). Between releases it may name a Tools `main` commit, then it moves to the next `core-v*` tag commit once that is released.
-`.github/engine-pin.json` names the Tools commit that the `Engine mode` workflow builds (on Tools main or a `core-v*` tag;
-`scripts/check_engine_pin.py` compares the exact engine version and ABI). The default `pytest.yaml` job has no engine, so the engine-mode
-tests (`tests/engine_backend_test.py`, `tests/engine_commands_test.py`,
-`tests/engine_writers_test.py`, `tests/engine_header_report_test.py`,
-`tests/engine_fhgm_test.py`) skip there with a NOT_RUN
-reason. To run them locally, build the wheel from a FAIR-bioHeaders-Tools checkout
-(`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`), install it,
-then run `BIOHEADERS_ENGINE=rust poetry run pytest`. Engine changes go to FAIR-bioHeaders-Tools;
+`.github/engine-pin.json` names the released engine: version, ABI and `core-v*` tag commit.
+`scripts/check_engine_pin.py` compares the installed engine with it. A new minor version changes
+the pin, `REQUIRED_ABI`, `ENGINE_COMMIT` and `ENGINE_VERSIONS` in `_engine.py`, `pyproject.toml`,
+`poetry.lock` and `docker/requirements.*` together. `pytest.yaml` runs the suite on the engine
+(Python 3.10 and 3.13) and once on the Python reader (`BIOHEADERS_ENGINE=python`). To test an
+unreleased engine, build its wheel in a FAIR-bioHeaders-Tools checkout
+(`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`) and install it with
+`pip install --force-reinstall --no-deps`: pip skips a wheel whose version is already installed.
+Engine changes go to FAIR-bioHeaders-Tools;
 adapter changes go here.
 
 ## Using FAIR-bioHeaders in another project

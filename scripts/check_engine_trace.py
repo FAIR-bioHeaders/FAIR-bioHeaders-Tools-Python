@@ -6,7 +6,7 @@
 
     python scripts/check_engine_trace.py TRACE.jsonl
 
-engine.yml runs it after the engine-mode suite. It prints how many runs took
+CI (pytest.yaml) runs it after the suite. It prints how many runs took
 the Python path, by reason (``fallback`` events: not divergences, since the
 result is the Python path's), then every other event, and fails if there is
 any: a ``python-accepted`` event is a real divergence (the engine rejected
