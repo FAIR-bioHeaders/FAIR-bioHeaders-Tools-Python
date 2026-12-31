@@ -139,10 +139,12 @@ def test_older_releases_select_their_schemas(header_type, release):
 
 
 @pytest.mark.parametrize("header_type", TYPES)
-def test_raw_main_selects_the_new_minor(header_type):
+def test_raw_main_reads_the_earlier_major_with_its_rules(header_type):
     _, old, new, _ = TYPES[header_type]
     schema = f"{RAW_MAIN}{SEGMENT[header_type]}.json"
-    enum = schema_for({"schema": schema})["properties"]["schemaVersion"]["enum"]
+    # Rule V8 selects the last release of the stated major.
+    selected = schema_for({"schema": schema, "schemaVersion": new})
+    enum = selected["properties"]["schemaVersion"]["enum"]
     # FHP and FHGFF3 have a third minor now: v0.6.0 adds "1.2" (#170), after the
     # extension-fields minor this test pins.
     assert enum[:2] == [old, new]
@@ -152,8 +154,8 @@ def test_raw_main_selects_the_new_minor(header_type):
 
 
 def test_v0_5_0_is_bundled():
-    # v0.5.0 stays a bundled release; v0.6.0 (current, prepared) succeeds it.
-    assert selection.BUNDLED["current"]["release"] == "v0.8.0"
+    # v0.5.0 stays a bundled release.
+    assert selection.BUNDLED["current"]["release"] == "v1.0.0"
     for header_type, (_, _, new, _) in TYPES.items():
         kind, ref, schema = selection.select(f"{W3ID}{SEGMENT[header_type]}/v0.5.0")
         assert (kind, ref) == (header_type, "v0.5.0")

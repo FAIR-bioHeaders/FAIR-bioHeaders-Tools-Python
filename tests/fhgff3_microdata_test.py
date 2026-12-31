@@ -312,8 +312,10 @@ def test_schema_property_selects_an_fhgff3_contract(selected, version):
     )
 
 
-def test_raw_main_selects_the_bundled_current_schema():
-    record = dict(minimal(), schema=FHGFF3_ITEMTYPE, schemaVersion="1.1")
+@pytest.mark.parametrize("version", ["1.0", "1.1", "1.2", "2.0"])
+def test_raw_main_selects_by_the_stated_major(version):
+    # Rule V8: an earlier major keeps its own schema; 2.0 is the current one.
+    record = dict(minimal(), schema=FHGFF3_ITEMTYPE, schemaVersion=version)
     assert same_json(
         fhgff3_microdata.extract(fhgff3_microdata.write_page(record), FHGFF3_SCHEMA),
         record,
@@ -1375,7 +1377,8 @@ def test_microdata_release_map_matches_the_bundled_registry():
             )[2]
         )
         accepted = schema["properties"]["schemaVersion"]["enum"]
-        assert "1.0" in accepted  # the released contract the binding names
+        # The first version of the major that release carries.
+        assert accepted[0] == ("2.0" if release == "v1.0.0" else "1.0")
     assert (
         fhgff3_microdata.resolve_schema(FHGFF3_ITEMTYPE, FHGFF3_SCHEMA) is FHGFF3_SCHEMA
     )

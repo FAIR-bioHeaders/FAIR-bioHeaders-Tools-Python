@@ -47,9 +47,7 @@ MASKING = tuple(
 )  # not-masked, hard-masked, soft-masked, repeat-masked, unknown
 VITAL_STATS = SCHEMA["properties"]["vitalStats"]["properties"]
 
-ORCID = re.compile(
-    SCHEMA["definitions"]["orcidUri"]["pattern"]
-)  # ^https://orcid\.org/0000-0000-0000-000X$
+ORCID = re.compile(r"^https://orcid\.org/(\d{4}-){3}\d{3}[\dX]$", re.ASCII)
 _AUTHOR = re.compile(r"(?P<name>.*?)\s*<(?P<uri>[^<>]*)>\s*")
 # NCBI taxonomy ids are positive and, today, at most 7 digits; 18 keeps every id
 # well inside 64 bits.

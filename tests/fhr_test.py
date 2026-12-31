@@ -761,8 +761,11 @@ def test_microdata_accepts_the_new_repository_name():
     assert loaded.__dict__ == json.loads(
         (ROOT / "examples/example.fhr.json").read_text(encoding="utf-8")
     )
-    # Writers keep the bundled schema's itemtype, the old name while it is unchanged.
-    assert f'itemtype="{SCHEMA["$id"]}"' in loaded.output_microdata()
+    # Writers keep the raw-main itemtype, with the old repository name.
+    assert (
+        'itemtype="https://raw.githubusercontent.com/FAIR-bioHeaders/'
+        'FHR-Specification/main/fhr.json"' in loaded.output_microdata()
+    )
 
 
 def test_microdata_scope_closed_by_ancestor_does_not_leak(metadata):

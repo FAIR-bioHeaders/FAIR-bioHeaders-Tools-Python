@@ -54,12 +54,11 @@ from ._integers import IntegerLimitError
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.8"
 
-#: The engine support profile the toolkit reads with: ``python``, the
-#: released contracts v0.3.0-v0.8.0 that ``bioheaders/schemas`` carries.
-#: Named explicitly so the binding's default, which moves to ``family-1``
-#: (raw-main read as v1.0.0; FAIR-bioHeaders-Tools specs/020), cannot change
-#: what the toolkit reads.
-PROFILE = "python"
+#: The engine support profile the toolkit reads with: ``family-1``, the
+#: released contracts v0.3.0-v1.0.0 that ``bioheaders/schemas`` carries. Named
+#: explicitly so a change of the binding's default cannot change what the
+#: toolkit reads.
+PROFILE = "family-1"
 
 #: The FAIR-bioHeaders-Tools commit the engine is built from
 #: (``.github/engine-pin.json``), named in the install hint.
@@ -974,7 +973,9 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
         return Fallback("changed")
     if not report.target.valid:
         errors = [d for d in report.target.diagnostics if d.severity == "error"]
-        if errors and all(d.layer == "family" for d in errors):
+        if errors and all(
+            d.layer == "family" and d.code != "R11.raw-record-marker" for d in errors
+        ):
             return Fallback("r17-only")
         reason, run = _verify_failed(report.target, python_target)
         return Fallback(reason, run)

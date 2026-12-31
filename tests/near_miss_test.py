@@ -51,6 +51,14 @@ def _lane_closed(monkeypatch):
     monkeypatch.delenv(selection.DRAFT_ENV, raising=False)
 
 
+def v8_warning(value):
+    """The rule V8 warning for an FHR 2.1 record with the V5 ``schema`` ``value``."""
+    return (
+        f'schemaVersion "2.1" with schema {value!r} is read as FHR 2.1 (v0.8.0); cite '
+        'https://w3id.org/fair-bioheaders/fhr/v0.8.0 or move to schemaVersion "3.0"'
+    )
+
+
 def run(*args):
     return subprocess.run(
         [str(BIN / "bioheaders"), *map(str, args)], capture_output=True, text=True
@@ -64,7 +72,7 @@ def write(path, data):
 
 @pytest.fixture
 def record():
-    """A current FHR example record whose ``schema`` cites the w3id path form (V5)."""
+    """An FHR 2.1 example record whose ``schema`` cites the w3id path form (V5)."""
     data = json.loads((ROOT / "examples/example.fhr.json").read_text())
     data["schema"] = f"{W3ID}fhr/v0.4.0/fhr.json"
     return data
@@ -146,7 +154,7 @@ def test_draft_citation_leaves_the_v5_class_when_open(monkeypatch):
 def test_other_values_stay_silent(value):
     assert not selection.near_miss(value)
     assert selection.near_miss_warning(value) is None
-    assert schema_warnings({"schema": value, "schemaVersion": "2.1"}) == []
+    assert schema_warnings({"schema": value, "schemaVersion": "3.0"}) == []
 
 
 # The messages, byte-pinned -----------------------------------------------------
@@ -190,8 +198,13 @@ def test_suggestion_follows_the_bundled_registry():
 
 
 def test_near_miss_record_keeps_selecting_fhr(record):
-    assert schema_warnings(record) == [selection.near_miss_warning(record["schema"])]
-    assert selection.select_record(record) == selection.select(record["schema"])
+    # Rule V8 reads an earlier major by its last release and says so instead of
+    # "against the current schema".
+    assert schema_warnings(record) == [v8_warning(record["schema"])]
+    assert selection.select_record(record)[:2] == ("FHR", "v0.8.0")
+    current = dict(record, schemaVersion="3.0")
+    assert schema_warnings(current) == [selection.near_miss_warning(record["schema"])]
+    assert selection.select_record(current) == selection.select(record["schema"])
     assert selection.header_type(record["schema"]) == "FHR"
 
 
@@ -210,9 +223,7 @@ def test_validate_warns_without_changing_the_outcome(record, tmp_path):
     result = run("validate", write(tmp_path / "in.yaml", record))
     assert result.returncode == 0, result.stderr
     assert result.stdout == "FHR metadata is valid.\n"
-    assert result.stderr == (
-        f"FHR: warning: {selection.near_miss_warning(record['schema'])}\n"
-    )
+    assert result.stderr == (f"FHR: warning: {v8_warning(record['schema'])}\n")
     # An invalid record still fails exactly like before, after the warning.
     write(tmp_path / "in.yaml", {k: v for k, v in record.items() if k != "taxon"})
     result = run("validate", tmp_path / "in.yaml")
@@ -225,14 +236,12 @@ def test_convert_warns_and_keeps_the_value(record, tmp_path):
     out = tmp_path / "out.json"
     result = run("convert", write(tmp_path / "in.yaml", record), out)
     assert result.returncode == 0, result.stderr
-    assert result.stderr == (
-        f"FHR: warning: {selection.near_miss_warning(record['schema'])}\n"
-    )
+    assert result.stderr == (f"FHR: warning: {v8_warning(record['schema'])}\n")
     assert json.loads(out.read_text())["schema"] == record["schema"]
 
 
 def test_combine_verify_and_verify_links_warn(record, tmp_path):
-    warning = f"FHR: warning: {selection.near_miss_warning(record['schema'])}\n"
+    warning = f"FHR: warning: {v8_warning(record['schema'])}\n"
     metadata = write(tmp_path / "metadata.yaml", record)
     (tmp_path / "plain.fa").write_bytes(SEQUENCE)
     out = tmp_path / "out.fhr.fa"
@@ -252,11 +261,13 @@ def test_combine_verify_and_verify_links_warn(record, tmp_path):
     assert (tmp_path / "again.fa").read_bytes() == SEQUENCE
 
 
-def test_third_party_profile_stays_silent_end_to_end(record, tmp_path):
-    # The spec's own fasta-schema-other-value shape: example.org prints nothing.
+def test_third_party_profile_reports_only_rule_v8_end_to_end(record, tmp_path):
+    # The spec's own fasta-schema-other-value shape: example.org is no near-miss, so
+    # an FHR 2.1 record gets the rule V8 warning alone.
     record["schema"] = "https://example.org/my-profile.json"
     result = run("validate", write(tmp_path / "in.yaml", record))
-    assert (result.returncode, result.stderr) == (0, "")
+    assert result.returncode == 0
+    assert result.stderr == f"FHR: warning: {v8_warning(record['schema'])}\n"
 
 
 def test_assess_text_report_shows_the_near_miss(record, tmp_path):
@@ -269,13 +280,17 @@ def test_assess_text_report_shows_the_near_miss(record, tmp_path):
     assert conformance["cited_schema"] == record["schema"]
     lines = _conformance_lines(conformance)
     assert (
-        f"warning: validate/verify would report: "
-        f"{selection.near_miss_warning(record['schema'])}" in lines
+        f"warning: validate/verify would report: {v8_warning(record['schema'])}"
+        in lines
     )
     assert "result: not assessed: unsupported-header-type" in lines
-    # A silent value prints no warning line in the report either.
-    record["schema"] = "https://example.org/my-profile.json"
-    path.write_bytes(combine(fhr(**record), SEQUENCE, "fasta"))
+    assert not any("rule V5" in line for line in lines)
+    # A silent value on the current major prints no warning line either.
+    record.update(schema="https://example.org/my-profile.json", schemaVersion="3.0")
+    path.write_text(
+        "".join(f";~{line}\n" for line in yaml.safe_dump(record).splitlines())
+        + SEQUENCE.decode()
+    )
     conformance = assess_file(path)["conformance"]
     assert not any("warning" in line for line in _conformance_lines(conformance))
 
@@ -297,7 +312,11 @@ def test_near_miss_warning_escapes_terminal_controls(
         "convert", write(tmp_path / "unsafe.yaml", record), tmp_path / "out.json"
     )
     assert result.returncode == 0, result.stderr
-    assert result.stderr == f"FHR: warning: {warning}\n"
+    expected = f"FHR: warning: {v8_warning(value)}\n"
+    if type_path == "fhp":  # still reported: read as FHR, not FHP
+        expected += f"FHR: warning: {selection.near_miss_warning(value, True)}\n"
+    assert result.stderr == expected
+    assert not any(control in result.stderr[:-1] for control in ("\x1b", "\r"))
     assert json.loads((tmp_path / "out.json").read_text())["schema"] == value
 
 

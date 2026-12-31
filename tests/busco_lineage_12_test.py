@@ -96,11 +96,19 @@ def run(*args, cwd=None):
 
 
 @pytest.mark.parametrize("header_type", SEGMENT)
-def test_current_and_v0_6_0_select_the_1_2_contract(header_type):
+def test_v0_6_0_and_v0_8_0_select_the_1_2_contract(header_type):
     segment = SEGMENT[header_type]
-    for value in (f"{RAW_MAIN}{segment}.json", f"{W3ID}{segment}/v0.6.0"):
-        enum = schema_for({"schema": value})["properties"]["schemaVersion"]["enum"]
+    records = [
+        {"schema": f"{W3ID}{segment}/v0.6.0"},
+        {"schema": f"{W3ID}{segment}/v0.8.0"},
+        # Rule V8: raw-main with an earlier major reads that major's last release.
+        {"schema": f"{RAW_MAIN}{segment}.json", "schemaVersion": "1.2"},
+    ]
+    for value in records:
+        enum = schema_for(value)["properties"]["schemaVersion"]["enum"]
         assert enum == ["1.0", "1.1", "1.2"], value
+    current = schema_for({"schema": f"{RAW_MAIN}{segment}.json"})
+    assert current["properties"]["schemaVersion"]["enum"] == ["2.0"]
 
 
 def test_v0_6_0_keeps_fhr_at_2_1():

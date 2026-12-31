@@ -525,8 +525,8 @@ def test_the_matrix_is_discoverable():
 
 
 def test_the_released_contracts_are_cited_at_the_tag():
-    for name, version in (("FHR", "2.1"), ("FHP", "1.2"), ("FHGFF3", "1.2")):
-        assert f"| {name} | `v0.8.0` | `'{version}'` |" in TEXT
+    for name, version in (("FHR", "3.0"), ("FHP", "2.0"), ("FHGFF3", "2.0")):
+        assert f"| {name} | `v1.0.0` | `'{version}'` |" in TEXT
     assert "schemas/fhp.json" in TEXT, "the missing schemas/ path is not named"
 
 

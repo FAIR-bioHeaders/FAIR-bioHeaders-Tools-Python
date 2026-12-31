@@ -70,8 +70,8 @@ jobs:
       - name: Check out the specification for the comparison tests
         # Pinned to a release tag so specification changes cannot break this CI;
         # cloned outside the workspace so the linters below do not see it. The
-        # bundled schemas use the actual current published v0.8.0 tag (FHR 2.1, FHP 1.2,
-        # FHGFF3 1.2 and FHT 1.0).
+        # bundled schemas use the actual current published v1.0.0 tag (FHR 3.0, FHP 2.0,
+        # FHGFF3 2.0 and FHT 1.0).
         # The older release tags are fetched too (each at depth 1), so the
         # bundled snapshots of every release are compared, not skipped.
         run: |

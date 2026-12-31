@@ -3,7 +3,7 @@
 Generated from package registries, CLI probes and cited native tests.
 Toolkit version: `0.14.0` in this checkout. Main may run
 ahead of the published package with the same version number.
-Released baseline: `v0.8.0`; FHR `2.1`, FHP `1.2`, FHGFF3 `1.2`, FHT `1.0`.
+Released baseline: `v1.0.0`; FHR `3.0`, FHP `2.0`, FHGFF3 `2.0`, FHT `1.0`.
 
 Regenerate with `FHR_SPECIFICATION=/path/to/specification-at-tag python
 scripts/render_capability_matrix.py`; add `--check --self-test` to verify
@@ -30,7 +30,7 @@ tests checked for existence. A cited test is not rerun by rendering.
 
 ## The grids
 
-### FHR — contract `'2.1'` at v0.8.0
+### FHR — contract `'3.0'` at v1.0.0
 
 | operation \\ serialization | json | yaml | fasta | gfa | gff3 | jsonld | microdata |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -42,9 +42,9 @@ tests checked for existence. A cited test is not rerun by rendering.
 | assess | n/a[^r-assess-documents][^e36] | n/a[^r-assess-documents][^e36] | yes[^e37] | yes[^e38] | observed only[^r-unbound-operation][^e39] | n/a[^r-assess-documents][^e36] | n/a[^r-assess-documents][^e36] |
 | index | no[^r-index-fasta-only][^e40] | no[^r-index-fasta-only][^e41] | yes[^e42][^e43][^e44][^e45] | no[^r-index-fasta-only][^e46] | no[^r-index-fasta-only][^e47] | no[^r-index-fasta-only][^e48] | no[^r-index-fasta-only][^e49] |
 
-Vendored contract copies (`schemas/bundled.json`): v0.3.0 → `fhr-1.json`; v0.3.1 → `fhr-1.json`; v0.4.0 → `fhr-2.0.json`; v0.4.1 → `fhr-2.0.json`; v0.4.2 → `fhr-2.0.json`; v0.5.0 → `fhr-2.1.json`; v0.6.0 → `fhr-2.1.json`; v0.6.1 → `fhr-2.1.json`; v0.7.0 → `fhr-2.1.json`; v0.8.0 → `fhr-2.1.json`.
+Vendored contract copies (`schemas/bundled.json`): v0.3.0 → `fhr-1.json`; v0.3.1 → `fhr-1.json`; v0.4.0 → `fhr-2.0.json`; v0.4.1 → `fhr-2.0.json`; v0.4.2 → `fhr-2.0.json`; v0.5.0 → `fhr-2.1.json`; v0.6.0 → `fhr-2.1.json`; v0.6.1 → `fhr-2.1.json`; v0.7.0 → `fhr-2.1.json`; v0.8.0 → `fhr-2.1.json`; v1.0.0 → `fhr-3.0.json`.
 
-### FHP — contract `'1.2'` at v0.8.0
+### FHP — contract `'2.0'` at v1.0.0
 
 | operation \\ serialization | json | yaml | fasta | gfa | gff3 | jsonld | microdata |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -56,9 +56,9 @@ Vendored contract copies (`schemas/bundled.json`): v0.3.0 → `fhr-1.json`; v0.3
 | assess | n/a[^r-assess-documents][^e87] | n/a[^r-assess-documents][^e87] | yes[^e88] | observed only[^r-unbound-operation][^e89] | observed only[^r-unbound-operation][^e90] | n/a[^r-assess-documents][^e87] | n/a[^r-assess-documents][^e87] |
 | index | no[^r-index-fasta-only][^e40] | no[^r-index-fasta-only][^e41] | yes[^e91][^e92][^e44][^e45] | no[^r-index-fasta-only][^e93] | no[^r-index-fasta-only][^e94] | no[^r-index-fasta-only][^e48] | no[^r-index-fasta-only][^e49] |
 
-Vendored contract copies (`schemas/bundled.json`): v0.4.0 → `fhp-1.0.json`; v0.4.1 → `fhp-1.0.json`; v0.4.2 → `fhp-1.0.json`; v0.5.0 → `fhp-1.1.json`; v0.6.0 → `fhp-1.2.json`; v0.6.1 → `fhp-1.2.json`; v0.7.0 → `fhp-1.2.json`; v0.8.0 → `fhp-1.2.json`.
+Vendored contract copies (`schemas/bundled.json`): v0.4.0 → `fhp-1.0.json`; v0.4.1 → `fhp-1.0.json`; v0.4.2 → `fhp-1.0.json`; v0.5.0 → `fhp-1.1.json`; v0.6.0 → `fhp-1.2.json`; v0.6.1 → `fhp-1.2.json`; v0.7.0 → `fhp-1.2.json`; v0.8.0 → `fhp-1.2.json`; v1.0.0 → `fhp-2.0.json`.
 
-### FHGFF3 — contract `'1.2'` at v0.8.0
+### FHGFF3 — contract `'2.0'` at v1.0.0
 
 | operation \\ serialization | json | yaml | fasta | gfa | gff3 | jsonld | microdata |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -70,9 +70,9 @@ Vendored contract copies (`schemas/bundled.json`): v0.4.0 → `fhp-1.0.json`; v0
 | assess | n/a[^r-assess-documents][^e128] | n/a[^r-assess-documents][^e128] | observed only[^r-unbound-operation][^e129] | observed only[^r-unbound-operation][^e130] | yes[^e131] | n/a[^r-assess-documents][^e36] | n/a[^r-assess-documents][^e128] |
 | index | no[^r-index-fasta-only][^e40] | no[^r-index-fasta-only][^e41] | observed only[^r-unbound-operation][^e132] | no[^r-index-fasta-only][^e133] | no[^r-index-fasta-only][^e134] | no[^r-index-fasta-only][^e48] | no[^r-index-fasta-only][^e49] |
 
-Vendored contract copies (`schemas/bundled.json`): v0.4.0 → `fhgff3-1.0.json`; v0.4.1 → `fhgff3-1.0.json`; v0.4.2 → `fhgff3-1.0.json`; v0.5.0 → `fhgff3-1.1.json`; v0.6.0 → `fhgff3-1.2.json`; v0.6.1 → `fhgff3-1.2.json`; v0.7.0 → `fhgff3-1.2.json`; v0.8.0 → `fhgff3-1.2.json`.
+Vendored contract copies (`schemas/bundled.json`): v0.4.0 → `fhgff3-1.0.json`; v0.4.1 → `fhgff3-1.0.json`; v0.4.2 → `fhgff3-1.0.json`; v0.5.0 → `fhgff3-1.1.json`; v0.6.0 → `fhgff3-1.2.json`; v0.6.1 → `fhgff3-1.2.json`; v0.7.0 → `fhgff3-1.2.json`; v0.8.0 → `fhgff3-1.2.json`; v1.0.0 → `fhgff3-2.0.json`.
 
-### FHT — contract `'1.0'` at v0.8.0
+### FHT — contract `'1.0'` at v1.0.0
 
 | operation \\ serialization | json | yaml | fasta | gfa | gff3 | jsonld | microdata |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ Vendored contract copies (`schemas/bundled.json`): v0.4.0 → `fhgff3-1.0.json`;
 | assess | n/a[^r-assess-documents][^e167] | n/a[^r-assess-documents][^e167] | yes[^e168] | observed only[^r-unbound-operation][^e169] | observed only[^r-unbound-operation][^e170] | n/a[^r-assess-documents][^e36] | n/a[^r-assess-documents][^e167] |
 | index | no[^r-index-fasta-only][^e40] | no[^r-index-fasta-only][^e41] | not verified[^r-index-no-evidence] | no[^r-index-fasta-only][^e171] | no[^r-index-fasta-only][^e172] | no[^r-index-fasta-only][^e48] | no[^r-index-fasta-only][^e49] |
 
-Vendored contract copies (`schemas/bundled.json`): v0.7.0 → `fht-1.0.json`; v0.8.0 → `fht-1.0.json`.
+Vendored contract copies (`schemas/bundled.json`): v0.7.0 → `fht-1.0.json`; v0.8.0 → `fht-1.0.json`; v1.0.0 → `fht-1.0.json`.
 
 FHGM records ride the FHGFF3 `x-fhgm-models` extension; they retain the carrier header identity and checksum.
 
@@ -149,6 +149,7 @@ recorded provenance, not a live freshness verdict.
 | FHR | `v0.6.1` | `'2.1'` | `schemas/fhr-2.1.json` |
 | FHR | `v0.7.0` | `'2.1'` | `schemas/fhr-2.1.json` |
 | FHR | `v0.8.0` | `'2.1'` | `schemas/fhr-2.1.json` |
+| FHR | `v1.0.0` | `'3.0'` | `schemas/fhr-3.0.json` |
 | FHP | `v0.4.0` | `'1.0'` | `schemas/fhp-1.0.json` |
 | FHP | `v0.4.1` | `'1.0'` | `schemas/fhp-1.0.json` |
 | FHP | `v0.4.2` | `'1.0'` | `schemas/fhp-1.0.json` |
@@ -157,6 +158,7 @@ recorded provenance, not a live freshness verdict.
 | FHP | `v0.6.1` | `'1.2'` | `schemas/fhp-1.2.json` |
 | FHP | `v0.7.0` | `'1.2'` | `schemas/fhp-1.2.json` |
 | FHP | `v0.8.0` | `'1.2'` | `schemas/fhp-1.2.json` |
+| FHP | `v1.0.0` | `'2.0'` | `schemas/fhp-2.0.json` |
 | FHGFF3 | `v0.4.0` | `'1.0'` | `schemas/fhgff3-1.0.json` |
 | FHGFF3 | `v0.4.1` | `'1.0'` | `schemas/fhgff3-1.0.json` |
 | FHGFF3 | `v0.4.2` | `'1.0'` | `schemas/fhgff3-1.0.json` |
@@ -165,10 +167,12 @@ recorded provenance, not a live freshness verdict.
 | FHGFF3 | `v0.6.1` | `'1.2'` | `schemas/fhgff3-1.2.json` |
 | FHGFF3 | `v0.7.0` | `'1.2'` | `schemas/fhgff3-1.2.json` |
 | FHGFF3 | `v0.8.0` | `'1.2'` | `schemas/fhgff3-1.2.json` |
+| FHGFF3 | `v1.0.0` | `'2.0'` | `schemas/fhgff3-2.0.json` |
 | FHT | `v0.7.0` | `'1.0'` | `schemas/fht-1.0.json` |
 | FHT | `v0.8.0` | `'1.0'` | `schemas/fht-1.0.json` |
+| FHT | `v1.0.0` | `'1.0'` | `schemas/fht-1.0.json` |
 
-Release inputs are byte-checked against git tag `v0.8.0`.
+Release inputs are byte-checked against git tag `v1.0.0`.
 The generator refuses a modified manifest, registry or root contract.
 Released contracts are root files; `schemas/fhp.json` is not the contract path.
 Read at the tag's root: `fhr.json`, `fhp.json`, `fhgff3.json`. `schemas/fhp.json` does not exist there and the render fails if it appears; `schemas/` holds `core.yaml`, `shared.yaml` and `versions.json` at that revision.
@@ -542,6 +546,7 @@ A failed probe aborts before the document is written.
 | `version-FHGFF3-v0.6.1` | `bioheaders validate <tmp>/version-FHGFF3-v0.6.1.json` | 0 |
 | `version-FHGFF3-v0.7.0` | `bioheaders validate <tmp>/version-FHGFF3-v0.7.0.json` | 0 |
 | `version-FHGFF3-v0.8.0` | `bioheaders validate <tmp>/version-FHGFF3-v0.8.0.json` | 0 |
+| `version-FHGFF3-v1.0.0` | `bioheaders validate <tmp>/version-FHGFF3-v1.0.0.json` | 0 |
 | `version-FHP-v0.4.0` | `bioheaders validate <tmp>/version-FHP-v0.4.0.json` | 0 |
 | `version-FHP-v0.4.1` | `bioheaders validate <tmp>/version-FHP-v0.4.1.json` | 0 |
 | `version-FHP-v0.4.2` | `bioheaders validate <tmp>/version-FHP-v0.4.2.json` | 0 |
@@ -550,6 +555,7 @@ A failed probe aborts before the document is written.
 | `version-FHP-v0.6.1` | `bioheaders validate <tmp>/version-FHP-v0.6.1.json` | 0 |
 | `version-FHP-v0.7.0` | `bioheaders validate <tmp>/version-FHP-v0.7.0.json` | 0 |
 | `version-FHP-v0.8.0` | `bioheaders validate <tmp>/version-FHP-v0.8.0.json` | 0 |
+| `version-FHP-v1.0.0` | `bioheaders validate <tmp>/version-FHP-v1.0.0.json` | 0 |
 | `version-FHR-v0.3.0` | `bioheaders validate <tmp>/version-FHR-v0.3.0.json` | 0 |
 | `version-FHR-v0.3.1` | `bioheaders validate <tmp>/version-FHR-v0.3.1.json` | 0 |
 | `version-FHR-v0.4.0` | `bioheaders validate <tmp>/version-FHR-v0.4.0.json` | 0 |
@@ -560,8 +566,10 @@ A failed probe aborts before the document is written.
 | `version-FHR-v0.6.1` | `bioheaders validate <tmp>/version-FHR-v0.6.1.json` | 0 |
 | `version-FHR-v0.7.0` | `bioheaders validate <tmp>/version-FHR-v0.7.0.json` | 0 |
 | `version-FHR-v0.8.0` | `bioheaders validate <tmp>/version-FHR-v0.8.0.json` | 0 |
+| `version-FHR-v1.0.0` | `bioheaders validate <tmp>/version-FHR-v1.0.0.json` | 0 |
 | `version-FHT-v0.7.0` | `bioheaders validate <tmp>/version-FHT-v0.7.0.json` | 0 |
 | `version-FHT-v0.8.0` | `bioheaders validate <tmp>/version-FHT-v0.8.0.json` | 0 |
+| `version-FHT-v1.0.0` | `bioheaders validate <tmp>/version-FHT-v1.0.0.json` | 0 |
 | `version-absent-FHGFF3` | `bioheaders validate <tmp>/version-absent-FHGFF3.json` | 1 |
 | `version-absent-FHP` | `bioheaders validate <tmp>/version-absent-FHP.json` | 1 |
 | `version-absent-FHR` | `bioheaders validate <tmp>/version-absent-FHR.json` | 1 |

@@ -1,7 +1,7 @@
 {
   "description": "Schemas bundled by immutable shared specification release. current/release rows select the four header contracts; modelContracts holds separately published native FHGM0.1 outside header selection. drafts preserves historical owning development snapshots: their raw-main V7 citations and commit/digest warnings do not become released citations through acceptance alone. Published FHT is selected normally, while historical owning FHT uses its separate V7 gate. FHGM model checking has an independent implementation gate; native0.1 is selected by default when enabled, and BIOHEADERS_FHGM_CONTRACT=draft explicitly replays the historical owning snapshot. No FHGM header row or in-record schema/version is introduced.",
   "current": {
-    "release": "v0.8.0",
+    "release": "v1.0.0",
     "files": {
       "FHR": "fhr_schema.json",
       "FHP": "fhp_schema.json",
@@ -56,6 +56,12 @@
       "FHR": "schemas/fhr-2.1.json",
       "FHP": "schemas/fhp-1.2.json",
       "FHGFF3": "schemas/fhgff3-1.2.json",
+      "FHT": "schemas/fht-1.0.json"
+    },
+    "v1.0.0": {
+      "FHR": "schemas/fhr-3.0.json",
+      "FHP": "schemas/fhp-2.0.json",
+      "FHGFF3": "schemas/fhgff3-2.0.json",
       "FHT": "schemas/fht-1.0.json"
     }
   },
@@ -205,6 +211,12 @@
       "github_release": "https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/releases/tag/v0.8.0",
       "archive_identifier": "10.5281/zenodo.24385999",
       "archive_sha256": "33dce35696ec5438226f42c5888d79dfac1032a9a59e4053095e85bc5017c3a3"
+    },
+    "v1.0.0": {
+      "commit": "fde0e6d01aa6ff564f33e1c07f84d587a2950af9",
+      "github_release": "https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/releases/tag/v1.0.0",
+      "archive_identifier": "10.5281/zenodo.25814447",
+      "archive_sha256": "bfdfedc2cce3122316cdb04fa04373260b2f282a5dcb2a97edb85243689908c1"
     }
   },
   "modelContracts": {

@@ -23,6 +23,7 @@ import yaml
 from jsonschema.exceptions import ValidationError
 
 from . import (
+    CHUNK_SIZE,
     DATA,
     END,
     GFF3_VERSION,
@@ -33,6 +34,7 @@ from . import (
     __version__,
     _engine,
     _integers,
+    check_record_markers,
     cross_check,
     extensions,
     fhgm,
@@ -47,7 +49,6 @@ from . import (
 from . import metadata as typed_metadata
 from . import (
     read_chunks,
-    record_marker_warnings,
     required_value_warnings,
     schema_warnings,
     selection,
@@ -1191,33 +1192,67 @@ def _warn_required_values(data):
 
 def _validate(args):
     input_format = _format(args.input, args.input_format)
-    data = read_metadata(
-        args.input,
-        format_name=input_format,
-        ignore_unknown_terms=args.ignore_unknown_terms,
-    )
+    lines = []
+    if input_format == "fasta":
+        data, lines = _read_fasta(args.input)
+    else:
+        data = read_metadata(
+            args.input,
+            format_name=input_format,
+            ignore_unknown_terms=args.ignore_unknown_terms,
+        )
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
+    warnings = check_record_markers(data, lines, _prefix("fasta"))
     _warn_required_values(data)
-    if input_format == "fasta" and args.input != STANDARD_STREAM:
-        for warning in record_marker_warnings(*_leading_header(args.input, "fasta")):
-            print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
+    for warning in warnings:
+        print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print(f"{data.header_type()} metadata is valid.")
 
 
-def _leading_header(path, kind):
-    """Return the FHR header lines of ``path`` and their prefix, reading only the
-    leading header block."""
-    prefix = _prefix(kind)
+def _read_fasta(path):
+    """Return the record of a FASTA input and its FHR header lines.
+
+    The input is opened and read once, so a pipe works as a file does: the chunks
+    up to the first record are spooled while the header lines are found, then
+    given to the reader with the rest."""
     lines = []
-    with open_input(path) as stream:
-        for part, data in sequence_parts(read_chunks(stream), prefix):
+    data = fhr()
+    with open_input(path) as stream, tempfile.SpooledTemporaryFile(CHUNK_SIZE) as head:
+
+        def spooled():
+            for chunk in read_chunks(stream):
+                head.write(chunk)
+                yield chunk
+
+        for part, line in sequence_parts(spooled(), _prefix("fasta")):
             if part is END:
                 break
             if part is HEADER:
-                lines.append(data)
-    return lines, prefix
+                lines.append(line)
+        head.seek(0)
+        data.input_fasta(_JoinedStream(head, stream))
+    return data, lines
+
+
+class _JoinedStream:
+    """The bytes of ``streams``, one after the other."""
+
+    def __init__(self, *streams):
+        self._streams = list(streams)
+
+    def read(self, size=-1):
+        parts = []
+        while self._streams and size != 0:
+            data = self._streams[0].read(size)
+            if not data:
+                self._streams.pop(0)
+                continue
+            if size > 0:
+                return data
+            parts.append(data)
+        return b"".join(parts)
 
 
 def _stream_path(path):
@@ -1576,6 +1611,8 @@ def _verify_checks(scan, kind, computed=None):
     _warn_schema(data)
     data.fhr_validate()
     validate_header_family(data, kind)
+    if kind == "fasta":
+        check_record_markers(data, scan.header, scan.prefix)
     if data.checksum != (scan.checksum() if computed is None else computed):
         raise ValueError("Checksum verification failed")
     return data
@@ -1587,7 +1624,7 @@ def _verify_output(data, scan, kind):
     for warning in directive_warnings(data, scan, kind):
         print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     if kind == "fasta":
-        for warning in record_marker_warnings(scan.header, scan.prefix):
+        for warning in check_record_markers(data, scan.header, scan.prefix):
             print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print("Checksum verified.")
 
@@ -2068,6 +2105,8 @@ def _links_target(args, kind):
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
+    if kind == "fasta":
+        check_record_markers(data, scan.header, scan.prefix)
     if data.checksum != scan.checksum():
         raise ValueError("Checksum verification failed")
     return data, scan

@@ -173,7 +173,18 @@ def _conformance_lines(conformance):
         draft = selection.draft_warning(conformance["cited_schema"])
         if draft:
             lines.append(f"warning: {draft}")  # rule V7, as validate/verify print
-    near_miss = selection.near_miss_warning(conformance["cited_schema"])
+    earlier = selection.earlier_major_warning(
+        {
+            "schema": conformance["cited_schema"],
+            "schemaVersion": conformance["cited_schema_version"],
+        }
+    )
+    if earlier:  # rule V8
+        prefix = "" if used else "validate/verify would report: "
+        lines.append(f"warning: {prefix}{earlier}")
+    near_miss = selection.near_miss_warning(
+        conformance["cited_schema"], earlier is not None
+    )
     if near_miss:
         lines.append(f"warning: validate/verify would report: {near_miss}")
     result = conformance["result"].replace("_", " ")
