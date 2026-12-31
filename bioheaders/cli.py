@@ -46,6 +46,7 @@ from . import (
     load_yaml,
 )
 from . import metadata as typed_metadata
+from . import migrate as migration
 from . import (
     read_chunks,
     required_value_warnings,
@@ -3099,6 +3100,14 @@ SUBCOMMANDS = (
         _links_arguments,
         _verify_links,
         sequence="input",
+    ),
+    Subcommand(
+        "migrate",
+        "migrate a file to FHR 3.0, FHP 2.0 or FHGFF3 2.0 (Specification v1.0.0)",
+        migration.DESCRIPTION,
+        migration.add_arguments,
+        migration.perform,
+        epilog=migration.EPILOG,
     ),
     Subcommand(
         "assess",

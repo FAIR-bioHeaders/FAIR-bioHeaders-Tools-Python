@@ -645,6 +645,43 @@ In a record that states the new major:
 The Specification lists [every change](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/blob/v1.0.0/docs/SCHEMA-CHANGES-v1.0.md).
 FHGM model records still need an FHGFF3 1.1 or 1.2 carrier.
 
+### Migrating files to v1.0.0 (`migrate`)
+
+`bioheaders migrate` moves an FHR 2.x, FHP 1.x or FHGFF3 1.x file to FHR 3.0, FHP 2.0 or
+FHGFF3 2.0. It never replaces the input and changes nothing outside the header:
+
+```bash
+bioheaders migrate genome.fhr.fa --check                      # what would change; writes nothing
+bioheaders migrate genome.fhr.fa -o genome.v3.fhr.fa --ledger ledger.json
+bioheaders migrate proteins.fhp.fa -o proteins.v2.fhp.fa --ledger ledger.json
+bioheaders verify-links proteins.v2.fhp.fa genome.v3.fhr.fa
+```
+
+It reads FASTA, GFA and GFF3 files and YAML and JSON metadata, compressed or not, or stdin
+(`-`). The checksum must verify first; a file that does not is refused. FHR 1 files and other
+invalid input are refused too. YAML comments in the header are removed, with a warning.
+
+A migrated file has a new checksum, and files derived from it record the old one. Migrate
+parents first and give each run the same `--ledger FILE`: it carries the new checksums to the
+derived files. Runs at the same time need a ledger each; pass them all (`--ledger` repeats, and
+only the first is written) to the later runs.
+
+v1.0.0 requires some values that older records may lack. `migrate` never invents them: it
+writes nothing, exits 3 and shows options that supply them:
+
+```text
+FHR: needs input (1): nothing was written
+  /taxon/uri  taxon-uri-missing  --set /taxon/uri=<taxon URL>
+```
+
+`--set POINTER=VALUE`, `--set-json POINTER=JSON` and `--remove POINTER` edit one field, and
+`--patch FILE` applies a JSON Patch. `--report FILE` writes the full result as JSON. Exit
+codes: 0 migrated, or already current (the output is then a copy); 1 refused, or an I/O error;
+2 usage error; 3 needs input; 4 a limit (`--raise-limits`).
+
+With output to stdout the file is first written to the temporary directory (`TMPDIR`), and
+with a `.gz` or `.bgz` output uncompressed beside it, so allow room for one plain copy.
+
 ### Checking the bundled schemas against what they cite (`bioheaders-pin-audit`)
 
 This package holds copies of bytes owned elsewhere: the released schemas above,
