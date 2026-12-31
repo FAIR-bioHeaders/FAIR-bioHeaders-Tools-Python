@@ -181,8 +181,10 @@ _LIMITS = {
 }
 
 
-def _native_engine():
-    """The engine for the current draft lane and toolkit limits (cached)."""
+def _native_engine(raised=()):
+    """The engine for the current draft lane and toolkit limits (cached), with
+    ``raised``, ``(engine limit, value)`` pairs, above them (``migrate
+    --raise-limits``)."""
     import bioheaders
 
     from . import selection
@@ -191,11 +193,14 @@ def _native_engine():
     limits = tuple(
         (name, getattr(bioheaders, constant)) for constant, (name, _) in _LIMITS.items()
     )
-    key = (lanes, limits)
+    key = (lanes, limits, raised)
     if key not in _engines:
         defaults = {name: value for name, value in _LIMITS.values()}
         lower = {name: value for name, value in limits if value <= defaults[name]}
         higher = {name: value for name, value in limits if value > defaults[name]}
+        for name, value in raised:
+            lower.pop(name, None)
+            higher[name] = value
         _engines[key] = _check_installed().Engine(
             PROFILE, draft_lanes=lanes, limits=lower, raise_limits=higher
         )

@@ -36,8 +36,6 @@ ITEM_TYPES = frozenset(
     {
         ITEM_TYPE,
         "https://raw.githubusercontent.com/FAIR-bioHeaders/"
-        "FHR-Specification/main/fhr.json",
-        "https://raw.githubusercontent.com/FAIR-bioHeaders/"
         "FAIR-bioHeaders-Specification/main/fhr.json",
     }
 )
@@ -657,22 +655,24 @@ class _FastaDumper(_Dumper):
 _FastaDumper.add_representer(str, _FastaDumper.represent_str)
 
 
-def record_marker_warnings(lines, prefix):
-    """Warnings for FASTA FHR header lines (bytes) holding a raw ``>`` or ``@``."""
-    warnings = []
+def _record_markers(lines, prefix):
+    """``(line number, raw characters, their escapes)`` for each FASTA header line
+    (bytes) that holds a raw ``>`` or ``@``, the characters as message text."""
     for number, line in enumerate(lines, 1):
-        found = [
-            char for char in RECORD_MARKERS if char.encode() in line[len(prefix) :]
-        ]
+        found = [c for c in RECORD_MARKERS if c.encode() in line[len(prefix) :]]
         if found:
             raw = " and ".join(f"'{char}'" for char in found)
-            escaped = " and ".join(RECORD_MARKERS[char] for char in found)
-            warnings.append(
-                f"FHR header line {number} contains a raw {raw}: kseq-based FASTA "
-                f"readers start a record there; write {escaped} in a double-quoted "
-                "value instead (FAIR-bioHeaders-Specification docs/FORMAT.md R11)"
-            )
-    return warnings
+            yield number, raw, " and ".join(RECORD_MARKERS[char] for char in found)
+
+
+def record_marker_warnings(lines, prefix):
+    """Warnings for FASTA FHR header lines (bytes) holding a raw ``>`` or ``@``."""
+    return [
+        f"FHR header line {number} contains a raw {raw}: kseq-based FASTA "
+        f"readers start a record there; write {escaped} in a double-quoted "
+        "value instead (FAIR-bioHeaders-Specification docs/FORMAT.md R11)"
+        for number, raw, escaped in _record_markers(lines, prefix)
+    ]
 
 
 def check_record_markers(metadata, lines, prefix):
@@ -681,22 +681,17 @@ def check_record_markers(metadata, lines, prefix):
     FHP 2.0 or later (:func:`selection.raw_marker_is_error`), else return the
     :func:`record_marker_warnings`."""
     data = metadata.__dict__ if isinstance(metadata, fhr) else metadata
-    warnings = record_marker_warnings(lines, prefix)
-    if not warnings or not selection.raw_marker_is_error(data):
-        return warnings
-    for number, line in enumerate(lines, 1):
-        found = [c for c in RECORD_MARKERS if c.encode() in line[len(prefix) :]]
-        if found:
-            break
-    raw = " and ".join(f"'{char}'" for char in found)
-    escaped = " and ".join(RECORD_MARKERS[char] for char in found)
-    raise ValueError(
-        f"{header_type(data)} header line {number} contains a raw {raw}: kseq-based "
-        f"FASTA readers start a record there; write {escaped} in a double-quoted "
-        "value, write long text as a literal block (|) or a quoted scalar instead of "
-        "a folded block (>), and remove the characters from comments (an error from "
-        "FHR 3.0 and FHP 2.0; FAIR-bioHeaders-Specification docs/FORMAT.md R11)"
-    )
+    if not selection.raw_marker_is_error(data):
+        return record_marker_warnings(lines, prefix)
+    for number, raw, escaped in _record_markers(lines, prefix):
+        raise ValueError(
+            f"{header_type(data)} header line {number} contains a raw {raw}: kseq-based "
+            f"FASTA readers start a record there; write {escaped} in a double-quoted "
+            "value, write long text as a literal block (|) or a quoted scalar instead of "
+            "a folded block (>), and remove the characters from comments (an error from "
+            "FHR 3.0 and FHP 2.0; FAIR-bioHeaders-Specification docs/FORMAT.md R11)"
+        )
+    return []
 
 
 def _unique_object(pairs):

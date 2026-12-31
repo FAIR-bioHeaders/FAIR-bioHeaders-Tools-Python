@@ -46,6 +46,7 @@ from . import (
     load_yaml,
 )
 from . import metadata as typed_metadata
+from . import migrate as migration
 from . import (
     read_chunks,
     required_value_warnings,
@@ -3156,6 +3157,14 @@ SUBCOMMANDS = (
         "Janeway compatibility is an open gate (specification #249, Q3b).",
         _npp_arguments,
         _npp,
+    ),
+    Subcommand(
+        "migrate",
+        "migrate a file to FHR 3.0, FHP 2.0 or FHGFF3 2.0 (Specification v1.0.0)",
+        migration.DESCRIPTION,
+        migration.add_arguments,
+        migration.perform,
+        epilog=migration.EPILOG,
     ),
 )
 

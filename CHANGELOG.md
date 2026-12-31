@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **New command `bioheaders migrate`**: moves an FHR 2.x, FHP 1.x or FHGFF3 1.x file, or YAML
+  or JSON metadata, to FHR 3.0, FHP 2.0 or FHGFF3 2.0 (Specification v1.0.0;
+  FAIR-bioHeaders/FAIR-bioHeaders-Tools specs/020 contracts/migrate.md). The input is never
+  replaced and must verify first; values that v1.0.0 needs and the record lacks are reported
+  (exit 3), never invented; `--ledger` carries new parent checksums to derived files. It
+  always uses the Rust engine.
+
 - **Specification v1.0.0 is supported and current: FHR 3.0, FHP 2.0 and FHGFF3 2.0**
   (FHT stays 1.0; FAIR-bioHeaders/FAIR-bioHeaders-Tools specs/020 T070). All 478 v1.0.0
   conformance vectors pass with the Rust engine and with the Python reader.
