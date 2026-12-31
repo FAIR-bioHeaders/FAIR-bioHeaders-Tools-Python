@@ -16,10 +16,15 @@ jobs:
   build:
     # Pinned runner image; check Python build availability before changing it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       matrix:
         python: ['3.10', '3.13']
+        # The Rust engine is the default; the Python reader runs once, until it is removed.
+        reader: [rust]
+        include:
+          - python: '3.13'
+            reader: python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,6 +42,22 @@ jobs:
           # Matrix integration tests exercise installed CLI artifacts outside the
           # checkout and verify their runtime/data bytes against this source.
           poetry run pip install --no-deps .
+      - name: The installed engine is the pinned release (outside the checkout)
+        run: |
+          # The pin names a release: its commit is the tag's.
+          read -r version commit <<< "$(jq -r '"\(.version) \(.commit)"' .github/engine-pin.json)"
+          test -n "$(git ls-remote https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools.git \
+            "refs/tags/core-v$version" "refs/tags/core-v$version^{}" | grep "^$commit")"
+          python_bin="$(poetry env info -p)/bin/python"
+          cd "$RUNNER_TEMP"
+          "$python_bin" "$GITHUB_WORKSPACE/scripts/check_engine_pin.py" \
+            --pin "$GITHUB_WORKSPACE/.github/engine-pin.json" --checkout "$GITHUB_WORKSPACE"
+          # With the source tree first on sys.path the check must refuse.
+          if PYTHONPATH="$GITHUB_WORKSPACE" "$python_bin" "$GITHUB_WORKSPACE/scripts/check_engine_pin.py" \
+               --pin "$GITHUB_WORKSPACE/.github/engine-pin.json" --checkout "$GITHUB_WORKSPACE"; then
+            echo "check_engine_pin.py accepted a toolkit imported from the checkout" >&2
+            exit 1
+          fi
       - name: Import without warnings
         # Before anything compiles the checkout: an invalid escape in a
         # docstring is a SyntaxWarning from Python 3.12, so -W error fails it.
@@ -68,8 +89,16 @@ jobs:
         env:
           FHR_REQUIRE_FAIDX_TOOLS: '1'
           FHR_REQUIRE_SPECIFICATION: '1'
+          FHR_REQUIRE_ENGINE: '1'
+          BIOHEADERS_ENGINE_TRACE: ${{ runner.temp }}/divergences.jsonl
+          READER: ${{ matrix.reader }}
         # -rs lists every skip and its reason in the log.
-        run: FHR_SPECIFICATION="$RUNNER_TEMP/FAIR-bioHeaders-Specification" poetry run pytest -rs
+        run: |
+          # The default is tested as users get it: with the variable unset.
+          if [ "$READER" = python ]; then export BIOHEADERS_ENGINE=python; fi
+          FHR_SPECIFICATION="$RUNNER_TEMP/FAIR-bioHeaders-Specification" poetry run pytest -rs
+          # Fails on any engine/Python divergence; fallbacks are counted only.
+          python scripts/check_engine_trace.py "$BIOHEADERS_ENGINE_TRACE"
       - name: Lint and formatting
         run: |
           poetry run ruff check .
@@ -90,9 +119,10 @@ jobs:
         run: |
           scratch="$(mktemp -d "$RUNNER_TEMP/wheel-acceptance.XXXXXX")"
           # This retained source file is a negative-control fixture only, never
-          # an input to the positive API/resource checks. Reuse the immutable
-          # engine pin; the origin probe rejects it before executing its code.
-          retained_ref=$(python -c "import json; print(json.load(open('.github/engine-pin.json'))['commit'])")
+          # an input to the positive API/resource checks. The commit is a fixed
+          # one that still had the file; the origin probe rejects it before
+          # executing its code.
+          retained_ref=3f4103b80df8b8ac001d09f4df77bad0f7794ad3
           git clone --quiet --filter=blob:none --no-checkout --depth 1 \
             https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Tools.git "$scratch/retained-tools"
           git -C "$scratch/retained-tools" fetch --quiet --depth 1 origin "$retained_ref"
@@ -112,6 +142,9 @@ jobs:
     # makes a missing checkout or closed lane fail instead of skipping.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      matrix:
+        reader: [rust, python]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -133,7 +166,11 @@ jobs:
         env:
           BIOHEADERS_EXPERIMENTAL_FHT: '1'
           FHT_REQUIRE_SUITE: '1'
-        run: FHT_SPECIFICATION="$RUNNER_TEMP/FHT-Specification" poetry run pytest -rs tests/fht_conformance_test.py
+          BIOHEADERS_ENGINE: ${{ matrix.reader }}
+          BIOHEADERS_ENGINE_TRACE: ${{ runner.temp }}/divergences.jsonl
+        run: |
+          FHT_SPECIFICATION="$RUNNER_TEMP/FHT-Specification" poetry run pytest -rs tests/fht_conformance_test.py
+          python scripts/check_engine_trace.py "$BIOHEADERS_ENGINE_TRACE"
 
   fhgm-conformance:
     # The FHGM development suite at the revision pinned in
@@ -144,6 +181,9 @@ jobs:
     # or a closed lane fail instead of skipping.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      matrix:
+        reader: [rust, python]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -165,4 +205,8 @@ jobs:
         env:
           BIOHEADERS_EXPERIMENTAL_FHGM: '1'
           FHGM_REQUIRE_SUITE: '1'
-        run: FHGM_SPECIFICATION="$RUNNER_TEMP/FHGM-Specification" poetry run pytest -rs tests/fhgm_conformance_test.py tests/fhgm_native_conformance_test.py
+          BIOHEADERS_ENGINE: ${{ matrix.reader }}
+          BIOHEADERS_ENGINE_TRACE: ${{ runner.temp }}/divergences.jsonl
+        run: |
+          FHGM_SPECIFICATION="$RUNNER_TEMP/FHGM-Specification" poetry run pytest -rs tests/fhgm_conformance_test.py tests/fhgm_native_conformance_test.py
+          python scripts/check_engine_trace.py "$BIOHEADERS_ENGINE_TRACE"

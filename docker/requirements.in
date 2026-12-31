@@ -6,4 +6,5 @@
 #     --universal -o docker/requirements.txt
 jsonschema[format]>=4.21.1,<5
 pyyaml>=6.0.1,<7
+fair-bioheaders-tools>=0.11.0,<0.12
 pyld>=3.3,<4

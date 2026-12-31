@@ -9,7 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def caret_range(spec):
-    """Poetry's ^X.Y[.Z] as the equivalent >=X.Y[.Z],<X+1 (for X >= 1)."""
+    """Poetry's ^X.Y[.Z] as the equivalent >=X.Y[.Z],<X+1 (for X >= 1); a
+    plain range as it is."""
+    if not spec.startswith("^"):
+        return spec
     version = spec.lstrip("^")
     major = int(version.split(".")[0])
     assert major >= 1, spec

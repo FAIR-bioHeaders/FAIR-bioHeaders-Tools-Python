@@ -22,6 +22,9 @@ include = ["bioheaders/schemas/*.json", "bioheaders/mappings/*.json", "bioheader
 python = "^3.10"
 jsonschema = {version = "^4.21.1", extras = ["format"]}
 pyyaml = "^6.0.1"
+# The shared Rust engine (bioheaders/_engine.py). Its ABI must match exactly
+# while it is 0.x, so each toolkit release names one minor version.
+fair-bioheaders-tools = ">=0.11.0,<0.12"
 # Optional: reading JSON-LD that is not in the canonical form (rules J3 to J6).
 pyld = {version = "^3.3", optional = true, python = ">=3.10"}
 
@@ -80,7 +83,7 @@ explicit_package_bases = true
 [[tool.mypy.overrides]]
 module = ["pyld", "pyld.*"]
 ignore_missing_imports = true
-# The opt-in Rust engine (Project 14) is a separate, optional distribution.
+# The Rust engine (Project 14) has no type stubs.
 [[tool.mypy.overrides]]
 module = ["fair_bioheaders_tools", "fair_bioheaders_tools.*"]
 ignore_missing_imports = true

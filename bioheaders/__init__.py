@@ -50,7 +50,7 @@ FHGFF3_SCHEMA = json.loads(
 )
 SCHEMAS = {"FHR": SCHEMA, "FHP": FHP_SCHEMA, "FHGFF3": FHGFF3_SCHEMA}
 
-from . import _engine  # noqa: E402  (opt-in Rust backend, Project 14)
+from . import _engine  # noqa: E402  (the Rust engine, Project 14)
 from . import _integers  # noqa: E402
 from . import extensions  # noqa: E402
 from . import schema_validator  # noqa: E402

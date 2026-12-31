@@ -8,7 +8,7 @@ Every case runs the same command in both backends and requires the same
 output, exit status and files; in engine mode it also checks which path ran
 (the engine, or the Python path for the cases the engine does not cover).
 Engine-mode cases skip with NOT_RUN without the engine (``FHR_REQUIRE_ENGINE=1``
-makes that a failure, as in engine.yml)."""
+makes that a failure, as in CI)."""
 
 import copy
 import gzip
@@ -989,7 +989,7 @@ def test_strip_engine_io_error_stands_when_python_reads(
 
 
 def test_trace_check_fails_only_on_divergences(tmp_path):
-    """engine.yml's trace check: fallback events are counted, not failures;
+    """CI's trace check: fallback events are counted, not failures;
     any other event (``python-accepted``) fails."""
     script = ROOT / "scripts" / "check_engine_trace.py"
     path = tmp_path / "trace.jsonl"

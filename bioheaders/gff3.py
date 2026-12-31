@@ -100,7 +100,7 @@ def header_report(path, genome=None):
     sequence — is reported by ``schema`` (the FHGFF3 contract types it as an
     array) and never raises from this function.
 
-    With ``BIOHEADERS_ENGINE=rust`` the engine computes it (Tools#214 W3);
+    The Rust engine computes it when it is selected, as by default (Tools#214 W3);
     where its result would differ from this function's in any text, this
     function runs instead (a traced fallback), so both backends return the
     same dict.

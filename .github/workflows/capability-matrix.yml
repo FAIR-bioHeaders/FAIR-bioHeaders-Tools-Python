@@ -75,6 +75,9 @@ jobs:
         run: |
           converter_bin="$(poetry run python -c 'import sys; from pathlib import Path; print(Path(sys.executable).parent)')"
           checker_python="$(poetry run python -c 'import sys; print(sys.executable)')"
+          # This revision is older than v1.0.0, whose vectors its manifest cannot list.
+          # Drop this line when the revision moves to v1.0.0.
+          git -C .policy-specification tag -d v1.0.0
           cd "$RUNNER_TEMP"
           env -u PYTHONPATH "$checker_python" "$GITHUB_WORKSPACE/.policy-specification/scripts/check_conformance.py" --skip-regeneration \
             --converter "$converter_bin" \

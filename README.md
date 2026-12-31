@@ -70,6 +70,11 @@ For a published release:
 python -m pip install fair-bioheaders==0.13.1
 ```
 
+Later releases read files with the shared Rust engine, `fair-bioheaders-tools`, which pip
+installs with the toolkit. PyPI has wheels for Linux (glibc 2.28 or later, or musl; x86-64
+and ARM), macOS (x86-64 and ARM) and Windows (x86-64). On other platforms pip builds the
+engine, which needs a [Rust toolchain](https://rustup.rs).
+
 For this checkout and its development checks (Python 3.10 or later):
 
 ```bash

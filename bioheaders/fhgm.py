@@ -911,7 +911,7 @@ def check_models(
     closed); a model-rule rejection is a ``reject`` verdict inside the report, so a
     caller still prints every layer.
 
-    With the Rust engine selected (``BIOHEADERS_ENGINE=rust``, ABI 0.5) the
+    With the Rust engine (the default) the
     layers come from the engine where its report is the reference's in full;
     otherwise this Python path runs, with a traced ``fallback`` (see
     :func:`bioheaders._engine.fhgm_check_models`)."""
