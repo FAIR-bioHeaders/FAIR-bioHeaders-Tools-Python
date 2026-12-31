@@ -65,7 +65,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: FAIR-bioHeaders/FAIR-bioHeaders-Specification
-          ref: 6dee4c8baba723ec5cad825d521db2dbbc1921ae
+          ref: fde0e6d01aa6ff564f33e1c07f84d587a2950af9 # v1.0.0
           path: .policy-specification
           fetch-depth: 0 # Released-vector retirement guard requires actual tag history.
           persist-credentials: false
@@ -75,9 +75,6 @@ jobs:
         run: |
           converter_bin="$(poetry run python -c 'import sys; from pathlib import Path; print(Path(sys.executable).parent)')"
           checker_python="$(poetry run python -c 'import sys; print(sys.executable)')"
-          # This revision is older than v1.0.0, whose vectors its manifest cannot list.
-          # Drop this line when the revision moves to v1.0.0.
-          git -C .policy-specification tag -d v1.0.0
           cd "$RUNNER_TEMP"
           env -u PYTHONPATH "$checker_python" "$GITHUB_WORKSPACE/.policy-specification/scripts/check_conformance.py" --skip-regeneration \
             --converter "$converter_bin" \

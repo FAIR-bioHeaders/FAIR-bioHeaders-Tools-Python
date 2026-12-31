@@ -86,7 +86,7 @@ def loaded(record):
 
 
 def test_bundled_fhp_context_and_schema_provenance():
-    """Pin the reviewed context and FHP 1.2 schema bytes used by the writers."""
+    """Pin the reviewed context and FHP 2.0 schema bytes used by the writers."""
     import hashlib
 
     context = (ROOT / "bioheaders" / "fhp.context.jsonld").read_bytes()
@@ -97,7 +97,7 @@ def test_bundled_fhp_context_and_schema_provenance():
     )
     assert (
         hashlib.sha256(schema).hexdigest()
-        == "92a0b3cbcfe69939ebfaac69f0c5958ce426c005873efe8d3e3eb0fc0dab6de5"
+        == "01a08142e48fe18893278f7602763c82c6b08644b5670bff2e040a85c1e62bf3"
     )
 
 

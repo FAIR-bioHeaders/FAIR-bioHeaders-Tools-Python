@@ -1,8 +1,8 @@
 """The Claude Code plugin in plugins/fair-bioheaders and its marketplace manifest.
 
 The skill's instructions must keep working with this package: its example metadata
-must combine and verify with the bundled current schema, and its schema table must
-name the bundled schemaVersions.
+must combine and verify, and its schema table must name bundled releases and their
+schemaVersions.
 """
 
 import json
@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from bioheaders import selection
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(sys.executable).parent
@@ -57,19 +59,17 @@ def test_skill_frontmatter():
 
 def test_skill_schema_table_matches_bundled_schemas():
     text = SKILL.read_text()
-    for header, schema in (
-        ("FHR", "fhr_schema.json"),
-        ("FHP", "fhp_schema.json"),
-        ("FHGFF3", "fhgff3_schema.json"),
-    ):
-        bundled = json.loads((ROOT / "bioheaders" / schema).read_text())
-        # A schema accepts every minor of its major; the skill may cite the newest
-        # released one while a newer minor is prepared on main.
-        versions = bundled["properties"]["schemaVersion"]["enum"]
+    for header in ("FHR", "FHP", "FHGFF3", "FHT"):
         row = next(
             line for line in text.splitlines() if line.startswith(f"| {header} |")
         )
-        assert any(f"`'{version}'`" in row for version in versions), (header, row)
+        # The skill is installed from main, so it cites a release that the published
+        # toolkit bundles, which may be older than this checkout's current one.
+        cited = re.search(r"https://w3id\.org/[^`]+", row).group(0)
+        kind, release, schema = selection.select(cited)
+        assert (kind, release) == (header, cited.rsplit("/", 1)[1])
+        newest = schema["properties"]["schemaVersion"]["enum"][-1]
+        assert f"`'{newest}'`" in row, (header, row)
 
 
 def example_metadata():

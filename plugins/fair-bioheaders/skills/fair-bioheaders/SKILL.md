@@ -17,6 +17,10 @@ SHA-512/256 checksum covers the whole file except the checksum line.
 | FHGFF3 | GFF3 annotation | `https://w3id.org/fair-bioheaders/fhgff3/v0.6.0` | `'1.2'` |
 | FHT | transcriptome FASTA; typed HTML | `https://w3id.org/fair-bioheaders/fht/v0.7.0` | `'1.0'` |
 
+Specification v1.0.0 has FHR `'3.0'`, FHP `'2.0'` and FHGFF3 `'2.0'`. Toolkit 0.14.0 and
+earlier reject a v1.0.0 citation as an unsupported schema version, so cite the releases
+above unless the user asks for v1.0.0 and `bioheaders validate` accepts it.
+
 Specification: https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification
 (format rules R1 to R15 in `docs/FORMAT.md`).
 
@@ -149,8 +153,9 @@ bioheaders verify genome.fhr.fa      # metadata valid and checksum verified
 bioheaders validate metadata.yaml    # metadata alone (needs a checksum field)
 ```
 
-`verify` prints `Checksum verified.` on success. A warning about a raw `>` or
-`@` (rule R11) does not fail the check; recombine to fix it.
+`verify` prints `Checksum verified.` on success. A raw `>` or `@` in a FASTA header
+(rule R11) is a warning, or an error in a file that states FHR `'3.0'` or FHP `'2.0'`;
+recombine to fix it.
 
 ## 5. Check parent links (derivedFrom)
 
@@ -205,7 +210,7 @@ bioheaders assess genome.fa    # FAIR checklist for a FASTA, GFF3, GAF, VCF or G
 
 ## Toolkit 0.14.0 contract support
 
-This checkout bundles actual v0.6.1/v0.7.0/v0.8.0 tag artifacts. Shared FHT is enabled
+Toolkit 0.14.0 bundles the v0.3.0 to v0.8.0 tag artifacts. Shared FHT is enabled
 by default; owning raw-main V7 remains separately experimental. FHT supports
 JSON/YAML/FASTA and typed HTML on an RCDATA-capable runtime, without JSON-LD or
 DCMI/context adoption. FHT HTML retains the v0.7.0 schema itemtype. Offline

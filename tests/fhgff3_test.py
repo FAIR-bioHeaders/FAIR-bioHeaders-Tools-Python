@@ -109,7 +109,9 @@ def write_metadata(path, metadata):
 def test_header_type_from_the_schema_url(record):
     assert is_fhgff3_schema(FHGFF3_URL)
     assert header_type(record) == "FHGFF3"
-    assert schema_for(record) == FHGFF3_SCHEMA
+    # Raw-main selects the current contract, or by rule V8 the last release of an
+    # earlier major the record states.
+    assert schema_for({"schema": FHGFF3_URL, "schemaVersion": "2.0"}) == FHGFF3_SCHEMA
     assert header_type(dict(record, schema=FHP_URL)) == "FHP"
     other = dict(record, schema="https://example.org/fhgff3.json")
     assert header_type(other) == "FHR"
@@ -121,11 +123,12 @@ def test_bundled_schema_and_examples_match_the_specification():
     assert (SPEC / "fhgff3.json").read_bytes() == (
         ROOT / "bioheaders" / "fhgff3_schema.json"
     ).read_bytes()
-    for example in (SPEC / "examples" / "fhgff3").iterdir():
-        assert (
-            example.read_bytes()
-            == (ROOT / "examples/fhgff3" / example.name).read_bytes()
-        ), example.name
+    published = SPEC / "examples" / "fhgff3"
+    for example in published.rglob("*"):
+        if example.is_file():
+            name = example.relative_to(published)
+            ours = ROOT / "examples/fhgff3" / name
+            assert example.read_bytes() == ours.read_bytes(), name
 
 
 def test_messages(record, tmp_path):
@@ -720,10 +723,9 @@ def test_cross_check_reads_v1_forms_only_under_an_fhgff3_2_contract(
         "schemaVersion": "2.0",
         "taxon": {"name": "x", "uri": ITIS},
     }
-    # This toolkit bundles no v1.0.0: the record selects nothing, so the
-    # earlier comparison applies.
-    assert not v1_taxon_forms(record)
-    assert cross_check(record, {"##species": ITIS}) == _not_compared(ITIS, False)
+    # The bundled v1.0.0 contract reads the new forms.
+    assert v1_taxon_forms(record)
+    assert cross_check(record, {"##species": ITIS}) == []
     real = selection.select_record
 
     def with_v100(metadata):

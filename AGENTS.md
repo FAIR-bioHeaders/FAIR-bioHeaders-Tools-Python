@@ -471,8 +471,7 @@ reviewed LICENSE update, not an agent-authored one.
 
 ## Bundled schemas, streaming and workflow integrations
 
-Current release preparation deliberately bundles actual specification v0.6.1,
-v0.7.0 and v0.8.0 tag artifacts, with FHT 1.0 available by default through shared
+This checkout bundles the specification's tag artifacts from v0.3.0 to v1.0.0, with FHT 1.0 available by default through shared
 publication citations. Owning FHT raw-main remains a distinct historical V7 lane;
 its switch does not gate published FHT. Fixed FHT HTML itemtype is the schema
 `$id` at v0.7.0, including when later family releases repeat that same contract.
@@ -481,12 +480,13 @@ is independent and remains unverified here. Native FHGM0.1 is separately bundled
 remains separate. Do not add an FHGM header registry row.
 
 `bioheaders/schemas/bundled.json` selects immutable released schemas and
-historical snapshots. Current family release v0.8.0 repeats the four header
-contracts from v0.7.0; normal FHT 1.0 support ships in toolkit 0.13.1.
+historical snapshots. Current family release v1.0.0 has FHR 3.0, FHP 2.0 and
+FHGFF3 2.0 and repeats FHT 1.0; normal FHT 1.0 support ships in toolkit 0.13.1.
 `bioheaders/selection.py` implements record-aware selection: use
 `select_record()`/`schema_for()`, never just `select(record["schema"])` when
-validating a record. Shared selection rules V1–V6 are defined in the publication authority
-`docs/SCHEMA-VERSIONS.md`. V6 needs the entire record: an FHR 1 record citing
+validating a record. Shared selection rules V1–V8 are defined in the publication authority
+`docs/SCHEMA-VERSIONS.md`. V6 and V8 need the entire record: V8 reads a raw-main record
+of an earlier major by that major's last release, with a warning, and an FHR 1 record citing
 raw-main with numeric `schemaVersion: 1` selects v0.3.1 with a warning. The
 historical V7-style owning FHT replay uses `BIOHEADERS_EXPERIMENTAL_FHT=1`
 and `bundled.json`'s `drafts.FHT` immutable commit/SHA-256 pins; warnings name

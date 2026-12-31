@@ -26,7 +26,10 @@ __version__ = "0.14.0"
 SCHEMA = json.loads(
     files(__package__).joinpath("fhr_schema.json").read_text(encoding="utf-8")
 )
-ITEM_TYPE = SCHEMA["$id"]
+# The itemtype written; not the schema's $id, which names a release since v1.0.0.
+ITEM_TYPE = (
+    "https://raw.githubusercontent.com/FAIR-bioHeaders/FHR-Specification/main/fhr.json"
+)
 # Microdata written before the 0.7.0 repository rename names the old repository in
 # itemtype; either raw-main fhr.json URL identifies an FHR item (SCHEMA-VERSIONS.md).
 ITEM_TYPES = frozenset(
@@ -107,7 +110,8 @@ def _labelled(error, header_type_name):
 def schema_warnings(metadata):
     """Warnings about how ``metadata`` selects its schema (never errors).
 
-    Rule V6: an FHR 1 record citing the raw-main URL is deprecated, not invalid.
+    Rule V6: an FHR 1 record citing the raw-main URL is deprecated, not invalid;
+    rule V8 says the same of a record of an earlier major.
     Rule V5 near-miss (FAIR-bioHeaders-Tools#125): a ``schema`` value that carries a
     FAIR-bioHeaders URL prefix yet matches no rule V1-V4 form is read as FHR with an
     informational warning; like V6 it changes no validity and no exit code.
@@ -122,12 +126,15 @@ def schema_warnings(metadata):
     """
     data = metadata.__dict__ if isinstance(metadata, fhr) else metadata
     messages = [selection.FHR1_WARNING] if selection.reads_as_fhr1(data) else []
+    earlier = selection.earlier_major_warning(data)
+    if earlier:
+        messages.append(earlier)
     schema = data.get("schema") if isinstance(data, dict) else None
     draft = selection.draft_warning(schema)
     if draft:
         messages.append(draft)
 
-    warning = selection.near_miss_warning(schema)
+    warning = selection.near_miss_warning(schema, earlier is not None)
     if warning:
         messages.append(warning)
     return messages
@@ -666,6 +673,30 @@ def record_marker_warnings(lines, prefix):
                 "value instead (FAIR-bioHeaders-Specification docs/FORMAT.md R11)"
             )
     return warnings
+
+
+def check_record_markers(metadata, lines, prefix):
+    """Rule R11 for the FASTA header ``lines`` (bytes) that ``metadata`` was read
+    from: raise ValueError for a raw ``>`` or ``@`` when the record states FHR 3.0 or
+    FHP 2.0 or later (:func:`selection.raw_marker_is_error`), else return the
+    :func:`record_marker_warnings`."""
+    data = metadata.__dict__ if isinstance(metadata, fhr) else metadata
+    warnings = record_marker_warnings(lines, prefix)
+    if not warnings or not selection.raw_marker_is_error(data):
+        return warnings
+    for number, line in enumerate(lines, 1):
+        found = [c for c in RECORD_MARKERS if c.encode() in line[len(prefix) :]]
+        if found:
+            break
+    raw = " and ".join(f"'{char}'" for char in found)
+    escaped = " and ".join(RECORD_MARKERS[char] for char in found)
+    raise ValueError(
+        f"{header_type(data)} header line {number} contains a raw {raw}: kseq-based "
+        f"FASTA readers start a record there; write {escaped} in a double-quoted "
+        "value, write long text as a literal block (|) or a quoted scalar instead of "
+        "a folded block (>), and remove the characters from comments (an error from "
+        "FHR 3.0 and FHP 2.0; FAIR-bioHeaders-Specification docs/FORMAT.md R11)"
+    )
 
 
 def _unique_object(pairs):
@@ -1673,6 +1704,21 @@ def validation_message(error):
         return (
             "a derivedFrom item that annotates must name an FHR genome (headerType FHR)"
         )
+    if (
+        error.validator == "pattern"
+        and isinstance(error.schema, dict)
+        and error.schema.get("format") == "uri"
+        and isinstance(error.instance, str)
+    ):
+        # From v1.0.0 the schemas require an accepted link scheme (R14).
+        from .jsonld import LINK_SCHEMES, link_problem
+
+        problem = link_problem(error.instance)
+        if problem is not None:
+            return (
+                f"the value {problem}; links must use an accepted scheme "
+                f"({', '.join(LINK_SCHEMES)}; docs/FORMAT.md R14)"
+            )
     if (
         error.validator == "type"
         and error.validator_value == "string"

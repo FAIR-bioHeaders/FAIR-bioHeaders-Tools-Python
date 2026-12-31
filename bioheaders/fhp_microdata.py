@@ -77,6 +77,7 @@ SUPPORTED_RELEASES = (
     "v0.6.1",
     "v0.7.0",
     "v0.8.0",
+    "v1.0.0",
 )
 
 
@@ -90,11 +91,12 @@ def _release_schema(release):
     return selection.select(f"https://w3id.org/fair-bioheaders/fhp/{release}")[2]
 
 
-def resolve_schema(selection_value, schema):
+def resolve_schema(selection_value, schema, stated=None):
     """Resolve the FHP contract a record's ``schema`` value selects (F2).
 
     ``schema`` is the reader's current (``main``) schema. A released URL
-    selects a fixed supported release; an unknown release or any other value
+    selects a fixed supported release; ``main`` with a ``stated`` version of an
+    earlier major selects that major's last release (V8); an unknown release or any other value
     is unsupported-version and is rejected before extraction or validation.
     """
     if not isinstance(selection_value, str):
@@ -102,7 +104,15 @@ def resolve_schema(selection_value, schema):
     raw = FHP_SCHEMA_URL.fullmatch(selection_value)
     if raw:
         release = raw.group(2)
-        return schema if release == "main" else _release_schema(release)
+        if release != "main":
+            return _release_schema(release)
+        # Rule V8: a raw-main record of an earlier major keeps that major's schema.
+        from . import selection
+
+        earlier = selection.earlier_major(
+            {"schema": selection_value, "schemaVersion": stated}
+        )
+        return _release_schema(earlier[1]) if earlier else schema
     w3id = FHP_W3ID_URL.fullmatch(selection_value)
     if w3id:
         return _release_schema(w3id.group(0).rstrip("/").rsplit("/", 1)[-1])
@@ -110,10 +120,13 @@ def resolve_schema(selection_value, schema):
 
 
 def _selected_schema(scope, schema):
+    values = {}
     for element, name in _property_elements(scope):
-        if name == "schema":
-            return resolve_schema(_value_of(element), schema)
-    raise MicrodataError("FHP item scope has no schema property")
+        if name in ("schema", "schemaVersion") and name not in values:
+            values[name] = _value_of(element)
+    if "schema" not in values:
+        raise MicrodataError("FHP item scope has no schema property")
+    return resolve_schema(values["schema"], schema, values.get("schemaVersion"))
 
 
 def _tree(text, check=False):
@@ -163,7 +176,7 @@ def read_page(text, schema):
 
 def validate_record(record, schema):
     """Validate an extracted record against the schema its ``schema`` selects."""
-    selected = resolve_schema(record.get("schema"), schema)
+    selected = resolve_schema(record.get("schema"), schema, record.get("schemaVersion"))
     errors = list(schema_validator.validator(selected).iter_errors(record))
     if errors:
         from . import validation_message

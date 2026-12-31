@@ -1660,13 +1660,13 @@ def test_verify_stdin_decoded_to_the_magic_but_not_gzip(
 
 
 @pytest.mark.parametrize("inner", ["gzip", "magic-line", "none"])
-def test_validate_stdin_decoded_to_the_magic_takes_the_python_path(
+def test_validate_stdin_decoded_to_the_magic_is_not_decoded_again(
     metadata, tmp_path, monkeypatch, capsys, trace, inner
 ):
     """Review of #36: ``validate -`` decompresses standard input once and
-    hands the read hook the result. A result starting with the gzip magic
-    (a gzip member, or a junk ``1f 8b`` line) is read by the Python reader in
-    both modes, traced ``gzip-magic``; a single gzip stays on the engine."""
+    hands the read hook only its header lines. So a result starting with the
+    gzip magic (a gzip member, or a junk ``1f 8b`` line) is never decompressed
+    again, and needs no fallback."""
     data = build(metadata)
     if inner == "gzip":
         data = gzip.compress(data)
@@ -1681,8 +1681,7 @@ def test_validate_stdin_decoded_to_the_magic_takes_the_python_path(
     else:
         assert code in (0, None) and "metadata is valid." in out, (out, err)
     assert divergences(trace) == []
-    expected = [] if inner == "none" else [("input-header", "gzip-magic")]
-    assert fallbacks(trace) == expected
+    assert fallbacks(trace) == []
 
 
 @pytest.mark.parametrize("inner", ["magic-line", "none"])
@@ -1716,10 +1715,7 @@ def test_convert_header_block_decoded_to_the_magic(
     if inner == "none":
         assert fallbacks(trace) == []
     else:
-        assert fallbacks(trace) == [
-            ("input-header", "gzip-magic"),
-            ("convert", "gzip-magic"),
-        ]
+        assert fallbacks(trace) == [("convert", "gzip-magic")]
 
 
 @unless_root

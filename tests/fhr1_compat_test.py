@@ -20,7 +20,7 @@ import pytest
 import yaml
 from jsonschema.exceptions import ValidationError
 
-from bioheaders import SCHEMA, fhr, schema_for, schema_warnings, selection
+from bioheaders import fhr, schema_for, schema_warnings, selection
 from bioheaders.cli import combine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,12 @@ W3ID = "https://w3id.org/fair-bioheaders/"
 WARNING = (
     "FHR: warning: schemaVersion 1 via the raw-main schema URL is read as FHR 1 "
     "(v0.3.1); cite https://w3id.org/fair-bioheaders/fhr/v0.3.1 or move to "
-    'schemaVersion "2.1"'
+    'schemaVersion "3.0"'
+)
+V8_WARNING = (
+    'FHR: warning: schemaVersion "2.0" via the raw-main schema URL is read as FHR 2.0 '
+    "(v0.8.0); cite https://w3id.org/fair-bioheaders/fhr/v0.8.0 or move to "
+    'schemaVersion "3.0"'
 )
 SEQUENCE = b">chr1\nACGTACGT\n"
 
@@ -126,7 +131,7 @@ def test_raw_main_with_the_number_1_selects_v0_3_1(record, schema, version):
         (RAW_MAIN, 1.5),
         (RAW_MAIN, 2),
         (RAW_MAIN, None),
-        (RAW_MAIN, "2.0"),
+        (RAW_MAIN, "3.0"),
         (f"{RAW}v0.4.0/fhr.json", 1),  # V2
         (f"{W3ID}fhr/v0.4.0", 1),  # V3
         ("https://example.org/my-profile.json", 1),  # V5, not a near-miss
@@ -162,11 +167,12 @@ def test_missing_schema_version_selects_as_before():
     assert selection.select_record(None)[:2] == ("FHR", "main")
 
 
-def test_raw_main_string_2_0_is_unchanged(record):
-    """Raw-main selects the current schema (FHR 2.1), which accepts "2.0" with the
-    2.0 outcome: the record validates, and extension fields stay invalid in it."""
+def test_raw_main_string_2_0_is_read_as_fhr_2(record):
+    """Rule V8: raw-main with "2.0" selects v0.8.0 (FHR 2.1), which accepts "2.0" with
+    the 2.0 outcome: the record validates, and extension fields stay invalid in it."""
     data = dict(record, schemaVersion="2.0")
-    assert schema_for(data) == SCHEMA
+    assert selection.select_record(data)[:2] == ("FHR", "v0.8.0")
+    assert schema_for(data) == bundled("schemas/fhr-2.1.json")
     fhr(**data).fhr_validate()
     with pytest.raises(ValidationError):
         fhr(**dict(data, **{"x-a": 1})).fhr_validate()
@@ -204,7 +210,7 @@ def test_validate_and_convert_warn_and_follow_v0_3_1(record, tmp_path, command):
 
 
 def test_no_warning_for_current_records(record, tmp_path):
-    named = dict(record, schemaVersion="2.0")
+    named = dict(record, schemaVersion="3.0")
     result = run("validate", write(tmp_path / "in.yaml", named))
     assert (result.returncode, result.stderr) == (0, "")
 
@@ -361,6 +367,12 @@ def test_assess_reports_v0_3_1(record, tmp_path):
     current = dict(record, schemaVersion="2.0")
     path.write_bytes(combine(fhr(**current), SEQUENCE, "fasta"))
     conformance = assess_file(path)["conformance"]
+    assert conformance["schema_used"]["canonical_url"] == f"{RAW}v0.8.0/fhr.json"
+    warnings = [x for x in _conformance_lines(conformance) if "warning" in x]
+    assert warnings == [V8_WARNING.removeprefix("FHR: ")]
+    current = dict(record, schemaVersion="3.0")
+    path.write_bytes(combine(fhr(**current), SEQUENCE, "fasta"))
+    conformance = assess_file(path)["conformance"]
     assert conformance["schema_used"]["canonical_url"] == RAW_MAIN
     assert not any("warning" in line for line in _conformance_lines(conformance))
 
@@ -370,8 +382,8 @@ def test_numeric_string_field_hint(record, tmp_path):
     source.write_text(source.read_text().replace("version: 0.0.1", "version: 6.67"))
     result = run("validate", source)
     assert result.returncode == 1
-    assert result.stderr == (
-        "FHR: schema validation failed at $.version: 6.67 is not of type 'string'; "
+    assert result.stderr == V8_WARNING + (
+        "\nFHR: schema validation failed at $.version: 6.67 is not of type 'string'; "
         "quote the value exactly as written to keep it a string\n"
     )
     # schemaVersion gets no quoting hint: the fix there is the version.

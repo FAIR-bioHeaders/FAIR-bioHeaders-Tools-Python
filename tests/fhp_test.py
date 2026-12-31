@@ -86,13 +86,16 @@ def test_header_type_from_the_schema_url(minimal):
     ):
         assert not is_fhp_schema(value), value
     assert header_type(minimal) == "FHP"
-    # The examples cite the v0.4.0 release, so its frozen copy is used; it equals
-    # the current copy while v0.4.0 is the current release.
-    assert schema_for(minimal) == bioheaders.FHP_SCHEMA
-    assert schema_for(dict(minimal, schema=FHP_URL)) is bioheaders.FHP_SCHEMA
+    # The examples cite an earlier release, so its frozen copy is used.
+    assert schema_for(minimal) == bioheaders.selection.select(minimal["schema"])[2]
+    assert schema_for(minimal) != bioheaders.FHP_SCHEMA
+    current = dict(minimal, schema=FHP_URL, schemaVersion="2.0")
+    assert schema_for(current) is bioheaders.FHP_SCHEMA
     fhr_record = json.loads((ROOT / "examples/example.fhr.json").read_text())
     assert header_type(fhr_record) == "FHR"
-    assert schema_for(fhr_record) == bioheaders.SCHEMA
+    assert (
+        schema_for(fhr_record) == bioheaders.selection.select(fhr_record["schema"])[2]
+    )
     assert header_type({}) == "FHR"
 
 

@@ -53,7 +53,12 @@ def test_library_round_trip_through_bioheaders(metadata):
         getattr(data, "input_" + kind)(combined)
         data.fhr_validate()
         assert data.checksum == checksum(combined, kind)
-    assert SCHEMA["$id"] == bioheaders.ITEM_TYPE
+    # The itemtype written stays the raw-main URL; the schema's $id names its release.
+    assert bioheaders.ITEM_TYPE == (
+        "https://raw.githubusercontent.com/FAIR-bioHeaders/FHR-Specification/main/"
+        "fhr.json"
+    )
+    assert SCHEMA["$id"] == "https://w3id.org/fair-bioheaders/fhr/v1.0.0"
 
 
 def test_schema_copies_are_identical():

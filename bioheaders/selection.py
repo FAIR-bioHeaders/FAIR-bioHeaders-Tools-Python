@@ -3,7 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Choose the schema a record is validated against from its ``schema`` URL.
 
-This implements FAIR-bioHeaders-Specification docs/SCHEMA-VERSIONS.md (rules V1-V7):
+This implements FAIR-bioHeaders-Specification docs/SCHEMA-VERSIONS.md (rules V1-V8):
 
 - V1: the raw-main URL of ``fhr.json``, ``fhp.json`` or ``fhgff3.json`` selects the
   bundled copy of that type's schema on FAIR-bioHeaders-Specification ``main``;
@@ -15,9 +15,12 @@ This implements FAIR-bioHeaders-Specification docs/SCHEMA-VERSIONS.md (rules V1-
 - V6 (compatibility): an FHR record citing the raw-main ``fhr.json`` URL whose
   ``schemaVersion`` is the number 1 (``1`` or ``1.0``, not the string ``"1"`` or a
   boolean) is an FHR 1 record written before v0.4.0, read against the bundled v0.3.1
-  schema; the citation is deprecated (:data:`FHR1_WARNING`), not invalid.
+  schema; the citation is deprecated (:data:`FHR1_WARNING`), not invalid;
+- V8 (compatibility): a record citing the raw-main URL, or for FHR any string V5
+  reads as FHR, whose ``schemaVersion`` is a string of an earlier major is read
+  against the last bundled release with that version (:func:`earlier_major`).
 
-Rules V1-V5 look only at the ``schema`` value (:func:`select`); V6 also needs the
+Rules V1-V5 look only at the ``schema`` value (:func:`select`); V6 and V8 also need the
 record's ``schemaVersion``, so code that has the record uses :func:`select_record`.
 
 Schemas are never fetched; ``schemas/bundled.json`` lists the bundled copies.
@@ -55,6 +58,7 @@ RAW = re.compile(
 W3ID = re.compile(
     r"https://w3id\.org/fair-bioheaders/(fhr|fhp|fhgff3)/(v[0-9]+\.[0-9]+\.[0-9]+)/?"
 )
+MAJOR_MINOR = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
 RELEASE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 TYPES = {"fhr": "FHR", "fhp": "FHP", "fhgff3": "FHGFF3"}
 UNSUPPORTED = "unsupported schema version"
@@ -339,23 +343,27 @@ def current_fhr_url():
     return f"{W3ID_PREFIX}fhr/{release}" if release else None
 
 
-def near_miss_warning(value):
+def near_miss_warning(value, earlier=False):
     """The informational rule V5 warning for a near-miss ``value``, or ``None``.
 
     Mirrors the wording of FAIR-bioHeaders-Tools#125. The suggested URL is derived
     from the bundled version registry, never hard-coded. A value naming another
     header type's file is reported as read as FHR and gets no URL suggestion: the
     released URL of the named type does not make that file a schema citation, and
-    no FHT contract is released."""
+    no FHT contract is released. ``earlier``: rule V8 reads the record, and names the
+    release it reads, so only another type's file is reported."""
     if not near_miss(value):
         return None
     named = NEAR_MISS_TYPE.search(value.lower())
     if named:
         kind = NEAR_MISS_TYPES[named.group(1)]
+        against = "" if earlier else ", against the current schema"
         return (
             f"schema {shown(value)} is not a FAIR-bioHeaders schema URL; read as FHR, "
-            f"not {kind}, against the current schema (rule V5)"
+            f"not {kind}{against} (rule V5)"
         )
+    if earlier:
+        return None
     message = (
         f"schema {shown(value)} is not a FAIR-bioHeaders schema URL; read as FHR "
         "against the current schema (rule V5)"
@@ -439,17 +447,94 @@ def bundled_file(value):
     return _file(value)[2]
 
 
+def _version(text):
+    """``"M.N"`` as ``(M, N)``, each ``0`` or without a leading zero, else None.
+
+    Each part is ``(number of digits, digits)``, which orders as the number does
+    and has no length limit, unlike ``int``."""
+    match = isinstance(text, str) and MAJOR_MINOR.fullmatch(text)
+    return tuple((len(part), part) for part in match.groups()) if match else None
+
+
+def _contract(name):
+    """The highest ``schemaVersion`` of the bundled file ``name``, else None."""
+    values = _load(name)["properties"]["schemaVersion"].get("enum", [])
+    return max(filter(None, map(_version, values)), default=None)
+
+
+def earlier_major(metadata):
+    """Rule V8: ``(header type, release, file name)`` for a record of an earlier
+    major citing the raw-main URL (or, for FHR, a string V5 reads as FHR), else
+    None. The release is the last one bundled whose contract has the record's
+    major and at least its minor."""
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("schema"), str):
+        return None
+    kind, ref = parse(metadata["schema"]) or ("FHR", "main")
+    stated = _version(metadata.get("schemaVersion"))
+    if ref != "main" or kind not in TYPES.values() or stated is None:
+        return None
+    if stated[0] >= _contract(BUNDLED["current"]["files"][kind])[0]:
+        return None
+    for release, names in reversed(BUNDLED["releases"].items()):
+        contract = _contract(names[kind]) if kind in names else None
+        if contract and contract[0] == stated[0] and contract[1] >= stated[1]:
+            return kind, release, names[kind]
+    return None
+
+
+def earlier_major_warning(metadata):
+    """The rule V8 warning for ``metadata``, or None."""
+    earlier = earlier_major(metadata)
+    if earlier is None:
+        return None
+    kind, release, _ = earlier
+    schema, stated = metadata["schema"], metadata["schemaVersion"]
+    via = (
+        "via the raw-main schema URL"
+        if parse(schema)
+        else f"with schema {shown(schema)}"
+    )
+    contract = _contract(BUNDLED["current"]["files"][kind])
+    current = ".".join(digits for _, digits in contract)
+    return (
+        f'schemaVersion "{stated}" {via} is read as {kind} {stated} ({release}); cite '
+        f"{W3ID_PREFIX}{kind.lower()}/{release} or move to schemaVersion "
+        f'"{current}"'
+    )
+
+
+#: The first version of each header type in which a raw ``>`` or ``@`` on a FASTA
+#: header line is an error (docs/FORMAT.md R11).
+RAW_MARKER_ERROR_FROM = {"FHR": _version("3.0"), "FHP": _version("2.0")}
+
+
+def raw_marker_is_error(metadata):
+    """Whether rule R11 is an error for a record, not a warning: its header type is
+    FHR and it states version 3.0 or later, or FHP and 2.0 or later. The rule is
+    keyed to the stated version, a string ``"M.N"``, not to the selected release;
+    a number, ``"3"`` or a missing version never makes it an error."""
+    if not isinstance(metadata, dict):
+        return False
+    first = RAW_MARKER_ERROR_FROM.get(header_type(metadata.get("schema")))
+    stated = _version(metadata.get("schemaVersion"))
+    return first is not None and stated is not None and stated >= first
+
+
 def _record_file(metadata):
     if reads_as_fhr1(metadata):
         return "FHR", FHR1_RELEASE, BUNDLED["releases"][FHR1_RELEASE]["FHR"]
+    earlier = earlier_major(metadata)
+    if earlier:
+        return earlier
     return _file(metadata.get("schema") if isinstance(metadata, dict) else None)
 
 
 def select_record(metadata):
-    """Return ``(header type, release or "main", schema)`` for a record (V1-V6).
+    """Return ``(header type, release or "main", schema)`` for a record (V1-V8).
 
     Like :func:`select` on the record's ``schema``, except that rule V6 reads an FHR 1
-    record citing raw-main as release v0.3.1."""
+    record citing raw-main as release v0.3.1, and rule V8 one of an earlier major
+    as the last release of that major."""
     kind, ref, name = _record_file(metadata)
     return kind, ref, _load(name)
 

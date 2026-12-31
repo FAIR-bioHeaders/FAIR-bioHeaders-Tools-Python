@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Specification v1.0.0 is supported and current: FHR 3.0, FHP 2.0 and FHGFF3 2.0**
+  (FHT stays 1.0; FAIR-bioHeaders/FAIR-bioHeaders-Tools specs/020 T070). All 478 v1.0.0
+  conformance vectors pass with the Rust engine and with the Python reader.
+  - The raw-main schema URL now selects v1.0.0. A record that cites it and states an
+    earlier major (`'2.1'`, `'1.2'`, ...) is read against v0.8.0 with a warning (rule V8),
+    HTML microdata included. Files that cite a release keep their result.
+  - A raw `>` or `@` on a FASTA header line is an error in a record that states FHR 3.0
+    or FHP 2.0 or later, and stays a warning before that (rule R11).
+    `convert` still reads such a file, with a warning, so that it can be repaired.
+  - `validate` reads a FASTA input once, so it now reports R11 for standard input and
+    pipes too. Before, it skipped the check there.
+  - `bioheaders metadata` writes FHR 3.0 citing v1.0.0. **Toolkits up to 0.14.0 reject a
+    v1.0.0 citation** as an unsupported schema version.
+  - The engine profile is `family-1` (was `python`).
+  - `ITEM_TYPE` no longer comes from the schema's `$id`, which now names a release; its
+    value is unchanged.
+
 - **The shared Rust engine is now the default** (FAIR-bioHeaders/FAIR-bioHeaders-Tools
   specs/020 T070). `fair-bioheaders-tools` 0.11 is a required dependency, installed with the
   toolkit. PyPI has wheels for Linux (glibc 2.28 or later, or musl; x86-64 and ARM), macOS
@@ -20,8 +37,7 @@
   TSNs are compared with each other; an ITIS TSN next to an NCBI taxid is
   reported as not directly comparable. The new `v1_taxon_forms(metadata)`
   says whether a record reads them, and `cross_check` takes an optional
-  keyword `v1_forms`. The toolkit bundles no v1.0.0 yet, so earlier
-  contracts behave exactly as before.
+  keyword `v1_forms`. Earlier contracts behave exactly as before.
 
 - The engine pin moves to the FAIR-bioHeaders-Tools `main` merge commit of
   #385, `3f4103b` (package version 0.10.0, ABI 0.8: the C ABI adds

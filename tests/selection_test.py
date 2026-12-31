@@ -87,7 +87,7 @@ def test_unsupported_versions_are_never_substituted(value, kind):
     assert message.startswith(
         f"unsupported schema version: {value!r} (this tool has {kind}"
     )
-    assert "main (v0.8.0)" in message
+    assert "main (v1.0.0)" in message
     assert header_type({"schema": value}) == kind
     with pytest.raises(UnsupportedSchemaVersion):
         schema_for({"schema": value})
@@ -106,9 +106,9 @@ def test_multi_segment_raw_refs_are_unsupported(ref):
 
 def test_bundled_registry_and_copies():
     bundled = selection.BUNDLED
-    assert bundled["current"]["release"] == "v0.8.0"
+    assert bundled["current"]["release"] == "v1.0.0"
     assert selection.supported("FHR") == [
-        "main (v0.8.0)",
+        "main (v1.0.0)",
         "v0.3.0",
         "v0.3.1",
         "v0.4.0",
@@ -119,9 +119,10 @@ def test_bundled_registry_and_copies():
         "v0.6.1",
         "v0.7.0",
         "v0.8.0",
+        "v1.0.0",
     ]
     assert selection.supported("FHP") == [
-        "main (v0.8.0)",
+        "main (v1.0.0)",
         "v0.4.0",
         "v0.4.1",
         "v0.4.2",
@@ -130,13 +131,13 @@ def test_bundled_registry_and_copies():
         "v0.6.1",
         "v0.7.0",
         "v0.8.0",
+        "v1.0.0",
     ]
     # v0.4.1 and v0.4.2 carry the v0.4.0 schemas (FHR 2.0, FHP and FHGFF3 1.0).
     for tag in ("v0.4.1", "v0.4.2"):
         assert bundled["releases"][tag] == bundled["releases"]["v0.4.0"]
-    # v0.6.0 (prepared, not yet tagged; FAIR-bioHeaders-Specification#222) is the
-    # current release, so its frozen copies equal the current ones. FHR stays at
-    # 2.1: v0.6.0 names the unchanged v0.5.0 FHR schema (no completeness slot).
+    # FHR stays at 2.1: v0.6.0 names the unchanged v0.5.0 FHR schema (no
+    # completeness slot). The current release's copies equal the current files.
     assert bundled["releases"]["v0.6.0"]["FHR"] == bundled["releases"]["v0.5.0"]["FHR"]
     for kind, name in bundled["releases"][bundled["current"]["release"]].items():
         current = bundled["current"]["files"][kind]
@@ -152,6 +153,9 @@ def test_bundled_registry_and_copies():
         "schemas/fhp-1.1.json": "2409739d4a223164ca368f93afa78c8f1e3809fb04ec46cc9a793cc5aaaba427",
         "schemas/fhgff3-1.0.json": "f89635f252f6e204944de99e6c40bad1b0c9b37af5108fce05ee63f6dfd40bbd",
         "schemas/fhgff3-1.1.json": "20ce320f5d706f11ed21cdece4dfb56e3568b50be126e25b4016f46f2e8e416c",
+        "schemas/fhr-3.0.json": "97f03f0046f6624df92544072098590617e94eb9874bfbb8f4188f5e8274d540",
+        "schemas/fhp-2.0.json": "01a08142e48fe18893278f7602763c82c6b08644b5670bff2e040a85c1e62bf3",
+        "schemas/fhgff3-2.0.json": "976d195f302dc9acaf86335106a58681c699afd6aa7b0528ce64b2f6f1a7a052",
     }
     for name, digest in digests.items():
         data = files("bioheaders").joinpath(name).read_bytes()

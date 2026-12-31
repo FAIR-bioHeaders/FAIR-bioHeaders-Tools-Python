@@ -239,8 +239,8 @@ def namespace(**values):
     return Namespace(**defaults)
 
 
-def test_current_contract_is_fhr_2_1_v0_8_0():
-    assert current_fhr() == ("https://w3id.org/fair-bioheaders/fhr/v0.8.0", "2.1")
+def test_current_contract_is_fhr_3_0_v1_0_0():
+    assert current_fhr() == ("https://w3id.org/fair-bioheaders/fhr/v1.0.0", "3.0")
     assert MASKING == (
         "not-masked",
         "hard-masked",
@@ -278,8 +278,8 @@ def test_every_option_maps_to_its_schema_field():
         )
     )
     assert record == {
-        "schema": "https://w3id.org/fair-bioheaders/fhr/v0.8.0",
-        "schemaVersion": "2.1",
+        "schema": "https://w3id.org/fair-bioheaders/fhr/v1.0.0",
+        "schemaVersion": "3.0",
         "genome": "g",
         "genomeSynonym": ["zebra finch", "bTaeGut1"],
         "taxon": {
@@ -413,8 +413,8 @@ def test_command_writes_yaml_to_stdout_and_it_round_trips():
     result = bioheaders("metadata", *REQUIRED_ARGS)
     assert result.returncode == 0, result.stderr
     record = load_yaml(result.stdout.decode())
-    assert record["schema"] == "https://w3id.org/fair-bioheaders/fhr/v0.8.0"
-    assert record["schemaVersion"] == "2.1"
+    assert record["schema"] == "https://w3id.org/fair-bioheaders/fhr/v1.0.0"
+    assert record["schemaVersion"] == "3.0"
     assert record["version"] == "1" and "checksum" not in record
     assert result.stderr == b""
 

@@ -33,6 +33,7 @@ from . import (
     __version__,
     _engine,
     _integers,
+    check_record_markers,
     cross_check,
     extensions,
     fhgm,
@@ -47,7 +48,6 @@ from . import (
 from . import metadata as typed_metadata
 from . import (
     read_chunks,
-    record_marker_warnings,
     required_value_warnings,
     schema_warnings,
     selection,
@@ -1011,14 +1011,24 @@ def _convert(args):
         options["export"] = jsonld.check_export(
             _read_export_context(args.export_context)
         )
-    data = read_metadata(
-        args.input,
-        format_name=input_format,
-        ignore_unknown_terms=args.ignore_unknown_terms,
-    )
+    lines = []
+    if input_format == "fasta":
+        data, lines = _read_fasta(args.input)
+    else:
+        data = read_metadata(
+            args.input,
+            format_name=input_format,
+            ignore_unknown_terms=args.ignore_unknown_terms,
+        )
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
+    try:
+        check_record_markers(data, lines, _prefix("fasta"))
+    except ValueError as error:
+        # The file is invalid (R11), but its metadata is sound and converting it is
+        # how the header is repaired (convert, strip, combine): say so and go on.
+        print(f"{data.header_type()}: warning: {error}", file=sys.stderr)
     _warn_required_values(data)
     if output_format == "jsonld" and data.header_type() == "FHGFF3":
         # JSON-LD stays unsupported for FHGFF3: its binding was not reviewed
@@ -1191,33 +1201,41 @@ def _warn_required_values(data):
 
 def _validate(args):
     input_format = _format(args.input, args.input_format)
-    data = read_metadata(
-        args.input,
-        format_name=input_format,
-        ignore_unknown_terms=args.ignore_unknown_terms,
-    )
+    lines = []
+    if input_format == "fasta":
+        data, lines = _read_fasta(args.input)
+    else:
+        data = read_metadata(
+            args.input,
+            format_name=input_format,
+            ignore_unknown_terms=args.ignore_unknown_terms,
+        )
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
+    warnings = check_record_markers(data, lines, _prefix("fasta"))
     _warn_required_values(data)
-    if input_format == "fasta" and args.input != STANDARD_STREAM:
-        for warning in record_marker_warnings(*_leading_header(args.input, "fasta")):
-            print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
+    for warning in warnings:
+        print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print(f"{data.header_type()} metadata is valid.")
 
 
-def _leading_header(path, kind):
-    """Return the FHR header lines of ``path`` and their prefix, reading only the
-    leading header block."""
-    prefix = _prefix(kind)
-    lines = []
+def _read_fasta(path):
+    """Return the record of a FASTA input and its FHR header lines.
+
+    The input is opened and read once, so a pipe works as a file does. The scan
+    checks the framing of the whole input (R10) and keeps only the header lines,
+    which hold all the reader needs."""
+    prefix = _prefix("fasta")
     with open_input(path) as stream:
-        for part, data in sequence_parts(read_chunks(stream), prefix):
-            if part is END:
-                break
-            if part is HEADER:
-                lines.append(data)
-    return lines, prefix
+        lines = [
+            line
+            for part, line in sequence_parts(read_chunks(stream), prefix)
+            if part is HEADER
+        ]
+    data = fhr()
+    data.input_fasta(b"".join(lines))
+    return data, lines
 
 
 def _stream_path(path):
@@ -1576,6 +1594,8 @@ def _verify_checks(scan, kind, computed=None):
     _warn_schema(data)
     data.fhr_validate()
     validate_header_family(data, kind)
+    if kind == "fasta":
+        check_record_markers(data, scan.header, scan.prefix)
     if data.checksum != (scan.checksum() if computed is None else computed):
         raise ValueError("Checksum verification failed")
     return data
@@ -1587,7 +1607,7 @@ def _verify_output(data, scan, kind):
     for warning in directive_warnings(data, scan, kind):
         print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     if kind == "fasta":
-        for warning in record_marker_warnings(scan.header, scan.prefix):
+        for warning in check_record_markers(data, scan.header, scan.prefix):
             print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print("Checksum verified.")
 
@@ -2068,6 +2088,8 @@ def _links_target(args, kind):
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
+    if kind == "fasta":
+        check_record_markers(data, scan.header, scan.prefix)
     if data.checksum != scan.checksum():
         raise ValueError("Checksum verification failed")
     return data, scan

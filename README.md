@@ -27,8 +27,9 @@ The [Python toolkit archive](https://doi.org/10.5281/zenodo.24576019) groups rel
 
 ## Published specification support in this checkout
 
-Toolkit 0.14.0, like 0.13.1, deliberately bundles specification v0.6.1, v0.7.0 and v0.8.0
-from their immutable tags. FHT 1.0 uses normal validation, verification,
+This checkout bundles every specification release from v0.3.0 to v1.0.0 from its immutable
+tag; toolkit 0.14.0 and earlier have no v1.0.0. [Specification v1.0.0](https://doi.org/10.5281/zenodo.25814447) is FHR 3.0, FHP 2.0 and FHGFF3 2.0
+(FHT stays 1.0); see [Specification v1.0.0](#specification-v100-fhr-30-fhp-20-fhgff3-20). FHT 1.0 uses normal validation, verification,
 JSON/YAML conversion, FASTA combine/strip, parent links and typed HTML without an
 environment switch. See [publication provenance and limits](docs/FHT-PUBLICATION-CANDIDATE.md).
 The published 0.12.0 package does not contain this promotion.
@@ -282,7 +283,7 @@ whole file before writing.
 `bioheaders metadata` writes FHR metadata from command-line fields, so a person
 or a workflow (Galaxy, Nextflow) gets a correct record without hand-writing YAML.
 It cites the toolkit's current released contract
-(`schema: https://w3id.org/fair-bioheaders/fhr/v0.6.0`, `schemaVersion: '2.1'`),
+(`schema: https://w3id.org/fair-bioheaders/fhr/v1.0.0`, `schemaVersion: '3.0'`),
 validates the record against the bundled schema before it writes anything, and
 can compute `vitalStats` from the FASTA:
 
@@ -589,7 +590,7 @@ CLI probes and existing tests, records compression coverage per operation, and
 keeps FHT draft evidence, the opt-in FHGM model lane and the refusals around them
 explicit. Install this checkout non-editably in a fresh environment with
 `python -m pip install .`. Regenerate with
-`FHR_SPECIFICATION=/path/to/specification-at-v0.8.0 python
+`FHR_SPECIFICATION=/path/to/specification-at-v1.0.0 python
 scripts/render_capability_matrix.py`; add `--check --self-test` to verify the
 document and deliberate failure controls.
 
@@ -611,16 +612,38 @@ describes. Nothing is fetched; the package bundles the schemas.
 
 | `schema` | Schema used |
 | --- | --- |
-| `https://raw.githubusercontent.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/main/fhr.json` (or `fhp.json`, `fhgff3.json`, `fht.json`) | The bundled copy of that type's schema on `main` (v0.8.0: FHR 2.1, FHP 1.2, FHGFF3 1.2, FHT 1.0) |
+| `https://raw.githubusercontent.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/main/fhr.json` (or `fhp.json`, `fhgff3.json`, `fht.json`) | The bundled copy of that type's schema on `main` (v1.0.0: FHR 3.0, FHP 2.0, FHGFF3 2.0, FHT 1.0) |
+| The raw-main URL, or for FHR any value in the last row, with a string `schemaVersion` of an earlier major (`'2.0'` or `'2.1'` for FHR, `'1.0'` to `'1.2'` for FHP and FHGFF3) | The bundled v0.8.0 schema, the last release of that major, with a deprecation warning (rule V8) |
 | The raw-main `fhr.json` URL (either repository name) with `schemaVersion` the number 1 (`1` or `1.0`) | The bundled v0.3.1 schema (FHR 1), with a deprecation warning (rule V6) |
-| `https://w3id.org/fair-bioheaders/fhr/vX.Y.Z` (or `fhp`, `fhgff3`, `fht`), or the raw URL at tag `vX.Y.Z` | The bundled copy of that release's schema: v0.3.0 and v0.3.1 (FHR 1), v0.4.0, v0.4.1 and v0.4.2 (FHR 2.0, FHP and FHGFF3 1.0), v0.5.0 (FHR 2.1, FHP and FHGFF3 1.1), v0.6.0/v0.6.1 (FHR 2.1, FHP and FHGFF3 1.2), and v0.7.0/v0.8.0 (the same three plus FHT 1.0) |
+| `https://w3id.org/fair-bioheaders/fhr/vX.Y.Z` (or `fhp`, `fhgff3`, `fht`), or the raw URL at tag `vX.Y.Z` | The bundled copy of that release's schema: v0.3.0 and v0.3.1 (FHR 1), v0.4.0, v0.4.1 and v0.4.2 (FHR 2.0, FHP and FHGFF3 1.0), v0.5.0 (FHR 2.1, FHP and FHGFF3 1.1), v0.6.0/v0.6.1 (FHR 2.1, FHP and FHGFF3 1.2), v0.7.0/v0.8.0 (the same three plus FHT 1.0), and v1.0.0 (FHR 3.0, FHP and FHGFF3 2.0, FHT 1.0) |
 | A release that is not bundled, a release without that header type, or a raw URL at a branch or commit | Error: `FHR: unsupported schema version: … (this tool has … schemas for …)` |
 | Anything else | FHR, the current schema |
 
 From v0.4 `schemaVersion` is a string, `'2.0'` for FHR and `'1.0'` for FHP and
 FHGFF3, from v0.5.0 `'2.1'` and `'1.1'`, and from v0.6.0 `'1.2'` for FHP and
-FHGFF3; the tools quote it when they write YAML. A schema accepts the earlier
-minor versions of its major too, with their rules.
+FHGFF3; from v1.0.0 it is `'3.0'` for FHR and `'2.0'` for FHP and FHGFF3. The tools
+quote it when they write YAML. A schema accepts the earlier minor versions of its
+major too, with their rules.
+
+### Specification v1.0.0 (FHR 3.0, FHP 2.0, FHGFF3 2.0)
+
+Files that cite an earlier release keep their result. A file that cites the raw-main URL
+and states an earlier major is still read under that major, with a warning (rule V8):
+
+```text
+FHR: warning: schemaVersion "2.1" via the raw-main schema URL is read as FHR 2.1 (v0.8.0); cite https://w3id.org/fair-bioheaders/fhr/v0.8.0 or move to schemaVersion "3.0"
+```
+
+In a record that states the new major:
+
+- a raw `>` or `@` on a FASTA header line (FHR and FHP) is an error, not a warning, in
+  `validate`, `verify` and `verify-links` (rule R11). YAML comments and folded blocks
+  (`>`) count. `combine` escapes the characters in values;
+- links must use an accepted scheme (rule R14), every author needs a name, `taxon.uri`
+  is required, and names and versions may not be blank.
+
+The Specification lists [every change](https://github.com/FAIR-bioHeaders/FAIR-bioHeaders-Specification/blob/v1.0.0/docs/SCHEMA-CHANGES-v1.0.md).
+FHGM model records still need an FHGFF3 1.1 or 1.2 carrier.
 
 ### Checking the bundled schemas against what they cite (`bioheaders-pin-audit`)
 
@@ -708,11 +731,11 @@ checks it against the bundled v0.3.1 schema, the result follows that schema, and
 the command prints
 
 ```text
-FHR: warning: schemaVersion 1 via the raw-main schema URL is read as FHR 1 (v0.3.1); cite https://w3id.org/fair-bioheaders/fhr/v0.3.1 or move to schemaVersion "2.1"
+FHR: warning: schemaVersion 1 via the raw-main schema URL is read as FHR 1 (v0.3.1); cite https://w3id.org/fair-bioheaders/fhr/v0.3.1 or move to schemaVersion "3.0"
 ```
 
-`1` and `1.0` are the same number. The string `'1'`, a boolean or any other version
-under raw-main is checked against the current schema as before, and so is
+`1` and `1.0` are the same number. The string `'1'` or a boolean under raw-main is
+checked against the current schema, and so is
 `schemaVersion: 1` under any other `schema` value. HTML microdata without
 `data-fhr-type` reads `schemaVersion` 1 as the number. To clear the warning, cite
 `https://w3id.org/fair-bioheaders/fhr/v0.3.1` to stay on FHR 1, or update the file
@@ -856,7 +879,10 @@ and JSON, YAML, JSON-LD, microdata, GFA and GFF3 output holds them unchanged.
 Metadata without these characters is written exactly as before. `verify`,
 `fhr-fasta-validate` and `validate` (FASTA input) print a `warning:` line prefixed
 with the record's header type (`FHR:`, `FHP:`, …) for
-a header line with a raw `>` or `@`; the result is unchanged.
+a header line with a raw `>` or `@`. In a record that states FHR 3.0 or FHP 2.0 or
+later it is an error: `validate`, `verify`, `verify-links`, `assess` and the NPP report
+call the file invalid. `convert` still reads such a file, with a warning, so that you can
+repair it: `convert` the header to YAML, `strip` the file, then `combine` them.
 
 ### FAIR header assessment
 

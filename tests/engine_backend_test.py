@@ -178,11 +178,11 @@ def test_rust_reads_and_validates(rust):
     record.fhr_validate()
 
 
-def test_engine_reads_with_the_python_profile(rust):
+def test_engine_reads_with_the_family_1_profile(rust):
     # Named, not the binding's default: the toolkit's schemas are
-    # Specification v0.8.0's, the engine's python profile.
-    assert _engine.PROFILE == "python"
-    assert _engine._native_engine().provenance["profile_id"] == "python"
+    # Specification v1.0.0's, the engine's family-1 profile.
+    assert _engine.PROFILE == "family-1"
+    assert _engine._native_engine().provenance["profile_id"] == "family-1"
 
 
 def test_rust_errors_keep_python_classes_and_messages(rust):
