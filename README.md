@@ -679,8 +679,10 @@ FHR: needs input (1): nothing was written
 codes: 0 migrated, or already current (the output is then a copy); 1 refused, or an I/O error;
 2 usage error; 3 needs input; 4 a limit (`--raise-limits`).
 
-With output to stdout the file is first written to the temporary directory (`TMPDIR`), and
-with a `.gz` or `.bgz` output uncompressed beside it, so allow room for one plain copy.
+Temporary space: stdin is first copied to the temporary directory (`TMPDIR`); output to stdout
+is written there too, uncompressed; and a `.gz` or `.bgz` output is first written uncompressed
+beside the target. With output to stdout and no `--report`, the JSON result is the last line on
+stderr.
 
 ### Checking the bundled schemas against what they cite (`bioheaders-pin-audit`)
 

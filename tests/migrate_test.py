@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 from engine_commands_test import run_cli
@@ -465,7 +466,7 @@ def test_a_failure_after_the_output_names_it(run, old, tmp_path, monkeypatch, fa
 def test_a_missing_output_directory(run, old, tmp_path, name):
     status, _, err = run("old.fa", "-o", f"gone/{name}")
     assert status == 1
-    assert f"gone/{name}" in err or "gone" in err
+    assert "gone" in err and "No such file" in err
     assert os.listdir(tmp_path) == ["old.fa"]
 
 
@@ -474,9 +475,12 @@ def test_index_files_are_warned_about(run, old, tmp_path):
         (tmp_path / name).write_text("")
     err = run("old.fa", "-o", "new.fa")[2]
     assert "index old.fa.fai will be stale" in err
-    assert "index new.fa.fai describes an earlier file" in err
-    assert "index new.fa.gzi describes an earlier file" in err
-    assert "index" not in run("old.fa", "--check")[2]
+    assert "index new.fa.fai describes another file" in err
+    assert "index new.fa.gzi describes another file" in err
+    # The document stays readable: it is the last line.
+    err = run("old.fa")[2]
+    assert "index old.fa.fai" in err
+    assert json.loads(err.splitlines()[-1])["status"] == "migrated"
 
 
 def test_the_summary_escapes_control_characters(run, tmp_path):
@@ -496,3 +500,191 @@ def test_metadata_keeps_its_checksum_and_gets_no_ledger_entry(run, tmp_path):
     assert "MIGRATE.checksum-not-recomputed" in err
     assert json.loads((tmp_path / "out.json").read_text())["schemaVersion"] == "3.0"
     assert not (tmp_path / "l.json").exists()
+
+
+CODE = "import sys; from bioheaders.cli import main; sys.exit(main())"
+COMMAND = [sys.executable, "-c", CODE, "migrate"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [(), ("--check",), ("--check", "-o", "n.fa"), ("--report", "-", "-o", "n.fa")],
+)
+@pytest.mark.parametrize("current", [False, True])
+def test_stdout_appended_to_the_input_is_refused(run, old, tmp_path, options, current):
+    path = old
+    if current:
+        assert run("old.fa", "-o", "new.fa")[0] == 0
+        path = tmp_path / "new.fa"
+    data = path.read_bytes()
+    with path.open("ab") as stream:
+        result = subprocess.run(
+            [*COMMAND, path.name, *options],
+            stdout=stream,
+            stderr=subprocess.PIPE,
+            cwd=tmp_path,
+        )
+    assert result.returncode == 2
+    assert json.loads(result.stderr)["error"]["code"] == "same-file"
+    assert path.read_bytes() == data
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
+def test_closed_stdout(old, tmp_path):
+    result = subprocess.run(
+        ["sh", "-c", 'exec "$@" >&-', "sh", *COMMAND, "old.fa"],
+        capture_output=True,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 1
+    assert b"standard output is closed" in result.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pipes")
+def test_a_closed_pipe(tmp_path):
+    write_file(tmp_path / "big.fa", payload=PAYLOAD * 200_000)
+    process = subprocess.Popen(
+        [*COMMAND, "big.fa", "--report", "r.json", "--ledger", "l.json"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=tmp_path,
+    )
+    process.stdout.read(1)
+    process.stdout.close()
+    err = process.stderr.read()
+    process.stderr.close()
+    assert process.wait(timeout=60) == 1
+    assert err == b"FHR: output pipe closed\n"
+    assert json.loads((tmp_path / "r.json").read_text())["status"] == "error"
+    assert not (tmp_path / "l.json").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_termination_leaves_no_temporary_file(old, tmp_path):
+    spool = tmp_path / "tmp"
+    spool.mkdir()
+    process = subprocess.Popen(
+        [*COMMAND, "-", "-o", "new.fa"],
+        stdin=subprocess.PIPE,
+        cwd=tmp_path,
+        env={**os.environ, "TMPDIR": str(spool)},
+    )
+    deadline = time.monotonic() + 60
+    while not os.listdir(spool) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert os.listdir(spool)
+    process.terminate()
+    assert process.wait(timeout=60) == 128 + 15
+    process.stdin.close()
+    assert os.listdir(spool) == []
+    assert sorted(os.listdir(tmp_path)) == ["old.fa", "tmp"]
+
+
+def test_documents_are_utf8_in_any_locale(old, tmp_path):
+    result = subprocess.run(
+        [*COMMAND, "old.fa", "--set", "/genom\u00e9/x=1"],
+        capture_output=True,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+    )
+    assert result.returncode == 2
+    assert "\u00e9" in json.loads(result.stderr.decode("utf-8"))["error"]["pointer"]
+
+
+def test_a_document_on_a_terminal_is_escaped(monkeypatch):
+    class Terminal(io.TextIOWrapper):
+        def isatty(self):
+            return True
+
+    text = '{"a": "b\u202ec\x85"}'
+    stream = Terminal(io.BytesIO())
+    migrate._write_document(text, stream)
+    written = stream.buffer.getvalue().decode()
+    assert "\u202e" not in written and "\x85" not in written
+    assert json.loads(written) == json.loads(text)
+
+
+@pytest.mark.parametrize("failing", ["new.fa.gz", "l.json", "r.json"])
+def test_an_internal_engine_error(run, old, tmp_path, monkeypatch, failing):
+    import fair_bioheaders_tools
+
+    replace = migrate._Files.replace
+
+    def fail(self, path, write):
+        if path == failing:
+            raise fair_bioheaders_tools.InternalError("boom")
+        return replace(self, path, write)
+
+    monkeypatch.setattr(migrate._Files, "replace", fail)
+    (tmp_path / "r.json").write_text("earlier")
+    argv = ("old.fa", "-o", "new.fa.gz", "--ledger", "l.json", "--report", "r.json")
+    status, _, err = run(*argv)
+    assert status == 1
+    assert "boom" in err and "unexpected" not in err
+    assert ("new.fa.gz was written" in err) == (failing != "new.fa.gz")
+    if failing != "r.json":
+        assert json.loads((tmp_path / "r.json").read_text())["status"] == "error"
+
+
+@pytest.mark.parametrize("option", ["--ledger", "--report"])
+def test_a_missing_directory_is_found_before_the_output(run, old, tmp_path, option):
+    status, _, err = run("old.fa", "-o", "new.fa", option, "gone/x.json")
+    assert status == 1
+    assert "gone/x.json" in err and "fhmigrate" not in err
+    assert os.listdir(tmp_path) == ["old.fa"]
+
+
+def test_paths_are_checked_again_before_a_commit(run, old, tmp_path, monkeypatch):
+    # The target becomes the input while the command runs.
+    copy = migrate._copy
+
+    def swap(source, stream, compress):
+        copy(source, stream, compress)
+        os.link(old, tmp_path / "new.fa.gz")
+
+    monkeypatch.setattr(migrate, "_copy", swap)
+    data = old.read_bytes()
+    status, _, err = run("old.fa", "-o", "new.fa.gz")
+    assert status == 2
+    assert json.loads(err)["error"]["code"] == "same-file"
+    assert old.read_bytes() == (tmp_path / "new.fa.gz").read_bytes() == data
+
+
+def test_a_ledger_conflict(run, old, tmp_path):
+    assert run("old.fa", "-o", "new.fa", "--ledger", "l.json")[0] == 0
+    ledger = json.loads((tmp_path / "l.json").read_text())
+    ledger["entries"][0]["new"] = "A" * 43 + "="
+    (tmp_path / "l.json").write_text(json.dumps(ledger))
+    before = (tmp_path / "l.json").read_bytes()
+    status, _, err = run("old.fa", "-o", "2.fa", "--ledger", "l.json")
+    assert status == 2
+    assert json.loads(err)["error"]["code"] == "ledger-conflict"
+    assert (tmp_path / "l.json").read_bytes() == before
+    assert not (tmp_path / "2.fa").exists()
+
+
+@pytest.mark.parametrize("name", ["dir.fa", "dir.fa.gz"])
+def test_an_output_that_is_not_a_regular_file(run, old, tmp_path, name):
+    (tmp_path / name).mkdir()
+    status, _, err = run("old.fa", "-o", name)
+    assert status == 2
+    assert json.loads(err)["error"]["code"] == "bad-options"
+    assert os.listdir(tmp_path / name) == []
+
+
+def test_a_long_compressed_name(run, old, tmp_path):
+    name = "a" * 220 + ".fa.gz"
+    status, _, err = run("old.fa", "-o", name)
+    assert status == 0, err
+
+
+@pytest.mark.parametrize(
+    "option, code", [("--patch", "bad-options"), ("--ledger", "bad-ledger")]
+)
+def test_an_option_file_over_the_limit(run, old, tmp_path, monkeypatch, option, code):
+    monkeypatch.setattr(bioheaders, "MAX_METADATA_BYTES", 5000)
+    (tmp_path / "big.json").write_text(" " * 6000)
+    status, _, err = run("old.fa", "-o", "new.fa", option, "big.json")
+    assert status == 2
+    error = json.loads(err)["error"]
+    assert error["code"] == code and "metadata_bytes" in error["message"]

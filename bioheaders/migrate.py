@@ -10,13 +10,16 @@ the engine whichever backend is selected.
 """
 
 import argparse
+import errno
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
 import tempfile
+import threading
 from contextlib import contextmanager
 
 from . import _engine
@@ -46,7 +49,8 @@ EPILOG = """\
 exit codes:
   0  migrated, or already current (the output is then a copy of INPUT)
   1  refused (invalid input, or a checksum that does not verify), or an I/O error
-  2  usage error; the error document is on standard error
+  2  usage error; for a well-formed command line, the error document is on
+     standard error
   3  the record needs values only you can give; nothing was written
   4  refused because of a limit (see --raise-limits)
 
@@ -255,14 +259,26 @@ def _container(args):
     return CONTAINERS.get(args.container or _form(args.input), "auto")
 
 
-def _read_ledgers(args):
+def _read(stream, native, path, code):
+    """The bytes of an option file, refused past the engine's limit for one
+    (M12) before they are all in memory."""
+    limit = native.provenance["limits_applied"]["metadata_bytes"][0]
+    data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise _UsageError(
+            f"{path}: over the metadata_bytes limit of {limit} bytes", code=code
+        )
+    return data
+
+
+def _read_ledgers(args, native):
     """The engine's ``ledger`` items. Only the first ledger may be missing, and
     only when this command may create it."""
     items = []
     for number, path in enumerate(args.ledger):
         try:
             with open(path, "rb") as stream:
-                text = stream.read().decode("utf-8")
+                text = _read(stream, native, path, "bad-ledger").decode("utf-8")
         except FileNotFoundError:
             if number or args.ledger_read_only:
                 raise
@@ -281,6 +297,32 @@ def _text(path):
 
 
 # -------------------------------------------------------------------- files
+
+
+def _descriptor_status(stream):
+    try:
+        return os.fstat(stream.fileno())
+    except (AttributeError, OSError, ValueError):  # Closed, or not a real file.
+        return None
+
+
+def _status(path):
+    """``os.stat``, or None. Standard input is asked by descriptor: some systems
+    report the device, not the redirected file, for ``/dev/stdin``."""
+    if path in ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"):
+        return _descriptor_status(sys.stdin)
+    try:
+        return os.stat(path)
+    except OSError:
+        return None
+
+
+def _refuse_same(what, status, files):
+    if status is None or not stat.S_ISREG(status.st_mode):
+        return
+    for path, other in files:
+        if other is not None and os.path.samestat(status, other):
+            raise _UsageError(f"{path} is the same file as {what}", code="same-file")
 
 
 class _Files:
@@ -310,38 +352,52 @@ class _Files:
         _engine._check_installed().migrate_check_paths(
             self.input, engine=self.native, **named
         )
-        if self.spooled:
-            self._check_spooled(named)
+        self._check_streams(named)
         self.checked = True
 
-    def _check_spooled(self, named):
-        # The engine sees the private copy, so compare the real input here: with
-        # `migrate - -o x < x` the output would replace the input.
-        if self.args.input == "-":
-            try:
-                source = os.fstat(sys.stdin.fileno())
-            except (OSError, ValueError):  # Not a real file.
-                return
-        else:
-            source = os.stat(self.args.input)
-        if not stat.S_ISREG(source.st_mode):
-            return
-        for path in (
-            named["output"],
-            named["report"],
-            named["patch"],
-            *named["ledgers"],
-        ):
-            if path is None:
-                continue
-            try:
-                same = os.path.samestat(source, os.stat(path))
-            except OSError:
-                continue
-            if same:
-                raise _UsageError(
-                    f"{path} is the same file as the input", code="same-file"
-                )
+    def uses_stdout(self):
+        """Whether the output or the report goes to standard output."""
+        args = self.args
+        if args.check:
+            return args.report in (None, "-")
+        return args.output is None or args.report == "-"
+
+    def _check_streams(self, named):
+        """The same for the files behind standard input and output, which the
+        engine does not see: `migrate - -o x < x` would replace the input, and
+        `migrate x >> x` would append to it, perhaps while reading it."""
+        source = self.args.input
+        files = [
+            (path, _status(path))
+            for path in (
+                named["output"],
+                named["report"],
+                named["patch"],
+                *named["ledgers"],
+            )
+            if path is not None
+        ]
+        if self.spooled:
+            _refuse_same("the input", _status(source), files)
+        if self.uses_stdout():
+            if sys.stdout is None:
+                raise OSError(errno.EBADF, "standard output is closed")
+            files.append((source, _status(source)))
+            _refuse_same("standard output", _descriptor_status(sys.stdout), files)
+
+    def check_directories(self):
+        """Find a missing directory for the ledger or the report before the output
+        is written, not after."""
+        paths = [self._named()["report"]]
+        if not self.args.check and not self.args.ledger_read_only:
+            paths += self.args.ledger[:1]
+        for path in paths:
+            if path is not None:
+                directory = os.path.dirname(os.path.realpath(path))
+                if not os.path.isdir(directory):
+                    raise FileNotFoundError(
+                        errno.ENOENT, "No such directory for the file", path
+                    )
 
     @contextmanager
     def source(self):
@@ -355,6 +411,8 @@ class _Files:
                 self.check()
                 yield
                 return
+        if path == cli.STANDARD_STREAM and sys.stdin is None:
+            raise OSError(errno.EBADF, "standard input is closed")
         with tempfile.TemporaryDirectory(prefix="bioheaders-") as directory:
             self.input = os.path.join(directory, "input")
             self.spooled = True
@@ -382,9 +440,9 @@ class _Files:
 @contextmanager
 def _beside(path):
     """A private directory beside ``path``, for a file that is then compressed."""
-    directory, name = os.path.split(os.path.realpath(path))
+    directory = os.path.dirname(os.path.realpath(path))
     try:
-        private = tempfile.TemporaryDirectory(prefix=f".{name}.", dir=directory)
+        private = tempfile.TemporaryDirectory(prefix=".bioheaders-", dir=directory)
     except OSError as error:
         raise type(error)(error.errno, error.strerror, os.fspath(path)) from None
     with private as made:
@@ -441,14 +499,36 @@ def perform(args):
         native = files.native = _limited_engine(args.raise_limits)
         _check_options(args)
         edits = _edits(args.edits)
-        with files.source():
+        with _terminated_cleanly(), files.source():
+            files.check_directories()
             return _finish(args, files, _run(args, files, edits))
     except (_UsageError, module.MigrateUsageError) as error:
         document = _error_document(error, "usage", native)
-        print(json.dumps(document, ensure_ascii=False), file=sys.stderr)
+        _write_document(json.dumps(document, ensure_ascii=False), sys.stderr)
         return 2
-    except (_AfterCommit, OSError, MemoryError, RuntimeError) as error:
+    except Exception as error:  # The engine's own errors have no common base.
         return _failed(args, files, error)
+
+
+@contextmanager
+def _terminated_cleanly():
+    """Let SIGTERM and SIGHUP unwind, so that no temporary file is left."""
+
+    def stop(number, frame):
+        sys.exit(128 + number)
+
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            # An ignored signal (nohup) or a caller's handler stays.
+            if number is not None and signal.getsignal(number) is signal.SIG_DFL:
+                previous[number] = signal.signal(number, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 def _run(args, files, edits):
@@ -459,11 +539,11 @@ def _run(args, files, edits):
     native = files.native
     operations = None
     if args.patch == cli.STANDARD_STREAM:
-        operations = sys.stdin.buffer.read()
+        operations = _read(sys.stdin.buffer, native, "<stdin>", "bad-options")
     elif args.patch is not None:
         with open(args.patch, "rb") as stream:
-            operations = stream.read()
-    ledgers = _read_ledgers(args)
+            operations = _read(stream, native, args.patch, "bad-options")
+    ledgers = _read_ledgers(args, native)
     named = files._named()
     options = {
         "container": _container(args),
@@ -528,8 +608,8 @@ def _run(args, files, edits):
     if ledger is not None:
         try:
             files.replace(args.ledger[0], lambda out: out.write(ledger.encode("utf-8")))
-        except (OSError, ValueError, MemoryError, RuntimeError) as error:
-            raise _AfterCommit(f"the ledger was not written: {error}") from error
+        except Exception as error:
+            raise _AfterCommit(_not_written("ledger", args.ledger[0], error)) from error
     return report, text
 
 
@@ -547,26 +627,41 @@ def _merged_ledger(args, native, ledgers, report):
 
 def _finish(args, files, result):
     """Write the report (M9.3) and the summary; return the exit status."""
+    from . import cli
+
     report, text = result
+    # Before the report, so that a document on standard error is its last line.
+    if report["status"] in DONE:
+        _warn_indexes(args)
     try:
         on_stderr = _write_report(args, files, text)
     except BrokenPipeError:
         raise
-    except (OSError, ValueError, MemoryError, RuntimeError) as error:
-        print(_failure_message(args, files, _report_failure(error)), file=sys.stderr)
+    except Exception as error:
+        message = _not_written("report", args.report, error)
+        print(_failure_message(args, files, message), file=sys.stderr)
         return 1
     if not on_stderr:
         print("\n".join(_summary(args, report)), file=sys.stderr)
-    if not args.check and report["status"] in DONE:
-        _warn_indexes(args, report["status"])
     if report["status"] in DONE:
         return 0
     if report["status"] == "needs-input":
         return NEEDS_INPUT_EXIT
-    from . import cli
-
     limited = any(item["code"].startswith("LIMIT.") for item in report["diagnostics"])
     return cli.LIMIT_EXIT if limited else 1
+
+
+def _write_document(text, stream):
+    """Write a document to a standard stream, as UTF-8 whatever the locale. On a
+    terminal, control characters from the record are written as JSON escapes: the
+    same document, but it cannot move the cursor or hide text."""
+    if stream is None:
+        return
+    if stream.isatty():
+        text = _CONTROLS.sub(lambda match: f"\\u{ord(match.group()):04x}", text)
+    stream.flush()
+    stream.buffer.write((text + "\n").encode("utf-8"))
+    stream.buffer.flush()
 
 
 def _write_report(args, files, text):
@@ -576,17 +671,18 @@ def _write_report(args, files, text):
         files.replace(args.report, lambda out: out.write(data))
         return False
     if args.report == "-" or args.check:
-        sys.stdout.buffer.write((text + "\n").encode("utf-8"))
-        sys.stdout.buffer.flush()
+        _write_document(text, sys.stdout)
         return False
     if args.output is None:
-        print(text, file=sys.stderr)
+        _write_document(text, sys.stderr)
         return True
     return False
 
 
-def _report_failure(error):
-    return f"the report was not written: {error}"
+def _not_written(what, path, error):
+    # An OSError's text can name the engine's temporary file instead.
+    reason = getattr(error, "strerror", None) or error
+    return f"the {what} {path or ''} was not written: {reason}".replace("  ", " ")
 
 
 def _failure_message(args, files, text):
@@ -595,8 +691,8 @@ def _failure_message(args, files, text):
     message = f"{cli.message_label()}: {_escape(text)}"
     if files.committed:
         message += (
-            f"; {_escape(args.output)} was written. The input is unchanged, so run "
-            "the same command again to repair this"
+            f"; {_escape(args.output)} was written. The input is unchanged: correct "
+            "the cause, then run the same command again"
         )
     return message
 
@@ -617,15 +713,13 @@ def _failed(args, files, error):
             text = ""  # No document can be made (M9.3).
         try:
             on_stderr = _write_report(args, files, text)
-        except (OSError, ValueError, MemoryError, RuntimeError) as failure:
-            print(
-                _failure_message(args, files, _report_failure(failure)),
-                file=sys.stderr,
-            )
+        except Exception as failure:
+            message = _not_written("report", args.report, failure)
+            print(_failure_message(args, files, message), file=sys.stderr)
     if broken:
         raise error
     if not on_stderr:
-        text = str(error) or "out of memory"
+        text = str(error) or type(error).__name__
         print(_failure_message(args, files, text), file=sys.stderr)
     return 1
 
@@ -657,7 +751,7 @@ def _error_document(error, kind, native):
             "kind": kind,
             "code": getattr(error, "code", None),
             "pointer": getattr(error, "pointer", None),
-            "message": str(error) or "out of memory",
+            "message": str(error) or type(error).__name__,
         },
         "provenance": provenance,
     }
@@ -749,17 +843,17 @@ def _summary(args, report):
     return lines
 
 
-def _warn_indexes(args, status):
+def _warn_indexes(args):
     """Warn about .fai and .gzi files that describe other bytes (M13.3)."""
     from . import cli
 
     found = []
     if args.output is not None:
         found += [
-            (args.output + suffix, "describes an earlier file at this path")
+            (args.output + suffix, "describes another file, not the output")
             for suffix in (".fai", ".gzi")
         ]
-    if args.input != cli.STANDARD_STREAM and status == "migrated":
+    if args.input != cli.STANDARD_STREAM:
         found += [
             (args.input + suffix, "will be stale if the output replaces the input")
             for suffix in (".fai", ".gzi")
