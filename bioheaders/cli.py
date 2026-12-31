@@ -23,7 +23,6 @@ import yaml
 from jsonschema.exceptions import ValidationError
 
 from . import (
-    CHUNK_SIZE,
     DATA,
     END,
     GFF3_VERSION,
@@ -1012,14 +1011,24 @@ def _convert(args):
         options["export"] = jsonld.check_export(
             _read_export_context(args.export_context)
         )
-    data = read_metadata(
-        args.input,
-        format_name=input_format,
-        ignore_unknown_terms=args.ignore_unknown_terms,
-    )
+    lines = []
+    if input_format == "fasta":
+        data, lines = _read_fasta(args.input)
+    else:
+        data = read_metadata(
+            args.input,
+            format_name=input_format,
+            ignore_unknown_terms=args.ignore_unknown_terms,
+        )
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
+    try:
+        check_record_markers(data, lines, _prefix("fasta"))
+    except ValueError as error:
+        # The file is invalid (R11), but its metadata is sound and converting it is
+        # how the header is repaired (convert, strip, combine): say so and go on.
+        print(f"{data.header_type()}: warning: {error}", file=sys.stderr)
     _warn_required_values(data)
     if output_format == "jsonld" and data.header_type() == "FHGFF3":
         # JSON-LD stays unsupported for FHGFF3: its binding was not reviewed
@@ -1214,45 +1223,19 @@ def _validate(args):
 def _read_fasta(path):
     """Return the record of a FASTA input and its FHR header lines.
 
-    The input is opened and read once, so a pipe works as a file does: the chunks
-    up to the first record are spooled while the header lines are found, then
-    given to the reader with the rest."""
-    lines = []
+    The input is opened and read once, so a pipe works as a file does. The scan
+    checks the framing of the whole input (R10) and keeps only the header lines,
+    which hold all the reader needs."""
+    prefix = _prefix("fasta")
+    with open_input(path) as stream:
+        lines = [
+            line
+            for part, line in sequence_parts(read_chunks(stream), prefix)
+            if part is HEADER
+        ]
     data = fhr()
-    with open_input(path) as stream, tempfile.SpooledTemporaryFile(CHUNK_SIZE) as head:
-
-        def spooled():
-            for chunk in read_chunks(stream):
-                head.write(chunk)
-                yield chunk
-
-        for part, line in sequence_parts(spooled(), _prefix("fasta")):
-            if part is END:
-                break
-            if part is HEADER:
-                lines.append(line)
-        head.seek(0)
-        data.input_fasta(_JoinedStream(head, stream))
+    data.input_fasta(b"".join(lines))
     return data, lines
-
-
-class _JoinedStream:
-    """The bytes of ``streams``, one after the other."""
-
-    def __init__(self, *streams):
-        self._streams = list(streams)
-
-    def read(self, size=-1):
-        parts = []
-        while self._streams and size != 0:
-            data = self._streams[0].read(size)
-            if not data:
-                self._streams.pop(0)
-                continue
-            if size > 0:
-                return data
-            parts.append(data)
-        return b"".join(parts)
 
 
 def _stream_path(path):

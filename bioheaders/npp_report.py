@@ -51,7 +51,14 @@ import tempfile
 from importlib.resources import files
 from pathlib import Path
 
-from . import IntegerLimitError, __version__, fhr, read_chunks, selection
+from . import (
+    IntegerLimitError,
+    __version__,
+    check_record_markers,
+    fhr,
+    read_chunks,
+    selection,
+)
 from .selection import UnsupportedSchemaVersion
 
 PROFILE_NAME = "npp-fhr-publication"
@@ -112,7 +119,7 @@ def _stat_identity(st):
 
 
 def _schema_provenance(record, citation):
-    """Record-aware resolution matching what validation ACTUALLY used (rule V6 included)."""
+    """Record-aware resolution matching what validation ACTUALLY used (rules V6 and V8 included)."""
     registry = files("bioheaders") / "schemas" / "bundled.json"
     raw = registry.read_bytes()
     prov = {
@@ -120,12 +127,7 @@ def _schema_provenance(record, citation):
         "bundled_registry_sha256": hashlib.sha256(raw).hexdigest(),
     }
     try:
-        if selection.reads_as_fhr1(record):
-            kind = "FHR"
-            ref = selection.FHR1_RELEASE
-            filename = selection.BUNDLED["releases"][ref]["FHR"]
-        else:
-            kind, ref, filename = selection._file(citation)
+        kind, ref, filename = selection._record_file({**record, "schema": citation})
     except UnsupportedSchemaVersion:
         prov["resolved"] = None
         return prov
@@ -427,6 +429,8 @@ def build_report(path, parents=(), require_all=True, kind=None):
             try:
                 data.fhr_validate()
                 validate_header_family(data, kind)
+                if kind == "fasta":
+                    check_record_markers(data, scan.header, scan.prefix)
                 schema["outcome"] = "valid"
             except UnsupportedSchemaVersion as error:
                 schema["outcome"] = "refused-unsupported-schema"

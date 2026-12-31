@@ -210,7 +210,7 @@ bioheaders assess genome.fa    # FAIR checklist for a FASTA, GFF3, GAF, VCF or G
 
 ## Toolkit 0.14.0 contract support
 
-This checkout bundles actual v0.6.1/v0.7.0/v0.8.0 tag artifacts. Shared FHT is enabled
+Toolkit 0.14.0 bundles the v0.3.0 to v0.8.0 tag artifacts. Shared FHT is enabled
 by default; owning raw-main V7 remains separately experimental. FHT supports
 JSON/YAML/FASTA and typed HTML on an RCDATA-capable runtime, without JSON-LD or
 DCMI/context adoption. FHT HTML retains the v0.7.0 schema itemtype. Offline

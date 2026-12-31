@@ -879,7 +879,10 @@ and JSON, YAML, JSON-LD, microdata, GFA and GFF3 output holds them unchanged.
 Metadata without these characters is written exactly as before. `verify`,
 `fhr-fasta-validate` and `validate` (FASTA input) print a `warning:` line prefixed
 with the record's header type (`FHR:`, `FHP:`, …) for
-a header line with a raw `>` or `@`; the result is unchanged.
+a header line with a raw `>` or `@`. In a record that states FHR 3.0 or FHP 2.0 or
+later it is an error: `validate`, `verify`, `verify-links`, `assess` and the NPP report
+call the file invalid. `convert` still reads such a file, with a warning, so that you can
+repair it: `convert` the header to YAML, `strip` the file, then `combine` them.
 
 ### FAIR header assessment
 

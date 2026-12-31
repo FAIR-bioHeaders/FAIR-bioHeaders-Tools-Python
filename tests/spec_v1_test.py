@@ -224,6 +224,66 @@ def test_validate_reports_a_truncated_gzip_file(engine, tmp_path):
     assert result.returncode == 1 and result.stdout == b""
 
 
+def test_r11_makes_assess_and_the_npp_report_invalid(engine, tmp_path):
+    path = tmp_path / "in.fasta"
+    path.write_bytes(raw_header(example("FHR"), b"plain", b"ask a@example.org"))
+    report = json.loads(run(engine, "assess", "--format", "json", path).stdout)
+    conformance = report["conformance"]
+    assert conformance["result"] == "invalid" and "R11" in conformance["reason"]
+    npp = run(engine, "npp", path)
+    assert npp.returncode != 0
+    layer = json.loads(npp.stdout)["layers"]["schema"]
+    assert layer["outcome"] == "invalid" and "R11" in layer["detail"]
+
+
+def test_convert_repairs_an_r11_file_with_a_warning(engine, tmp_path):
+    path = tmp_path / "in.fasta"
+    path.write_bytes(raw_header(example("FHR"), b"'a > b'"))
+    result = run(engine, "convert", path, tmp_path / "m.yaml")
+    assert result.returncode == 0
+    assert b"FHR: warning: FHR header line" in result.stderr
+    assert b"R11" in result.stderr
+    assert run(engine, "strip", path, tmp_path / "plain.fa").returncode == 0
+    fixed = tmp_path / "fixed.fhr.fa"
+    args = (tmp_path / "m.yaml", tmp_path / "plain.fa", "-o", fixed)
+    assert run(engine, "combine", *args).returncode == 0
+    result = run(engine, "verify", fixed)
+    assert (result.returncode, result.stderr) == (0, b"")
+
+
+def v8_file(tmp_path, version):
+    record = json.loads((ROOT / "examples/example.fhr.json").read_text())
+    record.update(schema=f"{RAW}FHR-Specification/main/fhr.json", schemaVersion="2.1")
+    data = combine(fhr(**record), SEQUENCE, "fasta")
+    path = tmp_path / "in.fasta"
+    path.write_bytes(
+        data.replace(b"schemaVersion: '2.1'", b"schemaVersion: " + version)
+    )
+    return path
+
+
+def test_v8_npp_provenance_names_the_schema_used(engine, tmp_path):
+    result = run(engine, "npp", v8_file(tmp_path, b"'2.1'"))
+    resolved = json.loads(result.stdout)["schema_provenance"]["resolved"]
+    assert resolved["release"] == "v0.8.0"
+    assert resolved["schema_file"] == "schemas/fhr-2.1.json"
+
+
+@pytest.mark.parametrize("version, warned", [(b"'2.1'", True), (b"2.1", False)])
+def test_v8_assess_text_warns_only_for_a_string(engine, tmp_path, version, warned):
+    result = run(engine, "assess", v8_file(tmp_path, version))
+    assert (b"is read as FHR 2.1 (v0.8.0)" in result.stdout) is warned
+
+
+def test_validate_still_rejects_a_late_header_line(engine, tmp_path):
+    path = tmp_path / "in.fasta"
+    path.write_bytes(
+        combine(fhr(**example("FHR")), SEQUENCE, "fasta") + b";~genome: late\n"
+    )
+    for command in ("validate", "verify"):
+        assert run(engine, command, path).returncode == 1
+
+
 @pytest.mark.parametrize(
     "schema, version, error",
     [

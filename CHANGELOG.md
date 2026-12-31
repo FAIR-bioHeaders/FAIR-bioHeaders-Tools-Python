@@ -10,6 +10,7 @@
     HTML microdata included. Files that cite a release keep their result.
   - A raw `>` or `@` on a FASTA header line is an error in a record that states FHR 3.0
     or FHP 2.0 or later, and stays a warning before that (rule R11).
+    `convert` still reads such a file, with a warning, so that it can be repaired.
   - `validate` reads a FASTA input once, so it now reports R11 for standard input and
     pipes too. Before, it skipped the check there.
   - `bioheaders metadata` writes FHR 3.0 citing v1.0.0. **Toolkits up to 0.14.0 reject a

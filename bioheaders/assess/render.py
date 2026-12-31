@@ -173,15 +173,22 @@ def _conformance_lines(conformance):
         draft = selection.draft_warning(conformance["cited_schema"])
         if draft:
             lines.append(f"warning: {draft}")  # rule V7, as validate/verify print
-    earlier = selection.earlier_major_warning(
-        {
-            "schema": conformance["cited_schema"],
-            "schemaVersion": conformance["cited_schema_version"],
-        }
-    )
-    if earlier:  # rule V8
-        prefix = "" if used else "validate/verify would report: "
-        lines.append(f"warning: {prefix}{earlier}")
+    # Rule V8 needs a string version, and the report holds only its text: the schema
+    # used tells the string "2.1" from the number; without one, the line says so.
+    record = {
+        "schema": conformance["cited_schema"],
+        "schemaVersion": conformance["cited_schema_version"],
+    }
+    earlier = selection.earlier_major(record)
+    if earlier and used and f"/{earlier[1]}/" not in used["canonical_url"]:
+        earlier = None
+    if earlier:
+        warning = selection.earlier_major_warning(record)
+        lines.append(
+            f"warning: {warning}"
+            if used
+            else f"warning: validate/verify would report, for a quoted schemaVersion: {warning}"
+        )
     near_miss = selection.near_miss_warning(
         conformance["cited_schema"], earlier is not None
     )

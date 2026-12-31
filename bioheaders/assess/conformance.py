@@ -21,7 +21,13 @@ from importlib.resources import files
 import yaml
 from jsonschema.exceptions import ValidationError
 
-from .. import IntegerLimitError, fhr, selection, validation_message
+from .. import (
+    IntegerLimitError,
+    check_record_markers,
+    fhr,
+    selection,
+    validation_message,
+)
 from .model import ConformanceResult
 
 FHT_URL = (
@@ -140,6 +146,8 @@ def check(lines, prefix):
         return result, metadata
     try:
         data.fhr_validate()
+        if prefix == b";~":
+            check_record_markers(data, lines, prefix)
     except IntegerLimitError as error:
         return _limit(error, header_type, cited, version_text, used), None
     except ValidationError as error:
