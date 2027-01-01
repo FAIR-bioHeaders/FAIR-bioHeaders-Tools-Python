@@ -83,8 +83,7 @@ all generated artifacts plus `npp-installed-receipt.json` beneath `--output-dir`
 $ cd /tmp/npp-installed-run
 $ "$RUNTIME/bin/python" "$TOOLKIT/scripts/check_engine_pin.py" \
     --pin "$TOOLKIT/.github/engine-pin.json" --checkout "$TOOLKIT"
-$ BIOHEADERS_ENGINE=rust FHR_REQUIRE_ENGINE=1 \
-    "$RUNTIME/bin/python" "$TOOLKIT/scripts/check_npp_installed.py" \
+$ "$RUNTIME/bin/python" "$TOOLKIT/scripts/check_npp_installed.py" \
     --checkout "$TOOLKIT" --engine-checkout "$TOOLS" \
     --pin "$TOOLKIT/.github/engine-pin.json" \
     --toolkit-wheel "$TOOLKIT_WHEEL" --engine-wheel "$ENGINE_WHEEL" \
@@ -151,7 +150,7 @@ regular-file path to `build_report`. The CLI remains the supported NPP interface
 - Unsupported contracts are refused explicitly; they are not silently treated as the
   current schema.
 - For a local source-built install, rollback means reinstalling the previously
-  recorded toolkit/engine wheels, or `BIOHEADERS_ENGINE=python`. Do not describe a source merge or local wheel as a registry release.
+  recorded toolkit/engine wheels. Do not describe a source merge or local wheel as a registry release.
 - If an import originates in a checkout, rerun from outside the checkout with the
   runtime interpreter directly. If the engine ABI differs, install the exact pinned
   engine wheel; do not bypass the check.

@@ -4,7 +4,6 @@ import codecs
 import json
 import math
 import re
-from collections.abc import Hashable
 from copy import deepcopy
 from datetime import date, datetime
 from html.parser import HTMLParser
@@ -54,9 +53,8 @@ SCHEMAS = {"FHR": SCHEMA, "FHP": FHP_SCHEMA, "FHGFF3": FHGFF3_SCHEMA}
 from . import _engine  # noqa: E402  (the Rust engine, Project 14)
 from . import _integers  # noqa: E402
 from . import extensions  # noqa: E402
-from . import schema_validator  # noqa: E402
 from . import selection  # noqa: E402  (needs the copies above for its cache)
-from ._engine import EngineRequiredError, engine, set_engine  # noqa: E402,F401
+from ._engine import EngineRequiredError  # noqa: E402,F401
 from ._integers import (  # noqa: E402,F401
     MAX_INTEGER_DIGITS,
     ExactInt,
@@ -217,20 +215,6 @@ GFF3_FASTA = b"##FASTA"
 def is_gff3_version_line(line):
     """Whether ``line`` is a G1 ``##gff-version`` line, ignoring its terminator."""
     return GFF3_VERSION_LINE.fullmatch(line.rstrip(b"\r\n")) is not None
-
-
-def _python_reading(read, *args):
-    """For the engine read hooks: a function reading its stream with the
-    Python reader ``read`` (an ``fhr`` method) into a new record, returned.
-    The hook installs it when the Python reading stands, so a reading that
-    does not leaves the caller's record as it was."""
-
-    def reading(stream):
-        record = fhr()
-        read(record, stream, *args)
-        return record
-
-    return reading
 
 
 def sequence_parts(chunks, prefix, gff3=False):
@@ -497,120 +481,11 @@ def portable_plain_tag(value):
     return tag
 
 
-class _Loader(yaml.SafeLoader):
-    """Load JSON-compatible YAML without aliases, merge keys, or duplicate keys.
-
-    Plain scalars get YAML 1.2 core-schema types and must read the same under
-    YAML 1.1; explicit tags are rejected (FORMAT.md R12).
-    """
-
-    def process_directives(self):
-        # R12's portable subset has no directives or document-start wrapper.
-        if self.check_token(yaml.tokens.DirectiveToken, yaml.tokens.DocumentStartToken):
-            token = self.peek_token()
-            raise yaml.parser.ParserError(
-                None,
-                None,
-                "YAML directives and document-start markers are not allowed (R12)",
-                token.start_mark,
-            )
-        return super().process_directives()
-
-    def compose_node(self, parent, index):
-        self._nodes = getattr(self, "_nodes", 0) + 1
-        if self._nodes > MAX_YAML_NODES:
-            raise yaml.composer.ComposerError(
-                None, None, f"FHR metadata exceeds {MAX_YAML_NODES} YAML nodes", None
-            )
-        depth = getattr(self, "_depth", 0)
-        if depth >= MAX_YAML_DEPTH:
-            raise yaml.composer.ComposerError(
-                None, None, "metadata is nested too deeply", None
-            )
-        self._depth = depth + 1
-        try:
-            return self._compose_checked(parent, index)
-        finally:
-            self._depth = depth
-
-    def _compose_checked(self, parent, index):
-        event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise yaml.composer.ComposerError(
-                None,
-                None,
-                "YAML anchors and aliases are not allowed in FHR metadata",
-                event.start_mark,
-            )
-        if getattr(event, "tag", None) is not None:
-            raise yaml.composer.ComposerError(
-                None,
-                None,
-                f"YAML tags such as {event.tag} are not allowed in FHR metadata",
-                event.start_mark,
-            )
-        return super().compose_node(parent, index)
-
-    def resolve(self, kind, value, implicit):
-        if kind is yaml.ScalarNode and implicit[0] and value != "<<":
-            tag = portable_plain_tag(value)
-            if tag is None:
-                raise yaml.composer.ComposerError(
-                    None,
-                    None,
-                    f"the plain YAML value {value!r} is read differently by YAML 1.1 "
-                    "and YAML 1.2 readers; quote it",
-                    None,
-                )
-            return tag
-        return super().resolve(kind, value, implicit)
-
-    def construct_mapping(self, node, deep=False):
-        if isinstance(node, yaml.MappingNode):
-            keys = set()
-            for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
-                    raise yaml.constructor.ConstructorError(
-                        None,
-                        None,
-                        "YAML merge keys are not allowed in FHR metadata",
-                        key_node.start_mark,
-                    )
-                key = self.construct_object(key_node, deep=True)
-                if not isinstance(key, Hashable):
-                    continue  # SafeConstructor reports unhashable keys.
-                if key in keys:
-                    raise yaml.constructor.ConstructorError(
-                        "while constructing a mapping",
-                        node.start_mark,
-                        f"found duplicate key {key!r}",
-                        key_node.start_mark,
-                    )
-                keys.add(key)
-        return super().construct_mapping(node, deep=deep)
-
-    def construct_yaml_int(self, node):
-        # Exact at any length (R13), without the process's int/str limit.
-        value = self.construct_scalar(node)
-        if value.lstrip("+-").isdigit():
-            return _integers.parse(value)
-        return _integers.account(super().construct_yaml_int(node))
-
-
-_Loader.add_constructor("tag:yaml.org,2002:int", _Loader.construct_yaml_int)
-
-
-def load_yaml(text):
-    """Load R12 YAML metadata. Integers are exact at any length (R13); one over
-    ``MAX_INTEGER_DIGITS`` digits raises :class:`IntegerLimitError`."""
-    try:
-        with _integers.budget():
-            data = yaml.load(text, Loader=_Loader)
-    except RecursionError:
-        raise ValueError("metadata is nested too deeply") from None
-    return _integers.settle(
-        data, header_type(data) if isinstance(data, dict) else "FHR"
-    )
+def load_yaml(text, numbered=True):
+    """Load a mapping from R12 YAML ``text``. Integers are exact at any length (R13);
+    one over ``MAX_INTEGER_DIGITS`` digits raises :class:`IntegerLimitError`. Errors
+    name the line, unless ``numbered`` is false."""
+    return _engine.load_yaml(text, numbered=numbered)
 
 
 class _Dumper(yaml.SafeDumper):
@@ -1300,20 +1175,14 @@ class fhr:
             raise ValueError("FHR metadata must be an object with string keys")
         normalized = _json_value(data)
         check_finite(normalized)
+        _engine.check_values(normalized)
         _integers.settle(normalized, header_type(normalized))
         _integers.dumps(normalized, allow_nan=False)
         self.__dict__.clear()
         self.__dict__.update(deepcopy(normalized))
 
     def input_yaml(self, stream):
-        if _engine.active():
-            return _engine.input_metadata(
-                self, stream, False, _python_reading(fhr._input_yaml_python)
-            )
-        self._input_yaml_python(stream)
-
-    def _input_yaml_python(self, stream):
-        self._input(load_yaml(_text(stream)))
+        _engine.input_metadata(self, stream, json_input=False)
 
     def output_yaml(self):
         return yaml.dump(
@@ -1321,14 +1190,7 @@ class fhr:
         )
 
     def input_json(self, stream):
-        if _engine.active():
-            return _engine.input_metadata(
-                self, stream, True, _python_reading(fhr._input_json_python)
-            )
-        self._input_json_python(stream)
-
-    def _input_json_python(self, stream):
-        self._input(_integers.loads(_text(stream), object_pairs_hook=_unique_object))
+        _engine.input_metadata(self, stream, json_input=True)
 
     def output_json(self):
         return _integers.dumps(self.__dict__, ensure_ascii=False, indent=2) + "\n"
@@ -1400,33 +1262,15 @@ class fhr:
         return _integers.dumps(document, ensure_ascii=False, indent=2) + "\n"
 
     def _input_header(self, stream, prefix, gff3=False):
-        if _engine.active():
-            return _engine.input_header(
-                self,
-                stream,
-                prefix,
-                gff3,
-                _python_reading(fhr._input_header_python, prefix, gff3),
-            )
-        self._input_header_python(stream, prefix, gff3)
-
-    def _input_header_python(self, stream, prefix, gff3=False):
-        # Match checksum line handling: split bytes, decode only header lines.
-        marker = prefix.encode("ascii")
-        self._input_header_lines(
-            [
-                line
-                for kind, line in sequence_parts(read_chunks(stream), marker, gff3)
-                if kind is HEADER
-            ],
-            marker,
-        )
+        _engine.input_header(self, stream, prefix, gff3)
 
     def _input_header_lines(self, lines, prefix):
         """Load metadata from FHR header lines given as bytes with ``prefix``."""
         if not lines:
             raise ValueError(f"No {prefix.decode('ascii')} FHR metadata header found")
-        self._input(load_yaml("\n".join(header_text(line, prefix) for line in lines)))
+        # The lines may have comments between them, so they are not numbered.
+        text = "\n".join(header_text(line, prefix) for line in lines)
+        self._input(load_yaml(text, numbered=False))
 
     def _output_header(self, prefix, text=None):
         lines = (self.output_yaml() if text is None else text).split("\n")
@@ -1598,19 +1442,7 @@ class fhr:
 
     def fhr_validate(self):
         """Validate against the bundled schema of the record's header type."""
-        if _engine.active():
-            return _engine.validate(self, self._fhr_validate_python)
-        self._fhr_validate_python()
-
-    def _fhr_validate_python(self):
-        check_finite(self.__dict__)
-        _integers.settle(self.__dict__, self.header_type())
-        _integers.dumps(self.__dict__, allow_nan=False)
-        selected = schema_for(self.__dict__)
-        schema_validator.validator(selected).validate(self.__dict__)
-        schema_validator.check_checksums(self.__dict__, selected)
-        if self.header_type() == "FHT":
-            schema_validator.check_fht_completeness(self.__dict__)
+        _engine.validate(self)
 
 
 GENOME_LINK_MISSING = (

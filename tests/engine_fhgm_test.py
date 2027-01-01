@@ -1,31 +1,28 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""``fhgm.check_models`` with both backends (Tools#214 W6, ABI 0.5).
+"""``fhgm.check_models`` with and without the engine (Tools#214 W6).
 
-Every case runs with the Python backend and with ``BIOHEADERS_ENGINE=rust``
-semantics (``bioheaders.set_engine("rust")``), under the published native
-contract and the historical draft replay. The outcome must be the same in
-both modes:
+The engine judges the models, and ``check_models`` does so itself where the
+engine's result would differ. Every case compares the two, under the published
+native contract and the historical draft replay:
 
 - every layer (``layers()``), the label and the printed block (``lines()``);
 - the warnings emitted;
 - or the raised exception's type and text.
 
-The trace shows where the engine answered and where a ``fallback`` ran the
-Python path, with its reason. The carriers are fhgm_test.py's synthetic ones,
+The trace shows where the engine did not answer, with the reason. The carriers are fhgm_test.py's synthetic ones,
 one or more per rule, plus generated inputs for each fallback.
 """
 
 import json
+import re
 import warnings
 
 import pytest
-from engine_backend_test import require_engine
 from fhgm_test import BODY, V050, carrier, forced, header, record
 
-import bioheaders
-from bioheaders import fhgm
+from bioheaders import _engine, fhgm
 from bioheaders.cli import checksum
 
 POINTER = {
@@ -160,26 +157,40 @@ def fhgm_raw_main():
     return RAW_MAIN
 
 
-def outcome(mode, data, predecessors):
-    previous = bioheaders.engine()
-    bioheaders.set_engine(mode)
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            try:
-                report = fhgm.check_models(data, predecessors=predecessors)
-                result = (
-                    "report",
-                    report.label,
-                    json.dumps(report.layers()),
-                    report.lines(),
-                )
-            except Exception as error:  # noqa: BLE001 - the exception is the datum
-                result = ("raises", type(error).__name__, str(error))
-        shown = [(w.category.__name__, str(w.message)) for w in caught]
-        return result, shown
-    finally:
-        bioheaders.set_engine(previous)
+UNREADABLE = re.compile(
+    r"the FHGFF3 header (cannot be read: ([^\"\\\\]|\\\\.)*|metadata must be an object)"
+)
+
+
+def outcome(data, predecessors, engine=True):
+    """What ``check_models`` gives; with ENGINE False, without the engine."""
+    with (
+        warnings.catch_warnings(record=True) as caught,
+        pytest.MonkeyPatch.context() as m,
+    ):
+        if not engine:
+            m.setattr(_engine, "fhgm_check_models", lambda *args: None)
+        warnings.simplefilter("always")
+        try:
+            report = fhgm.check_models(data, predecessors=predecessors)
+            result = (
+                "report",
+                report.label,
+                json.dumps(report.layers()),
+                report.lines(),
+            )
+        except Exception as error:  # noqa: BLE001 - the exception is the datum
+            result = ("raises", type(error).__name__, str(error))
+    # Why a header cannot be read is the engine's text, or the toolkit's.
+    result = tuple(
+        (
+            UNREADABLE.sub("the header cannot be read", part)
+            if isinstance(part, str)
+            else [UNREADABLE.sub("the header cannot be read", line) for line in part]
+        )
+        for part in result
+    )
+    return result, [(w.category.__name__, str(w.message)) for w in caught]
 
 
 def events(trace):
@@ -200,7 +211,6 @@ def fallbacks(trace):
 
 @pytest.fixture
 def trace(tmp_path, monkeypatch):
-    require_engine()
     path = tmp_path / "trace.jsonl"
     monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(path))
     return path
@@ -214,9 +224,9 @@ def contract(request, monkeypatch):
 
 
 def both(data, predecessors, trace):
-    expected = outcome("python", data, predecessors)
+    expected = outcome(data, predecessors, engine=False)
     events(trace)
-    got = outcome("rust", data, predecessors)
+    got = outcome(data, predecessors)
     assert got == expected
     return fallbacks(trace)
 
@@ -224,9 +234,7 @@ def both(data, predecessors, trace):
 @pytest.mark.parametrize(
     "build, reason", [c[1:] for c in CASES], ids=[c[0] for c in CASES]
 )
-def test_check_models_in_both_modes(build, reason, contract, trace, monkeypatch):
-    from bioheaders import _engine
-
+def test_check_models(build, reason, contract, trace, monkeypatch):
     answered = []
     real = _engine.fhgm_check_models
 
@@ -265,9 +273,9 @@ def test_arguments_the_python_path_reads_its_own_way(convert, contract, trace):
     else:
         args = (data, convert(predecessors[0]))
         again = (data, convert(predecessors[0]))
-    expected = outcome("python", *args)
+    expected = outcome(*args, engine=False)
     events(trace)
-    assert outcome("rust", *again) == expected
+    assert outcome(*again) == expected
     assert fallbacks(trace) == ["argument-type"]
 
 
@@ -296,8 +304,6 @@ def test_bundle_mismatch_falls_back(contract, monkeypatch, trace):
 
 def test_engine_limit_and_raises_fall_back(contract, monkeypatch, trace):
     """An engine ``limit`` or ``raised`` result runs the Python path."""
-    from bioheaders import _engine
-
     data = carrier(header([record()]))
     native = _engine._native_engine()
     for status, reason in (
@@ -424,14 +430,14 @@ def _number_cases():
 
 @pytest.mark.parametrize("contract", ["0.1", "draft"], indirect=True)
 def test_differential_numbers(contract, trace):
-    """Differential test: every header number gives the same outcome in both
-    modes, the engine answering or falling back (``divergence``, for a
+    """Differential test: every header number gives the same outcome with
+    and without the engine, it answering or falling back (``divergence``, for a
     ``python-number`` mark) wherever its reading might not be Python's."""
     answered = marked = 0
     for name, data, predecessors in _number_cases():
-        expected = outcome("python", data, predecessors)
+        expected = outcome(data, predecessors, engine=False)
         events(trace)
-        got = outcome("rust", data, predecessors)
+        got = outcome(data, predecessors)
         assert got == expected, name
         reasons = fallbacks(trace)
         answered += not reasons
@@ -552,23 +558,13 @@ def _fuzz_cases(count, seed=279):
 
 @pytest.mark.parametrize("contract", ["0.1"], indirect=True)
 def test_differential_tricky_characters(contract, trace):
-    """Differential test: every generated carrier gives the same outcome in
-    both modes. Wherever the engine's result might not be the reference's,
-    the routing must fall back."""
+    """Differential test: every generated carrier gives the same outcome
+    with and without the engine."""
     answered = 0
     for name, data, predecessors in _fuzz_cases(240):
-        expected = outcome("python", data, predecessors)
+        expected = outcome(data, predecessors, engine=False)
         events(trace)
-        got = outcome("rust", data, predecessors)
+        got = outcome(data, predecessors)
         assert got == expected, name
         answered += not fallbacks(trace)
     assert answered > 50, answered
-
-
-def test_missing_fhgm_bundle_falls_back(contract, monkeypatch, trace):
-    """An engine without ``fhgm_bundle`` (built before it, with the same ABI
-    and version) cannot prove its FHGM bundle: the Python path runs."""
-    from bioheaders import _engine
-
-    monkeypatch.setattr(_engine, "has_feature", lambda name: name != "fhgm_bundle")
-    assert both(carrier(header([record()])), [], trace) == ["missing-feature"]

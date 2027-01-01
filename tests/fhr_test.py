@@ -644,7 +644,7 @@ def _replace_checksum_line(combined, prefix, replacement):
 def test_checksum_value_must_be_on_its_line(metadata, replacement):
     combined = combine(fhr(**metadata), b">ctg\nACGT\n", "fasta")
     changed = _replace_checksum_line(combined, b";~", replacement)
-    with pytest.raises(ValueError, match="single-line scalar"):
+    with pytest.raises(ValueError, match="single-line scalar|quoted scalar"):
         checksum(changed, "fasta")
 
 

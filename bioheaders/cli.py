@@ -12,7 +12,7 @@ import sys
 import tempfile
 import warnings
 import zlib
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from datetime import date
 from functools import partial
@@ -487,16 +487,6 @@ def strip_parts(chunks, kind):
             yield data
 
 
-def _stripped(path, kind):
-    with open_input(path) as stream:
-        yield from strip_parts(read_chunks(stream), kind)
-
-
-def _drain(parts):
-    for _ in parts:
-        pass
-
-
 def strip_header(content, kind):
     return b"".join(strip_parts(read_chunks(content), kind))
 
@@ -680,7 +670,10 @@ class SequenceScan:
             raise ValueError("Expected exactly one scalar checksum header line")
         prefix = self.prefix
         # Decode and parse exactly as input_fasta/input_gfa would.
-        header = load_yaml("\n".join(header_text(line, prefix) for line in self.header))
+        # Without line numbers, as these would count the header's lines only.
+        header = load_yaml(
+            "\n".join(header_text(line, prefix) for line in self.header), numbered=False
+        )
         # The excluded line must hold the whole value; continuation lines are hashed.
         try:
             value = load_yaml(header_text(self.checksum_line, prefix))
@@ -1088,7 +1081,7 @@ def _convert(args):
                     f"missing: {', '.join(missing)}",
                     file=sys.stderr,
                 )
-    if _engine.active() and output_format in _engine.FORMS:
+    if output_format in _engine.FORMS:
         return _convert_engine(args, data, output_format)
     write_metadata(data, args.output, output_format, **options)
 
@@ -1106,9 +1099,7 @@ def _engine_metadata(path, format_name, data):
 def _convert_engine(args, data, output_format):
     """``convert``'s output from the engine, for the record already read and
     validated (through the engine hooks); the toolkit's writer stores it."""
-    content = _engine.convert(
-        data, output_format, lambda: metadata_text(data, output_format)
-    )
+    content = _engine.convert(data, output_format)
     write_text(content, args.output)
 
 
@@ -1230,9 +1221,6 @@ def _rereadable(path):
     process substitution or device). Commands that read their input twice would
     otherwise see it empty the second time and write a file without data. For the
     engine, which reads files by name, standard input is copied too."""
-    if path == STANDARD_STREAM and not _engine.active():
-        yield path
-        return
     if path != STANDARD_STREAM and not _stream_path(path):
         if stat.S_ISREG(os.stat(path).st_mode):
             yield path
@@ -1277,96 +1265,42 @@ def _combine_from(args, kind, sequence):
         note_header_type(data.header_type())
     _warn_schema(data)
     validate_header_family(data, kind)
-    if _engine.active():
-        with (
-            _rereadable(sequence) as source,
-            _engine.gzip_errors(args.sequence, source),
-        ):
-            return _combine_engine(args, kind, source, data, output)
-    if sequence != STANDARD_STREAM:
-        # Hash the stripped sequence, then read it again to write it.
-        lead, rest = split_lead(_stripped(sequence, kind), kind)
-        header = combined_header(data, rest, kind, lead)
-        _warn_required_values(data)
-
-        def write(output):
-            lead, rest = split_lead(_stripped(sequence, kind), kind)
-            output.write(lead)
-            output.write(header)
-            output.writelines(rest)
-
-        write_to(output, write)
-        return
-    # Stdin can be read only once: spool the stripped sequence while hashing.
-    with tempfile.TemporaryFile() as spool:
-
-        def spooled():
-            for data in _stripped(STANDARD_STREAM, kind):
-                spool.write(data)
-                yield data
-
-        lead, rest = split_lead(spooled(), kind)
-        header = combined_header(data, rest, kind, lead)
-        _warn_required_values(data)
-        spool.seek(0)
-
-        def write(output):
-            lead, rest = split_lead(read_chunks(spool), kind)
-            output.write(lead)
-            output.write(header)
-            output.writelines(rest)
-
-        write_to(output, write)
+    with _rereadable(sequence) as source, _engine.gzip_errors(args.sequence, source):
+        _combine_engine(args, kind, source, data, output)
 
 
 def _combine_engine(args, kind, sequence, data, output):
-    """``combine`` of a regular-file sequence with the opt-in Rust engine
-    (Project 14, Tools#214 W2 slice D): the engine stamps the checksum,
-    validates the stamped record and streams the combined file into
-    ``write_to``'s file object, so the output keeps the Python writer's
-    all-or-nothing replacement. The required-value warnings are printed
-    just before the first byte, where the Python path prints them."""
-
-    def python_header():
-        lead, rest = split_lead(_stripped(sequence, kind), kind)
-        return lead, combined_header(data, rest, kind, lead)
-
+    """``combine`` of a regular-file sequence: the engine stamps the checksum,
+    validates the stamped record and streams the combined file into ``write_to``'s
+    file object, so the output is replaced all or nothing. The required-value
+    warnings are printed just before the first byte."""
     opened = []
 
     metadata, form = _engine_metadata(args.metadata, file_format(args.metadata), data)
 
     def combine_into(stream):
-        return _engine.combine(
+        _engine.combine(
             metadata,
             form,
             sequence,
             kind,
             stream,
             lambda: _warn_required_values(data),
-            python_header,
             data.__dict__,
         )
 
     def write(stream):
         opened.append(True)
-        header = combine_into(stream)
-        if header is not None:  # an engine limit: write the Python way
-            _warn_required_values(data)
-            lead, rest = split_lead(_stripped(sequence, kind), kind)
-            stream.write(lead)
-            stream.write(header[1])
-            stream.writelines(rest)
+        combine_into(stream)
 
     try:
         write_to(output, write)
     except OSError:
         if not opened:
-            # The output could not be created. The Python path stamps the
-            # header (raising its errors, then printing the warnings) before
-            # it opens the output, so do the same before reporting it.
+            # The output could not be created. An error in the header, then the
+            # warnings about it, come first.
             try:
-                if combine_into(_HeaderStamped()) is not None:
-                    _warn_required_values(data)
+                combine_into(_HeaderStamped())
             except _HeaderStamped.Ready:
                 pass
         raise
@@ -1393,21 +1327,18 @@ def _strip_arguments(args_parser):
 def _strip(args, kind):
     output = args.output or STANDARD_STREAM
     if _output_is_input(output, [args.input]):
-        _drain(_stripped(args.input, kind))  # Report input errors first.
+        # Report input errors first.
+        with _engine.gzip_errors(args.input):
+            _engine.strip(args.input, kind, os.devnull)
         raise ValueError("Output must differ from the input file")
-    if args.input == STANDARD_STREAM and _engine.active():
+    if args.input == STANDARD_STREAM:
         # Streamed: no copy, and the output starts before the input ends.
         source = sys.stdin.buffer
         with _engine.gzip_errors(args.input):
             write_to(output, lambda stream: _engine.strip(source, kind, stream))
         return
     with _rereadable(args.input) as source, _engine.gzip_errors(args.input, source):
-        if _engine.active():
-            return _strip_engine(source, kind, output)
-        if output == STANDARD_STREAM and source != STANDARD_STREAM:
-            # Find input errors before writing anything to stdout.
-            _drain(_stripped(source, kind))
-        write_to(output, lambda stream: stream.writelines(_stripped(source, kind)))
+        _strip_engine(source, kind, output)
 
 
 def _strip_engine(source, kind, output):
@@ -1452,9 +1383,9 @@ def _verify(args, kind):
     # than reading without limit.
     _fhgm_gate(args, kind)
     lane = fhgm.draft_support_enabled() and kind == "gff3"
-    if _engine.active() and not lane:
-        return _verify_engine(args, kind)
-    return _verify_python(args, kind, lane)
+    if lane:
+        return _verify_fhgm(args, kind)
+    return _verify_engine(args, kind)
 
 
 def _announce(metadata):
@@ -1467,60 +1398,31 @@ def _announce(metadata):
 
 
 def _verify_engine(args, kind):
-    """``verify`` with the opt-in Rust engine (Project 14): the engine scans,
-    parses, validates and checks the checksum; the advisory warnings and the
-    output are the Python reader's."""
+    """``verify``: the engine scans, parses, validates and checks the checksum."""
     with _engine.gzip_errors(args.input):
-        result = _engine.verify(
-            args.input,
-            kind,
-            open_input,
-            lambda replay=None, computed=None: _verify_reference(
-                args, kind, replay, computed
-            ),
-            _announce,
+        metadata, engine_warnings = _engine.verify(
+            args.input, kind, open_input, _announce
         )
-    if result is None:
-        # The Python path ran and its output was written: an integer over
-        # Python's limit, or scalars Python reads otherwise (python-number,
-        # surrogate).
-        return None
-    metadata, engine_warnings = result
     data = fhr()
     data.__dict__.update(metadata)
+    _integers.settle(data.__dict__)  # exact integers print exactly (R13)
     note_header_type(data.header_type())
     _warn_schema(data)
     _warn_required_values(data)
     for warning in engine_warnings:
         print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print("Checksum verified.")
-    return None
 
 
-def _verify_reference(args, kind, replay=None, computed=None):
-    """The Python path's ``verify`` (no FHGM lane) for the engine route, with
-    its output; returns the record. It reads ``replay`` (a stream) when
-    given, else the input, and compares the checksum with ``computed`` (the
-    engine's digest of the whole input) when given, for a replay that is
-    only the header block of a stream too large to keep."""
-    source = open_input(args.input) if replay is None else nullcontext(replay)
-    with source as stream:
-        scan = SequenceScan(read_chunks(stream), kind)
-    data = _verify_checks(scan, kind, computed)
-    _verify_output(data, scan, kind)
-    return data
-
-
-def _verify_python(args, kind, lane):
-    """``verify`` on the Python path."""
-    sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES) if lane else None
+def _verify_fhgm(args, kind):
+    """``verify`` of a GFF3 file with the experimental FHGM model checks, which need
+    the file's exact bytes."""
+    sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES)
     with open_input(args.input) as stream:
-        scan = SequenceScan(
-            read_chunks(stream), kind, observer=sink.feed if sink else None
-        )
+        scan = SequenceScan(read_chunks(stream), kind, observer=sink.feed)
     data = _verify_checks(scan, kind)
     _verify_output(data, scan, kind)
-    if sink is None or not fhgm.carries_models(data.__dict__):
+    if not fhgm.carries_models(data.__dict__):
         return None
     if sink.dropped:
         print(
@@ -1532,18 +1434,15 @@ def _verify_python(args, kind, lane):
     return _fhgm_report(args, sink.bytes())
 
 
-def _verify_checks(scan, kind, computed=None):
-    """Read and check the scanned header as ``verify`` does; the record.
-    ``computed`` stands in for the scan's digest when given."""
+def _verify_checks(scan, kind):
+    """Read and check the scanned header as ``verify`` does; the record."""
     data = fhr()
     data._input_header_lines(scan.header, scan.prefix)
     note_header_type(data.header_type())
     _warn_schema(data)
     data.fhr_validate()
     validate_header_family(data, kind)
-    if kind == "fasta":
-        check_record_markers(data, scan.header, scan.prefix)
-    if data.checksum != (scan.checksum() if computed is None else computed):
+    if data.checksum != scan.checksum():
         raise ValueError("Checksum verification failed")
     return data
 
@@ -1553,9 +1452,6 @@ def _verify_output(data, scan, kind):
     _warn_required_values(data)
     for warning in directive_warnings(data, scan, kind):
         print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
-    if kind == "fasta":
-        for warning in check_record_markers(data, scan.header, scan.prefix):
-            print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print("Checksum verified.")
 
 
@@ -1900,20 +1796,12 @@ def _metadata(args):
 
 
 def _vital_stats(path):
-    """``(vitalStats, warnings)`` of the ``--stats-from`` FASTA: with the
-    opt-in Rust engine (Tools#214 W2 slice D) read by name in the engine,
-    else (and for standard input) by the Python path."""
-
-    def python():
-        return typed_metadata.fasta_stats(_stripped(path, "fasta"))
-
-    if _engine.active() and path == STANDARD_STREAM:
+    """``(vitalStats, warnings)`` of the ``--stats-from`` FASTA."""
+    if path == STANDARD_STREAM:
         with _engine.gzip_errors(path):
             return _engine.vital_stats(sys.stdin.buffer)
-    if _engine.active():
-        with _rereadable(path) as source, _engine.gzip_errors(path, source):
-            return _engine.vital_stats(source)
-    return python()
+    with _rereadable(path) as source, _engine.gzip_errors(path, source):
+        return _engine.vital_stats(source)
 
 
 IDENTITY_NOTICE = (
@@ -1943,7 +1831,7 @@ def _links_arguments(args_parser):
     )
 
 
-def _parent(path):
+def _parent(path, kind=None):
     """Return (computed checksum, header type, reason, metadata) for a candidate.
 
     The checksum is computed from the file's bytes (FAIR-bioHeaders-Specification R1 to R4).
@@ -1952,8 +1840,8 @@ def _parent(path):
     otherwise unknown (``None``). When no checksum can be
     computed, the checksum and metadata are ``None`` and ``reason`` says why.
     """
-    suffix = _uncompressed_path(Path(path)).suffix.lower()
-    kind = FORMATS.get(suffix)
+    if kind is None:
+        kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
     if kind not in SEQUENCE_KINDS:
         return None, None, "unsupported file type", None
     with open_input(path) as stream:
@@ -1964,6 +1852,8 @@ def _parent(path):
         computed = scan.checksum()
     except IntegerLimitError:
         raise  # R13's limit outcome: exit status 4, not "not checked"
+    except _engine.MetadataYAMLError:
+        raise  # not a header that can be read at all
     except ValueError as error:
         return None, None, str(error), None
     schema = data.__dict__.get("schema")
@@ -2015,181 +1905,63 @@ def genome_reference_result(reference, parents):
 
 
 def _verify_links(args, kind):
-    """Compare recorded derivedFrom parents with files; never write anything."""
-    if not _engine.active():
-        return _links_python(args, kind, *_links_target(args, kind))
-    path = args.input
-    with _rereadable(path) as source, _engine.gzip_errors(path, source):
-        args = argparse.Namespace(**{**vars(args), "input": source})
-        result = _verify_links_engine(args, kind)
-        if result is not None:
-            return result
-        return _links_python(args, kind, *_links_target(args, kind))
+    """Compare recorded derivedFrom parents with files; never write anything.
 
-
-def _links_python(args, kind, data, scan):
-    """``verify-links`` on the Python path from its checked target."""
-    parents = [(path,) + _parent(path) for path in args.parents]
-    warnings = directive_warnings(data, scan, kind)
-    return _links_report(args, data, parents, warnings)
-
-
-def _links_target(args, kind):
-    """Read, validate and checksum the ``verify-links`` target (Python)."""
-    with open_input(args.input) as stream:
-        scan = SequenceScan(read_chunks(stream), kind)
-    data = fhr()
-    data._input_header_lines(scan.header, scan.prefix)
-    note_header_type(data.header_type())
-    _warn_schema(data)
-    data.fhr_validate()
-    if kind == "fasta":
-        check_record_markers(data, scan.header, scan.prefix)
-    if data.checksum != scan.checksum():
-        raise ValueError("Checksum verification failed")
-    return data, scan
-
-
-def _verify_links_engine(args, kind):
-    """``verify-links`` with the opt-in Rust engine (Project 14, Tools#214 W1
-    slice D): the engine verifies the target and reads every parent once,
-    giving each the Python reader's own view of it (ABI 0.5
-    ``ParentRow.reference``: its checksum, header type and metadata, or the
-    reason it cannot be read); the ``derivedFrom`` and ``genomeReference``
-    (spec 007 D-08) comparisons are then this module's, over those values, so
-    the output is the Python path's, line for line. Returns None, before
-    printing anything, for the runs the engine does not cover, which take the
-    Python path (each recorded as a ``fallback`` trace event with the reason
-    in brackets): a parent that is stdin (``stdin``) or non-regular
-    (``non-regular``; such a target is copied to a regular file first), an input that cannot be read (``unreadable``; the Python path then fails
-    with its own error text; also when the engine cannot open or read a
-    file), an input that stops being a regular file, or is replaced by
-    another file, after the guard checked it (``changed``), more than ``LINKS_PARENT_LIMIT`` parents
-    (``parent-limit``), labels the engine cannot carry (``label-limit``), a
-    target whose only engine errors are header-family (R17) errors, which
-    ``verify-links`` does not check (``r17-only``), a parent the Python
-    reader raises on (``python-raises``) or an engine limit refuses
-    (``engine-limit``), a parent whose reason is the engine's text
-    rather than the Python reader's (``inexact-message``), a target holding
-    an integer over the toolkit's R13 limit, or a parent the engine read by
-    Python's default integer limit, which the Python reader does not apply
-    (``integer-limit``), and
-    an engine without ``ParentRow.reference`` (``missing-feature``).
-
-    A target the engine rejects only for scalars the Python reader reads
-    otherwise (``python-number``, ``surrogate``) also takes the Python path,
-    but after the Python target checks have run (they decided it): their
-    output is written once and the run goes on from their result."""
-    reason = _links_engine_guard(args)
-    if reason is None and not _engine.has_feature("parent_reference"):
-        reason = "missing-feature"
-    if reason is not None:
-        _engine.trace_fallback("verify-links", reason)
-        return None
-    supported = []  # (index into args.parents, path, container)
+    The engine verifies the target and reads each parent once; the comparisons with
+    ``derivedFrom`` and ``genomeReference`` (spec 007 D-08) are this module's."""
+    # A parent of another file type is never read.
+    parents = [
+        (path, None, None, "unsupported file type", None) for path in args.parents
+    ]
+    supported = []  # (index into parents, path, kind)
     for index, path in enumerate(args.parents):
         parent_kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
         if parent_kind in SEQUENCE_KINDS:
             supported.append((index, path, parent_kind))
-    # The engine reads every file by path, in chunks (ABI 0.6); the guard
-    # has already sent standard input and non-regular parents to Python.
-    report = _engine.verify_parent_links(
-        args.input,
-        kind,
-        [(path, path, container) for _, path, container in supported],
-        args.require_all,
-        lambda: _links_target(args, kind),
-        _announce,
-    )
-    if isinstance(report, _engine.Fallback):
-        _engine.trace_fallback("verify-links", report.reason)
-        # Nothing ran yet: r17-only, integer-limit, unreadable or changed.
-        if report.run is None:
-            return None
-        # python-number or surrogate: the Python target checks decided.
-        report.run.emit()
-        return _links_python(args, kind, *report.run.result)
-    # The Python path's per-parent tuples, from the engine's reading of each:
-    # (path, checksum, header type, reason, metadata). Unsupported file types
-    # never reach the engine, as the Python path never reads them.
-    parents = [
-        (path, None, None, "unsupported file type", None) for path in args.parents
-    ]
-    for (index, path, _), row in zip(supported, report.parents):
-        parent, reason = _engine_parent(path, row.reference)
-        if reason is not None:
-            _engine.trace_fallback("verify-links", reason)
-            return None
-        parents[index] = parent
-    data = fhr()
-    data.__dict__.update(report.target.metadata or {})
-    _integers.settle(data.__dict__)  # exact integers print exactly (R13)
-    note_header_type(data.header_type())
-    _warn_schema(data)
+    with ExitStack() as stack:
+        source = stack.enter_context(_rereadable(args.input))
+        # The engine reads files by name, and more than once.
+        sources = [
+            (stack.enter_context(_rereadable(path)), parent_kind)
+            for _, path, parent_kind in supported
+        ]
+        with _engine.gzip_errors(args.input, source):
+            target, rows = _engine.verify_parent_links(
+                source, kind, sources, args.require_all, _announce
+            )
+        data = fhr()
+        data.__dict__.update(target.metadata)
+        _integers.settle(data.__dict__)  # exact integers print exactly (R13)
+        note_header_type(data.header_type())
+        _warn_schema(data)
+        for (index, path, _), (copy, _), row in zip(supported, sources, rows):
+            parents[index] = (path,) + _engine_parent(path, copy, row.reference)
     warnings = [
-        d.message
-        for d in report.target.warnings()
-        if d.code == "FHGFF3.directive-mismatch"
+        d.message for d in target.warnings() if d.code == "FHGFF3.directive-mismatch"
     ]
     return _links_report(args, data, parents, warnings)
 
 
-def _engine_parent(path, reference):
-    """The Python path's ``_parent`` tuple for one parent from the engine's
-    ``ParentReference``, and None; or None and the fallback reason when the
-    Python reader raises on the parent (``python-raises``), an engine limit
-    refuses it (``engine-limit``) or the reason or outcome is not known to
-    be the Python reader's (``inexact-message``: an inexact ``unread``
-    reason, or an inexact ``raised`` view, which Python may read)."""
+def _engine_parent(path, source, reference):
+    """``_parent``'s answer for the parent ``path`` from the engine's reading of it
+    (``source``, which may be a copy). ``_parent`` itself reads one that the engine
+    gives no exact answer for, such as a file it cannot read at all."""
     if reference.status == "read":
-        if _engine.python_int_limit(reference.metadata):
-            # Over the toolkit's R13 integer limit: the Python reader's
-            # limit outcome, which the engine does not model.
-            return None, "integer-limit"
-        metadata = dict(reference.metadata)
-        return (path, reference.checksum, reference.header_type, None, metadata), None
-    if reference.status == "unread":
-        if not reference.exact:
-            return None, "inexact-message"
-        if _engine.stale_int_limit(reference.reason):
-            # The engine read an integer by Python's default limit; the
-            # Python reader reads it exactly (R13).
-            return None, "integer-limit"
-        return (path, None, None, reference.reason, None), None
-    if reference.status == "limit":
-        return None, "engine-limit"
-    if not reference.exact:
-        # The engine could not tell how the Python reader reads it (it may
-        # read it: a U+FEFF, an exponent beyond 64 bits).
-        return None, "inexact-message"
-    return None, "python-raises"
-
-
-def _links_engine_guard(args):
-    """The fallback reason for a ``verify-links`` run the engine cannot take
-    before reading anything, or None."""
-    if STANDARD_STREAM in args.parents:
-        return "stdin"
-    # The target is a regular file (``_rereadable``), unless it is gone.
-    if not all(os.path.isfile(path) for path in [args.input] + list(args.parents)):
-        return "non-regular"
-    if len(args.parents) > _engine.LINKS_PARENT_LIMIT:
-        return "parent-limit"
-    for path in args.parents:
-        try:
-            if len(path.encode("utf-8")) > _engine.LINKS_LABEL_LIMIT:
-                return "label-limit"
-        except UnicodeEncodeError:  # an undecodable file name (surrogates)
-            return "label-limit"
-    return None
+        if not _integers.exceeds_limits(reference.metadata):
+            metadata = dict(reference.metadata)
+            return reference.checksum, reference.header_type, None, metadata
+    elif reference.status == "unread" and reference.exact:
+        if not _engine.stale_int_limit(reference.reason):
+            return None, None, reference.reason, None
+    with _engine.gzip_errors(path, source):
+        return _parent(source, FORMATS[_uncompressed_path(Path(path)).suffix.lower()])
 
 
 def _links_report(args, data, parents, warnings):
     """Print the ``verify-links`` report and return its exit status.
 
     ``parents`` are ``(path, checksum, header type, reason, metadata)`` tuples
-    (checksum None when none could be computed), from the Python reader or
-    from the engine's reading of each parent as the Python reader does."""
+    (checksum None when none could be computed)."""
     entries = data.__dict__.get("derivedFrom") or []
     reference = data.__dict__.get("genomeReference")
     used, explained = set(), set()

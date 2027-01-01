@@ -270,6 +270,35 @@ def exceeds_limits(value):
     return False
 
 
+def check_limits(value, kind="FHR"):
+    """Raise :class:`IntegerLimitError` for the first integer in JSON-like
+    ``value`` over the limits of :func:`exceeds_limits`, naming its path."""
+    if not exceeds_limits(value):
+        return
+    with budget():
+        path = set()  # ids of the containers on the way to the current item
+        stack = [(False, "", value)]
+        while stack:
+            leaving, where, item = stack.pop()
+            if leaving:
+                path.discard(id(item))
+            elif isinstance(item, (dict, list, tuple)):
+                if id(item) in path:
+                    continue
+                path.add(id(item))
+                stack.append((True, where, item))
+                if isinstance(item, dict):
+                    inner = [
+                        (f"{where}.{k}" if where else str(k), v)
+                        for k, v in item.items()
+                    ]
+                else:
+                    inner = [(f"{where}[{i}]", v) for i, v in enumerate(item)]
+                stack.extend((False, here, child) for here, child in reversed(inner))
+            elif isinstance(item, int) and not isinstance(item, bool):
+                _exact(account(item), where, kind)
+
+
 def parse(text):
     """The int of a decimal literal (optional sign, digits; ``_`` allowed as
     YAML 1.1 allows it), exact at any length. A literal over the limit, or one

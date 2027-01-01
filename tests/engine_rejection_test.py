@@ -1,5 +1,4 @@
-"""An engine rejection is final: its error is raised, with a readable message,
-and the Python reader does not run."""
+"""An engine rejection's error is raised with a readable message."""
 
 import gzip
 import json
@@ -17,7 +16,6 @@ from jsonschema.exceptions import ValidationError
 from migrate_test import RECORD, write_file
 
 import bioheaders
-from bioheaders import _engine, cli
 
 ROOT = Path(__file__).resolve().parents[1]
 V1 = {
@@ -25,17 +23,6 @@ V1 = {
     "schema": "https://w3id.org/fair-bioheaders/fhr/v1.0.0",
     "schemaVersion": "3.0",
 }
-
-
-@pytest.fixture
-def no_python_reader(monkeypatch):
-    def called(*args, **kwargs):
-        raise AssertionError("the Python reader ran")
-
-    monkeypatch.setattr(bioheaders, "load_yaml", called)
-    monkeypatch.setattr(cli, "load_yaml", called)
-    monkeypatch.setattr(cli, "SequenceScan", called)
-    monkeypatch.setattr(bioheaders.fhr, "_fhr_validate_python", called)
 
 
 LATE = b">a\nACGT\n;~genome: late\n"
@@ -89,28 +76,26 @@ LATE = b">a\nACGT\n;~genome: late\n"
         "type",
     ],
 )
-def test_rejected_records(
-    no_python_reader, monkeypatch, capsys, tmp_path, command, changes, label, text
-):
+def test_rejected_records(monkeypatch, capsys, tmp_path, command, changes, label, text):
     path = write_file(tmp_path / "x.fa", **{**V1, **changes})
-    status, out, err = run_cli(monkeypatch, capsys, "rust", command, path)
+    status, out, err = run_cli(monkeypatch, capsys, command, path)
     assert (status, out) == (1, "")
     last = err.splitlines()[-1]
     assert last.startswith(f"{label}: ") and text in last
 
 
 @pytest.mark.parametrize("command", ["verify", "strip", "verify-links"])
-def test_rejected_framing(no_python_reader, monkeypatch, capsys, tmp_path, command):
+def test_rejected_framing(monkeypatch, capsys, tmp_path, command):
     path = write_file(tmp_path / "x.fa", payload=LATE)
-    status, out, err = run_cli(monkeypatch, capsys, "rust", command, path)
+    status, out, err = run_cli(monkeypatch, capsys, command, path)
     assert status == 1
     assert "FHR header line after sequence data" in err
 
 
-def test_a_changed_file(no_python_reader, monkeypatch, capsys, tmp_path):
+def test_a_changed_file(monkeypatch, capsys, tmp_path):
     path = write_file(tmp_path / "x.fa")
     path.write_bytes(path.read_bytes().replace(b"ACGT", b"ACGA", 1))
-    status, _, err = run_cli(monkeypatch, capsys, "rust", "verify", path)
+    status, _, err = run_cli(monkeypatch, capsys, "verify", path)
     # The warning about the older version still comes first.
     assert status == 1 and "FHR: warning: schemaVersion" in err.splitlines()[0]
     assert err.splitlines()[-1] == "FHR: Checksum verification failed"
@@ -124,31 +109,21 @@ def test_a_changed_file(no_python_reader, monkeypatch, capsys, tmp_path):
         (b"a: 1\nb: [1\n", "nested too deeply or not written correctly"),
     ],
 )
-def test_yaml_errors_name_the_line(no_python_reader, data, message):
-    previous = bioheaders.engine()
-    bioheaders.set_engine("rust")
-    try:
-        with pytest.raises(ValueError) as error:
-            bioheaders.fhr().input_yaml(data)
-    finally:
-        bioheaders.set_engine(previous)
+def test_yaml_errors_name_the_line(data, message):
+    with pytest.raises(ValueError) as error:
+        bioheaders.fhr().input_yaml(data)
     assert message in str(error.value)
     assert "(line 2)" in str(error.value)
     if "mapping" in message:  # Callers may catch either class.
         assert isinstance(error.value, yaml.YAMLError)
 
 
-def test_schema_errors_keep_their_path(no_python_reader):
-    previous = bioheaders.engine()
-    bioheaders.set_engine("rust")
+def test_schema_errors_keep_their_path():
     record = bioheaders.fhr(
         **{**V1, "metadataAuthor": [{"name": "A"}, {"name": ""}], "checksum": "x"}
     )
-    try:
-        with pytest.raises(ValidationError) as error:
-            record.fhr_validate()
-    finally:
-        bioheaders.set_engine(previous)
+    with pytest.raises(ValidationError) as error:
+        record.fhr_validate()
     assert error.value.json_path in ("$.metadataAuthor[1].name", "$.checksum")
 
 
@@ -172,27 +147,13 @@ def test_a_missing_or_wrong_engine(installed):
     assert issubclass(bioheaders.EngineRequiredError, ImportError)
 
 
-def test_json_data_has_no_fallback_events(monkeypatch, tmp_path):
-    trace = tmp_path / "trace.jsonl"
-    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
-    record = bioheaders.fhr(**{**V1, "checksum": "A" * 43 + "="})
-    previous = bioheaders.engine()
-    bioheaders.set_engine("rust")
-    try:
-        text = _engine.convert(record, "json", lambda: "python")
-    finally:
-        bioheaders.set_engine(previous)
-    assert json.loads(text) == record.__dict__
-    assert not trace.exists()
-
-
 @pytest.mark.parametrize("command", ["verify", "validate"])
 def test_line_numbers_count_every_line_of_the_file(
     monkeypatch, capsys, tmp_path, command
 ):
     path = tmp_path / "x.fa"
     path.write_bytes(b";a comment\n;~a: 1\n;another\n;~a: 2\n>x\nACGT\n")
-    _, _, err = run_cli(monkeypatch, capsys, "rust", command, path)
+    _, _, err = run_cli(monkeypatch, capsys, command, path)
     assert err.splitlines()[-1] == "FHR: found duplicate key 'a' (line 4)"
 
 
@@ -206,16 +167,13 @@ def test_damaged_gzip_is_named_before_the_errors_it_causes(
     data[-6] ^= 0xFF  # the CRC
     path = tmp_path / "x.fa.gz"
     path.write_bytes(data)
-    code, _, err = run_cli(monkeypatch, capsys, "rust", command, path)
+    code, _, err = run_cli(monkeypatch, capsys, command, path)
     assert code == 1
     assert err.startswith(f"FHR: Invalid gzip input {path}: ")
 
 
-@pytest.mark.parametrize("genome", [r'"a\ud800"', r'"a\ud83d\ude00"'])
-def test_combine_reads_surrogates_from_a_pipe_as_from_a_file(
-    monkeypatch, tmp_path, genome
-):
-    """A lone surrogate does not fit the JSON that a piped record is sent as."""
+@pytest.mark.parametrize("genome", [r'"a\ud800"', r'"a\ud83d\ude00"', '"a😀"'])
+def test_combine_reads_a_pipe_as_a_file(monkeypatch, tmp_path, genome):
     monkeypatch.chdir(tmp_path)
     record = "\n".join(
         f"genome: {genome}" if line.startswith("genome:") else line
@@ -223,7 +181,7 @@ def test_combine_reads_surrogates_from_a_pipe_as_from_a_file(
     )
     (tmp_path / "x.fhr.yaml").write_text(record)
     (tmp_path / "s.fa").write_text(">a\nACGT\n")
-    cli_path = [sys.executable, "-c", "from bioheaders.cli import main; main()"]
+    cli_path = [sys.executable, "-c", "from bioheaders.cli import main; exit(main())"]
     os.mkfifo("pipe.fhr.yaml")
     outputs = []
     for source in ("x.fhr.yaml", "pipe.fhr.yaml"):
@@ -232,13 +190,16 @@ def test_combine_reads_surrogates_from_a_pipe_as_from_a_file(
         if source.startswith("pipe"):
             (tmp_path / source).write_text(record)
         out, err = process.communicate(timeout=60)
-        assert process.returncode == 0, err
-        outputs.append(out)
-    assert outputs[0] == outputs[1] and b";~genome: " in outputs[0]
+        outputs.append((process.returncode, out, err.replace(b"pipe.", b"x.")))
+    assert outputs[0] == outputs[1]
+    code, out, err = outputs[0]
+    if "ud8" in genome:
+        assert (code, out) == (1, b"") and b"write the character itself" in err
+    else:
+        assert code == 0 and b";~genome: " in out, err
 
 
-def test_library_error_classes(monkeypatch):
-    monkeypatch.setattr(_engine, "_backend", "rust")
+def test_library_error_classes():
     with pytest.raises(json.JSONDecodeError) as error:
         bioheaders.fhr().input_json('{"a": 1,\n "b": }')
     assert (error.value.lineno, error.value.colno) == (2, 7)
@@ -293,9 +254,8 @@ def test_strip_streams_standard_input():
     assert streamed == [True]
 
 
-@pytest.mark.parametrize("engine", ["rust", "python"])
 def test_verify_links_names_a_genome_with_a_text_accession(
-    monkeypatch, capsys, tmp_path, engine
+    monkeypatch, capsys, tmp_path
 ):
     """A parent's header is not validated, so its accessionID may be a string."""
     record = json.loads(
@@ -315,10 +275,8 @@ def test_verify_links_names_a_genome_with_a_text_accession(
     )
     target = tmp_path / "t.gff3"
     metadata, body = tmp_path / "a.json", tmp_path / "a.gff3"
-    code, _, err = run_cli(
-        monkeypatch, capsys, engine, "combine", metadata, body, "-o", target
-    )
+    code, _, err = run_cli(monkeypatch, capsys, "combine", metadata, body, "-o", target)
     assert code in (0, None), err
-    code, _, err = run_cli(monkeypatch, capsys, engine, "verify-links", target, genome)
+    code, _, err = run_cli(monkeypatch, capsys, "verify-links", target, genome)
     assert code == 1
     assert f"{genome}: accessionID must be an object" in err

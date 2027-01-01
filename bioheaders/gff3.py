@@ -100,16 +100,12 @@ def header_report(path, genome=None):
     sequence — is reported by ``schema`` (the FHGFF3 contract types it as an
     array) and never raises from this function.
 
-    The Rust engine computes it when it is selected, as by default (Tools#214 W3);
-    where its result would differ from this function's in any text, this
-    function runs instead (a traced fallback), so both backends return the
-    same dict.
+    The Rust engine computes it; where its result would differ from this
+    function's in any text, the Python version runs instead (a traced fallback).
     """
-    if _engine.active():
-        return _engine.header_report(
-            path, genome, lambda: _header_report_python(path, genome)
-        )
-    return _header_report_python(path, genome)
+    return _engine.header_report(
+        path, genome, lambda: _header_report_python(path, genome)
+    )
 
 
 def _header_report_python(path, genome=None):

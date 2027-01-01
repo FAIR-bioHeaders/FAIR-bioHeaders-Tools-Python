@@ -26,17 +26,11 @@ FILES = {"FHR": "fhr", "FHP": "fhp", "FHGFF3": "fhgff3"}
 CURRENT = {"FHR": "3.0", "FHP": "2.0", "FHGFF3": "2.0"}
 
 
-@pytest.fixture(params=["rust", "python"])
-def engine(request):
-    return request.param
-
-
-def run(engine, *args, stdin=None):
+def run(*args, stdin=None):
     return subprocess.run(
         [str(BIN / "bioheaders"), *map(str, args)],
         input=stdin,
         capture_output=True,
-        env=dict(os.environ, BIOHEADERS_ENGINE=engine),
     )
 
 
@@ -67,10 +61,10 @@ def raw_header(record, documentation, comment=b""):
 
 
 @pytest.mark.parametrize("kind", FILES)
-def test_the_prepared_examples_validate(kind, engine, tmp_path):
+def test_the_prepared_examples_validate(kind, tmp_path):
     path = tmp_path / "record.json"
     path.write_text(json.dumps(example(kind)))
-    result = run(engine, "validate", path)
+    result = run("validate", path)
     assert (result.returncode, result.stderr) == (0, b"")
 
 
@@ -149,60 +143,60 @@ def test_v8_microdata_of_an_earlier_major_round_trips(kind):
     ],
 )
 def test_r11_is_an_error_from_the_new_major(
-    command, kind, documentation, comment, engine, tmp_path
+    command, kind, documentation, comment, tmp_path
 ):
     path = tmp_path / "in.fasta"
     path.write_bytes(raw_header(example(kind), documentation, comment))
-    result = run(engine, command, path)
+    result = run(command, path)
     assert result.returncode == 1, result.stdout
     assert f"{kind}: {kind} header line".encode() in result.stderr
     assert b"docs/FORMAT.md R11" in result.stderr
     assert b"valid" not in result.stdout and b"verified" not in result.stdout
 
 
-def test_r11_stays_a_warning_for_an_earlier_version(engine, tmp_path):
+def test_r11_stays_a_warning_for_an_earlier_version(tmp_path):
     record = json.loads((ROOT / "examples/example.fhr.json").read_text())
     record.update(schema=f"{W3ID}fhr/v0.8.0", schemaVersion="2.1")
     path = tmp_path / "in.fasta"
     path.write_bytes(raw_header(record, b"'a > b'"))
     for command in ("validate", "verify"):
-        result = run(engine, command, path)
+        result = run(command, path)
         assert result.returncode == 0, result.stderr
         assert b"FHR: warning: FHR header line" in result.stderr
 
 
-def test_r11_escaped_values_are_valid(engine, tmp_path):
+def test_r11_escaped_values_are_valid(tmp_path):
     record = dict(example("FHR"), documentation="a > b, mail a@example.org")
     path = tmp_path / "in.fasta"
     path.write_bytes(combine(fhr(**record), SEQUENCE, "fasta"))
     for command in ("validate", "verify"):
-        result = run(engine, command, path)
+        result = run(command, path)
         assert (result.returncode, result.stderr) == (0, b"")
 
 
-def test_validate_applies_r11_to_standard_input(engine):
+def test_validate_applies_r11_to_standard_input():
     bad = raw_header(example("FHR"), b"'a > b'")
-    result = run(engine, "validate", "-", "--from", "fasta", stdin=bad)
+    result = run("validate", "-", "--from", "fasta", stdin=bad)
     assert result.returncode == 1 and b"R11" in result.stderr
     good = combine(fhr(**example("FHR")), SEQUENCE, "fasta")
-    result = run(engine, "validate", "-", "--from", "fasta", stdin=good)
+    result = run("validate", "-", "--from", "fasta", stdin=good)
     assert (result.returncode, result.stderr) == (0, b"")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
-def test_validate_applies_r11_to_a_named_pipe(engine, tmp_path):
+def test_validate_applies_r11_to_a_named_pipe(tmp_path):
     # A pipe can be read once, so the header lines come from the same read.
     pipe = tmp_path / "in.fasta"
     os.mkfifo(pipe)
     bad = raw_header(example("FHR"), b"'a > b'")
     writer = threading.Thread(target=pipe.write_bytes, args=(bad,), daemon=True)
     writer.start()
-    result = run(engine, "validate", pipe)
+    result = run("validate", pipe)
     writer.join(10)
     assert result.returncode == 1 and b"R11" in result.stderr
 
 
-def test_validate_reads_a_header_after_long_comments(engine, tmp_path):
+def test_validate_reads_a_header_after_long_comments(tmp_path):
     # More comment bytes than one read chunk, before and inside the header block.
     comment = b"; " + b"c" * 70 + b"\n"
     data = raw_header(example("FHR"), b"'a > b'")
@@ -210,44 +204,44 @@ def test_validate_reads_a_header_after_long_comments(engine, tmp_path):
     filler = comment * (bioheaders.CHUNK_SIZE // len(comment) + 10)
     path = tmp_path / "in.fasta"
     path.write_bytes(filler + first + b"\n" + filler + rest)
-    result = run(engine, "validate", path)
+    result = run("validate", path)
     assert result.returncode == 1 and b"R11" in result.stderr
 
 
-def test_validate_reports_a_truncated_gzip_file(engine, tmp_path):
+def test_validate_reports_a_truncated_gzip_file(tmp_path):
     import gzip
 
     data = gzip.compress(combine(fhr(**example("FHR")), SEQUENCE * 1000, "fasta"))
     path = tmp_path / "in.fasta.gz"
     path.write_bytes(data[: len(data) // 2])
-    result = run(engine, "validate", path)
+    result = run("validate", path)
     assert result.returncode == 1 and result.stdout == b""
 
 
-def test_r11_makes_assess_and_the_npp_report_invalid(engine, tmp_path):
+def test_r11_makes_assess_and_the_npp_report_invalid(tmp_path):
     path = tmp_path / "in.fasta"
     path.write_bytes(raw_header(example("FHR"), b"plain", b"ask a@example.org"))
-    report = json.loads(run(engine, "assess", "--format", "json", path).stdout)
+    report = json.loads(run("assess", "--format", "json", path).stdout)
     conformance = report["conformance"]
     assert conformance["result"] == "invalid" and "R11" in conformance["reason"]
-    npp = run(engine, "npp", path)
+    npp = run("npp", path)
     assert npp.returncode != 0
     layer = json.loads(npp.stdout)["layers"]["schema"]
     assert layer["outcome"] == "invalid" and "R11" in layer["detail"]
 
 
-def test_convert_repairs_an_r11_file_with_a_warning(engine, tmp_path):
+def test_convert_repairs_an_r11_file_with_a_warning(tmp_path):
     path = tmp_path / "in.fasta"
     path.write_bytes(raw_header(example("FHR"), b"'a > b'"))
-    result = run(engine, "convert", path, tmp_path / "m.yaml")
+    result = run("convert", path, tmp_path / "m.yaml")
     assert result.returncode == 0
     assert b"FHR: warning: FHR header line" in result.stderr
     assert b"R11" in result.stderr
-    assert run(engine, "strip", path, tmp_path / "plain.fa").returncode == 0
+    assert run("strip", path, tmp_path / "plain.fa").returncode == 0
     fixed = tmp_path / "fixed.fhr.fa"
     args = (tmp_path / "m.yaml", tmp_path / "plain.fa", "-o", fixed)
-    assert run(engine, "combine", *args).returncode == 0
-    result = run(engine, "verify", fixed)
+    assert run("combine", *args).returncode == 0
+    result = run("verify", fixed)
     assert (result.returncode, result.stderr) == (0, b"")
 
 
@@ -262,26 +256,26 @@ def v8_file(tmp_path, version):
     return path
 
 
-def test_v8_npp_provenance_names_the_schema_used(engine, tmp_path):
-    result = run(engine, "npp", v8_file(tmp_path, b"'2.1'"))
+def test_v8_npp_provenance_names_the_schema_used(tmp_path):
+    result = run("npp", v8_file(tmp_path, b"'2.1'"))
     resolved = json.loads(result.stdout)["schema_provenance"]["resolved"]
     assert resolved["release"] == "v0.8.0"
     assert resolved["schema_file"] == "schemas/fhr-2.1.json"
 
 
 @pytest.mark.parametrize("version, warned", [(b"'2.1'", True), (b"2.1", False)])
-def test_v8_assess_text_warns_only_for_a_string(engine, tmp_path, version, warned):
-    result = run(engine, "assess", v8_file(tmp_path, version))
+def test_v8_assess_text_warns_only_for_a_string(tmp_path, version, warned):
+    result = run("assess", v8_file(tmp_path, version))
     assert (b"is read as FHR 2.1 (v0.8.0)" in result.stdout) is warned
 
 
-def test_validate_still_rejects_a_late_header_line(engine, tmp_path):
+def test_validate_still_rejects_a_late_header_line(tmp_path):
     path = tmp_path / "in.fasta"
     path.write_bytes(
         combine(fhr(**example("FHR")), SEQUENCE, "fasta") + b";~genome: late\n"
     )
     for command in ("validate", "verify"):
-        assert run(engine, command, path).returncode == 1
+        assert run(command, path).returncode == 1
 
 
 @pytest.mark.parametrize(

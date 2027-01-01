@@ -99,7 +99,6 @@ def read_json(path):
 def run_cli(command, cwd, expected_exit):
     """Run one installed CLI command and return its parsed JSON report."""
     env = os.environ.copy()
-    env.update({"BIOHEADERS_ENGINE": "rust", "FHR_REQUIRE_ENGINE": "1"})
     result = subprocess.run(
         command,
         cwd=cwd,
@@ -127,7 +126,6 @@ def run_cli(command, cwd, expected_exit):
 def run_text_cli(command, cwd, expected_exit):
     """Run one installed CLI command and return its text report."""
     env = os.environ.copy()
-    env.update({"BIOHEADERS_ENGINE": "rust", "FHR_REQUIRE_ENGINE": "1"})
     result = subprocess.run(
         command,
         cwd=cwd,
@@ -201,9 +199,6 @@ def main(argv=None):
         raise CheckError("--output-dir must be outside both source checkouts")
     output.mkdir(parents=True, exist_ok=True)
 
-    os.environ["BIOHEADERS_ENGINE"] = "rust"
-    os.environ["FHR_REQUIRE_ENGINE"] = "1"
-
     receipt = {
         "kind": "npp-installed-integration-v1",
         "python": sys.version,
@@ -217,7 +212,6 @@ def main(argv=None):
         import fair_bioheaders_tools as fht
 
         import bioheaders
-        from bioheaders import _engine
 
         if inside(bioheaders.__file__, checkout):
             raise CheckError(
@@ -225,7 +219,6 @@ def main(argv=None):
             )
         if inside(fht.__file__, checkout) or inside(fht.__file__, engine_checkout):
             raise CheckError(f"engine imported from a checkout: {fht.__file__}")
-        require(_engine.active(), "BIOHEADERS_ENGINE=rust did not select the engine")
 
         pin = read_json(args.pin)
         pin_check = runpy.run_path(str(Path(__file__).with_name("check_engine_pin.py")))
@@ -251,7 +244,6 @@ def main(argv=None):
         receipt["origins"] = {
             "bioheaders": bioheaders.__file__,
             "fair_bioheaders_tools": fht.__file__,
-            "engine": _engine.engine(),
             "pin_check": pin_message,
             "engine_checkout_head": engine_head,
         }

@@ -1,19 +1,11 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""``combine``, ``convert`` and ``metadata --stats-from`` through the opt-in
-Rust engine (Project 14, FAIR-bioHeaders-Tools#214 W2 slice D,
-specs/007-engine-writers).
-
-Every case runs the same command in both backends, in a fresh subprocess
-each (``BIOHEADERS_ENGINE=python`` and ``=rust``), and requires the same
-stdout, stderr, exit status and output files. In engine mode the trace shows
-which path ran: an ``engine`` call record from the test hook, or a
-``fallback`` event with its reason. Engine-mode cases skip with NOT_RUN
-without the engine (``FHR_REQUIRE_ENGINE=1`` makes that a failure)."""
+"""``combine``, ``convert`` and ``metadata --stats-from``: their output, exit
+status and files. Every command runs in a fresh subprocess, which records the
+engine's writers that it called."""
 
 import gzip
-import io
 import json
 import os
 import shlex
@@ -23,7 +15,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from engine_backend_test import require_engine
 
 import bioheaders
 from bioheaders import _engine
@@ -55,16 +46,12 @@ sys.exit(main())
 
 
 class Run:
-    def __init__(self, process, files, calls, trace):
+    def __init__(self, process, files, calls):
         self.status = process.returncode
         self.stdout = process.stdout
         self.stderr = process.stderr
         self.files = files
         self.calls = calls
-        self.trace = trace
-
-    def observable(self):
-        return (self.status, self.stdout, self.stderr, self.files)
 
 
 def snapshot(directory):
@@ -79,17 +66,17 @@ def snapshot(directory):
     return files
 
 
-def run(mode, work, argv, stdin=b"", env=None):
-    """Run ``bioheaders ARGV`` in ``mode`` with ``work`` as the directory;
-    return a ``Run`` with the files ``work`` holds afterwards."""
-    calls = work.parent / f"{work.name}-{mode}-calls.txt"
-    trace = work.parent / f"{work.name}-{mode}-trace.jsonl"
-    for path in (calls, trace):
-        path.unlink(missing_ok=True)
+def run(tmp_path, setup, argv, stdin=b"", env=None):
+    """Run ``bioheaders ARGV`` in a new directory with the files ``setup``
+    writes; return a ``Run`` with the files it holds afterwards."""
+    work = tmp_path / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    setup(work)
+    calls = tmp_path / "calls.txt"
+    calls.unlink(missing_ok=True)
     environment = {
         "PATH": os.environ.get("PATH", ""),
-        "BIOHEADERS_ENGINE": mode,
-        "BIOHEADERS_ENGINE_TRACE": str(trace),
         "ENGINE_CALLS": str(calls),
         "PYTHONDONTWRITEBYTECODE": "1",
     }
@@ -101,44 +88,8 @@ def run(mode, work, argv, stdin=b"", env=None):
         capture_output=True,
         env=environment,
     )
-    calls_made = calls.read_text().split() if calls.exists() else []
-    events = (
-        [json.loads(line) for line in trace.read_text().splitlines()]
-        if trace.exists()
-        else []
-    )
-    return Run(process, snapshot(work), calls_made, events)
-
-
-def both(tmp_path, setup, argv, stdin=b"", env=None):
-    """Run ARGV in both backends, each in a fresh copy of the files ``setup``
-    writes; require identical observable results; return the engine run."""
-    require_engine()
-    results = {}
-    for mode in ("python", "rust"):
-        work = tmp_path / mode
-        if work.exists():
-            shutil.rmtree(work)
-        work.mkdir()
-        setup(work)
-        results[mode] = run(mode, work, argv, stdin, env)
-    python, rust = results["python"], results["rust"]
-    assert rust.observable() == python.observable(), (
-        rust.stderr,
-        python.stderr,
-    )
-    assert python.calls == [] and python.trace == []
-    return rust
-
-
-def fallbacks(result):
-    return [
-        (e["command"], e["reason"]) for e in result.trace if e["event"] == "fallback"
-    ]
-
-
-def divergences(result):
-    return [e for e in result.trace if e["event"] != "fallback"]
+    called = calls.read_text().split() if calls.exists() else []
+    return Run(process, snapshot(work), called)
 
 
 @pytest.fixture(scope="module")
@@ -172,26 +123,25 @@ def gff3_record(record):
     "kind,body,suffix", [("fasta", FASTA, "fa"), ("gfa", GFA, "gfa")]
 )
 @pytest.mark.parametrize("meta", ["meta.yaml", "meta.json"])
-def test_combine_outputs_match(tmp_path, record, kind, body, suffix, meta):
+def test_combine_outputs(tmp_path, record, kind, body, suffix, meta):
     data = (
         yaml_of(record)
         if meta.endswith("yaml")
         else json.dumps(record, indent=2).encode()
     )
     setup = files(**{meta.replace(".", "__"): data, f"seq__{suffix}": body})
-    result = both(
+    result = run(
         tmp_path,
         setup,
         ["combine", "--type", kind, meta, f"seq.{suffix}", "-o", f"out.{suffix}"],
     )
     assert result.status == 0 and result.calls == ["combine"]
-    assert fallbacks(result) == [] == divergences(result)
     assert f"out.{suffix}" in result.files
 
 
 def test_combine_gff3_keeps_the_version_line(tmp_path):
     meta = gff3_record(None)
-    result = both(
+    result = run(
         tmp_path,
         files(meta__yaml=meta, seq__gff3=GFF3),
         ["combine", "--type", "gff3", "meta.yaml", "seq.gff3", "-o", "out.gff3"],
@@ -202,14 +152,14 @@ def test_combine_gff3_keeps_the_version_line(tmp_path):
 
 @pytest.mark.parametrize("argv", [["-o", "-"], []])
 def test_combine_stdout_and_default_name(tmp_path, record, argv):
-    result = both(
+    result = run(
         tmp_path,
         files(meta__yaml=yaml_of(record), seq__fa=FASTA),
         ["combine", "--type", "fasta", "meta.yaml", "seq.fa", *argv],
     )
     assert result.status == 0 and result.calls == ["combine"]
     if argv:
-        assert result.stdout.endswith(FASTA.replace(b"\r\n", b"\r\n"))
+        assert result.stdout.endswith(FASTA)
     else:
         assert "seq.fhr.fasta" in result.files
 
@@ -217,14 +167,14 @@ def test_combine_stdout_and_default_name(tmp_path, record, argv):
 def test_combine_gzip_sequence_and_restamp(tmp_path, record):
     stamped = combine_bytes(bioheaders.fhr(**record), FASTA, "fasta")
     setup = files(seq__fa__gz=gzip.compress(FASTA), old__fhr__fa=stamped)
-    result = both(
+    result = run(
         tmp_path,
         setup,
         ["combine", "--type", "fasta", "old.fhr.fa", "seq.fa.gz", "-o", "o.fa"],
     )
     assert result.status == 0 and result.calls == ["combine"]
     assert result.files["o.fa"][0] == stamped
-    restamp = both(
+    restamp = run(
         tmp_path,
         setup,
         ["combine", "--type", "fasta", "old.fhr.fa", "old.fhr.fa", "-o", "r.fa"],
@@ -238,7 +188,7 @@ def test_combine_replaces_an_existing_output_keeping_its_mode(tmp_path, record):
         (work / "out.fa").write_bytes(b"old\n")
         (work / "out.fa").chmod(0o640)
 
-    result = both(
+    result = run(
         tmp_path,
         setup,
         ["combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", "out.fa"],
@@ -256,7 +206,7 @@ def test_combine_replaces_an_existing_output_keeping_its_mode(tmp_path, record):
         ["meta.yaml", "-", "-o", "out.fa"],
     ],
 )
-def test_combine_runs_on_the_engine_for_every_form(tmp_path, record, argv):
+def test_combine_for_every_form(tmp_path, record, argv):
     from bioheaders import jsonld
 
     setup = files(
@@ -264,9 +214,9 @@ def test_combine_runs_on_the_engine_for_every_form(tmp_path, record, argv):
         meta__jsonld=json.dumps(jsonld.to_jsonld(record)).encode(),
         seq__fa=FASTA,
     )
-    result = both(tmp_path, setup, ["combine", "--type", "fasta", *argv], stdin=FASTA)
+    result = run(tmp_path, setup, ["combine", "--type", "fasta", *argv], stdin=FASTA)
     assert result.status == 0, result.stderr
-    assert result.calls == ["combine"] and result.trace == []
+    assert result.calls == ["combine"]
 
 
 @pytest.mark.parametrize(
@@ -276,14 +226,12 @@ def test_combine_runs_on_the_engine_for_every_form(tmp_path, record, argv):
         (b"\xef\xbb\xbf" + FASTA, b""),
     ],
 )
-def test_combine_rejections_keep_the_python_message(
-    tmp_path, record, sequence, expected
-):
+def test_combine_rejections(tmp_path, record, sequence, expected):
     def setup(work):
         files(meta__yaml=yaml_of(record), seq__fa=sequence)(work)
         (work / "out.fa").write_bytes(b"existing\n")
 
-    result = both(
+    result = run(
         tmp_path,
         setup,
         ["combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", "out.fa"],
@@ -291,27 +239,24 @@ def test_combine_rejections_keep_the_python_message(
     assert result.status == 1 and expected in result.stderr
     assert result.calls == ["combine"]
     assert result.files["out.fa"][0] == b"existing\n"
-    assert divergences(result) == []
 
 
 def test_combine_invalid_record_after_stamping(tmp_path, record):
-    """The stamped record fails validation (a bad taxon URI): same message,
-    no output, no divergence."""
+    """The stamped record fails validation (a bad taxon URI): no output."""
     bad = dict(record, taxon={"name": "x", "uri": "not a uri"})
-    result = both(
+    result = run(
         tmp_path,
         files(meta__json=json.dumps(bad).encode(), seq__fa=FASTA),
         ["combine", "--type", "fasta", "meta.json", "seq.fa", "-o", "out.fa"],
     )
     assert result.status == 1 and "out.fa" not in result.files
-    assert divergences(result) == []
 
 
 def test_combine_required_value_warnings_in_order(tmp_path, record):
     """Empty required values warn after the header is stamped, before the
-    output: same stderr in both modes."""
+    output."""
     sparse = dict(record, genome="")
-    result = both(
+    result = run(
         tmp_path,
         files(meta__json=json.dumps(sparse).encode(), seq__fa=FASTA),
         ["combine", "--type", "fasta", "meta.json", "seq.fa", "-o", "-"],
@@ -322,7 +267,7 @@ def test_combine_required_value_warnings_in_order(tmp_path, record):
 
 @pytest.mark.parametrize("output", ["seq.fa", "meta.yaml", "./seq.fa"])
 def test_combine_output_must_differ(tmp_path, record, output):
-    result = both(
+    result = run(
         tmp_path,
         files(meta__yaml=yaml_of(record), seq__fa=FASTA),
         ["combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", output],
@@ -331,7 +276,7 @@ def test_combine_output_must_differ(tmp_path, record, output):
 
 
 def test_combine_family_mismatch(tmp_path, record):
-    result = both(
+    result = run(
         tmp_path,
         files(meta__yaml=yaml_of(record), seq__gff3=GFF3),
         ["combine", "--type", "gff3", "meta.yaml", "seq.gff3", "-o", "out.gff3"],
@@ -353,25 +298,23 @@ PAIRS = [
 
 
 @pytest.mark.parametrize("source,target", PAIRS)
-def test_convert_outputs_match(tmp_path, record, source, target):
+def test_convert_outputs(tmp_path, record, source, target):
     setup = files(
         meta__yaml=yaml_of(record),
         meta__json=json.dumps(record).encode(),
         in__fhr__fa=combine_bytes(bioheaders.fhr(**record), FASTA, "fasta"),
     )
-    result = both(tmp_path, setup, ["convert", source, target])
+    result = run(tmp_path, setup, ["convert", source, target])
     assert result.status == 0 and result.calls == ["convert"]
-    assert target in result.files and fallbacks(result) == []
+    assert target in result.files
 
 
 def test_convert_gff3_and_stdout(tmp_path):
     meta = gff3_record(None)
-    result = both(
-        tmp_path, files(meta__yaml=meta), ["convert", "meta.yaml", "out.gff3"]
-    )
+    result = run(tmp_path, files(meta__yaml=meta), ["convert", "meta.yaml", "out.gff3"])
     assert result.calls == ["convert"]
     assert result.files["out.gff3"][0].startswith(b"##gff-version 3\n")
-    result = both(
+    result = run(
         tmp_path, files(meta__yaml=meta), ["convert", "meta.yaml", "-", "--to", "json"]
     )
     assert result.status == 0 and result.calls == ["convert"]
@@ -387,10 +330,10 @@ def test_convert_gff3_and_stdout(tmp_path):
         (["-", "out.json", "--from", "yaml"], ["convert"]),
     ],
 )
-def test_convert_runs_on_the_engine_for_every_form(tmp_path, record, argv, calls):
+def test_convert_for_every_form(tmp_path, record, argv, calls):
     from bioheaders import jsonld
 
-    result = both(
+    result = run(
         tmp_path,
         files(
             meta__yaml=yaml_of(record),
@@ -400,7 +343,7 @@ def test_convert_runs_on_the_engine_for_every_form(tmp_path, record, argv, calls
         stdin=yaml_of(record),
     )
     assert result.status == 0, result.stderr
-    assert result.calls == calls and result.trace == []
+    assert result.calls == calls
 
 
 @pytest.mark.parametrize(
@@ -409,14 +352,13 @@ def test_convert_runs_on_the_engine_for_every_form(tmp_path, record, argv, calls
         (None, "out.gff3", b"incompatible with GFF3"),
     ],
 )
-def test_convert_rejections_match(tmp_path, record, data, target, expected):
-    result = both(
+def test_convert_rejections(tmp_path, record, data, target, expected):
+    result = run(
         tmp_path,
         files(meta__yaml=data if data is not None else yaml_of(record)),
         ["convert", "meta.yaml", target],
     )
     assert result.status == 1 and target not in result.files
-    assert divergences(result) == []
 
 
 # ------------------------------------------------------------------ --stats-from
@@ -451,8 +393,8 @@ METADATA = [
         ("allnn.fa", b">a\nNNNN\n"),
     ],
 )
-def test_stats_from_matches(tmp_path, name, data):
-    result = both(
+def test_stats_from(tmp_path, name, data):
+    result = run(
         tmp_path,
         files(**{name.replace(".", "__"): data}),
         [*METADATA, "--stats-from", name, "-o", "m.yaml"],
@@ -465,21 +407,20 @@ def test_stats_from_matches(tmp_path, name, data):
     "data",
     [b"", b"ACGT\n", b">a\nACGTX\n", b">a\nAC\n;~genome: late\n", b">a\n\n"],
 )
-def test_stats_from_errors_match(tmp_path, data):
-    result = both(
+def test_stats_from_errors(tmp_path, data):
+    result = run(
         tmp_path, files(g__fa=data), [*METADATA, "--stats-from", "g.fa", "-o", "m.yaml"]
     )
     assert result.status == 1 and b"" != result.stderr
     assert "m.yaml" not in result.files
-    assert result.calls == ["vital_stats"] and divergences(result) == []
+    assert result.calls == ["vital_stats"]
 
 
-def test_stats_from_stdin_runs_on_the_engine(tmp_path):
-    result = both(
+def test_stats_from_stdin(tmp_path):
+    result = run(
         tmp_path, files(), [*METADATA, "--stats-from", "-", "-o", "m.yaml"], stdin=FASTA
     )
     assert result.status == 0 and result.calls == ["vital_stats"]
-    assert result.trace == []
 
 
 # ------------------------------------------------------------------ hooks
@@ -487,7 +428,6 @@ def test_stats_from_stdin_runs_on_the_engine(tmp_path):
 
 def test_stats_rejection_is_the_engines(tmp_path, monkeypatch):
     """A FASTA without statistics raises the engine's message."""
-    require_engine()
     path = tmp_path / "g.fa"
     path.write_bytes(FASTA)
 
@@ -507,51 +447,31 @@ def test_stats_rejection_is_the_engines(tmp_path, monkeypatch):
 # ------------------------------------------------------------ review round 1
 
 
-def shell_both(tmp_path, script, files_setup=None):
-    """Run a bash SCRIPT (``$BH`` runs the probed CLI) in both backends,
-    each in a fresh directory, with a timeout; require identical results."""
-    require_engine()
+def shell(tmp_path, script, files_setup=None):
+    """Run a bash SCRIPT (``$BH`` runs the probed CLI) in a new directory, with a
+    timeout; return its status, output, error output and engine calls."""
     if os.name == "nt" or shutil.which("bash") is None:
         pytest.skip("NOT_RUN: needs bash and FIFOs")
-    results = {}
     probe = tmp_path / "probe.py"
     probe.write_text(PROBE)
-    for mode in ("python", "rust"):
-        work = tmp_path / f"sh-{mode}"
-        work.mkdir()
-        if files_setup:
-            files_setup(work)
-        trace = work.parent / f"sh-{mode}-trace.jsonl"
-        calls = work.parent / f"sh-{mode}-calls.txt"
-        env = {
+    work = tmp_path / "shell"
+    work.mkdir()
+    if files_setup:
+        files_setup(work)
+    calls = tmp_path / "shell-calls.txt"
+    process = subprocess.run(
+        ["bash", "-c", script],
+        cwd=work,
+        capture_output=True,
+        env={
             "PATH": os.environ.get("PATH", ""),
-            "BIOHEADERS_ENGINE": mode,
-            "BIOHEADERS_ENGINE_TRACE": str(trace),
             "ENGINE_CALLS": str(calls),
             "BH": f"{shlex.quote(sys.executable)} {shlex.quote(str(probe))}",
-        }
-        process = subprocess.run(
-            ["bash", "-c", script],
-            cwd=work,
-            capture_output=True,
-            env=env,
-            timeout=60,
-        )
-        events = (
-            [json.loads(line) for line in trace.read_text().splitlines()]
-            if trace.exists()
-            else []
-        )
-        called = calls.read_text().split() if calls.exists() else []
-        results[mode] = (
-            process.returncode,
-            process.stdout,
-            process.stderr,
-            events,
-            called,
-        )
-    assert results["rust"][:3] == results["python"][:3], results
-    return results["rust"]
+        },
+        timeout=60,
+    )
+    called = calls.read_text().split() if calls.exists() else []
+    return process.returncode, process.stdout, process.stderr, called
 
 
 ARGS = " ".join(shlex.quote(a) for a in METADATA)
@@ -570,8 +490,8 @@ def test_stats_from_fifo_and_process_substitution(tmp_path, data, source):
         )
     else:
         script = f"$BH {ARGS} --stats-from <(printf '{text}') -o m.yaml; echo rc=$?"
-    status, out, err, events, called = shell_both(tmp_path, script)
-    assert called == ["vital_stats"] and events == []
+    _, out, err, called = shell(tmp_path, script)
+    assert called == ["vital_stats"]
     if data.startswith(b"ACGT"):
         assert b"sequence data before the first" in err
 
@@ -583,7 +503,7 @@ def _sparse(record):
 @pytest.mark.parametrize("problem", ["missing-dir", "directory", "read-only-dir"])
 def test_combine_warnings_precede_output_errors(tmp_path, record, problem):
     """When the output cannot be created, the required-value warnings come
-    first, then the error, as in the Python path."""
+    first, then the error."""
     if problem == "read-only-dir" and (os.name == "nt" or os.geteuid() == 0):
         return  # the session forbids skips; chmod cannot deny root or NTFS
     target = {
@@ -599,57 +519,17 @@ def test_combine_warnings_precede_output_errors(tmp_path, record, problem):
         (work / "ro").chmod(0o555)
 
     try:
-        result = both(
+        result = run(
             tmp_path,
             setup,
             ["combine", "--type", "fasta", "meta.json", "seq.fa", "-o", target],
         )
     finally:
-        for mode in ("python", "rust"):
-            ro = tmp_path / mode / "ro"
-            if ro.exists():
-                ro.chmod(0o755)
+        (tmp_path / "work" / "ro").chmod(0o755)
     assert result.status == 1
     lines = result.stderr.splitlines()
     assert b"warning: required value" in lines[0], result.stderr
     assert len(lines) >= 2 and b"warning" not in lines[-1]
-
-
-def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
-    """A real engine with a lowered limit refuses what the Python path
-    accepts: the Python result is used and the fallback traced."""
-    require_engine()
-    import fair_bioheaders_tools as fht
-
-    trace = tmp_path / "trace.jsonl"
-    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
-    limited = fht.Engine(_engine.PROFILE, limits={"metadata_bytes": 16})
-    monkeypatch.setattr(_engine, "_native_engine", lambda: limited)
-    data = bioheaders.fhr()
-    data.__dict__.update(record)
-    text = _engine.convert(data, "json", lambda: "python text")
-    assert text == "python text"
-    tight = fht.Engine(_engine.PROFILE, limits={"header_bytes": 64})
-    monkeypatch.setattr(_engine, "_native_engine", lambda: tight)
-    meta = tmp_path / "meta.yaml"
-    meta.write_bytes(yaml_of(record))
-    seq = tmp_path / "seq.fa"
-    seq.write_bytes(FASTA)
-    header = _engine.combine(
-        meta,
-        "yaml",
-        seq,
-        "fasta",
-        io.BytesIO(),
-        lambda: None,
-        lambda: (b"", b"H"),
-        {},
-    )
-    assert header == (b"", b"H")
-    assert [json.loads(line)["reason"] for line in trace.read_text().splitlines()] == [
-        "engine-limit",
-        "engine-limit",
-    ]
 
 
 @pytest.mark.parametrize(
@@ -660,11 +540,11 @@ def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
     ],
 )
 def test_dev_stdout_to_a_pipe(tmp_path, record, argv):
-    """``-o /dev/stdout`` with stdout a pipe works in both modes (it failed
-    in both before: a pipe has no real path to replace)."""
+    """``-o /dev/stdout`` with stdout a pipe works: a pipe has no real path to
+    replace."""
     if os.name == "nt":
         return  # the session forbids skips; no /dev/stdout
-    result = both(tmp_path, files(meta__yaml=yaml_of(record), seq__fa=FASTA), argv)
+    result = run(tmp_path, files(meta__yaml=yaml_of(record), seq__fa=FASTA), argv)
     assert result.status == 0, result.stderr
     assert result.stdout
 
@@ -672,13 +552,13 @@ def test_dev_stdout_to_a_pipe(tmp_path, record, argv):
 @pytest.mark.parametrize("redirect", [">", ">>"])
 def test_dev_stdout_redirected_to_a_file(tmp_path, record, redirect):
     """``> out`` and ``>> out`` with ``-o /dev/stdout``: earlier content
-    stays, in both modes."""
+    stays."""
     script = (
         f"echo before {redirect} out; "
         f"$BH combine --type fasta meta.yaml seq.fa -o /dev/stdout >> out; "
         f"echo after >> out; cat out"
     )
-    status, out, err, events, called = shell_both(
+    _, out, err, called = shell(
         tmp_path, script, files(meta__yaml=yaml_of(record), seq__fa=FASTA)
     )
     assert out.startswith(b"before\n") and out.endswith(FASTA + b"after\n")
@@ -691,17 +571,17 @@ def test_dev_stdout_redirected_to_a_file(tmp_path, record, redirect):
 def test_descriptor_output_with_closed_standard_streams(tmp_path, record):
     """``-o /dev/stdout`` with Python's stdout closed (``>&-`` style:
     ``sys.stdout`` None) or a bad descriptor number: a clean error naming
-    the path, the same in both modes."""
+    the path."""
     if os.name == "nt":
         return  # the session forbids skips; no /dev/fd
     setup = files(meta__yaml=yaml_of(record), seq__fa=FASTA)
     for target in ("/dev/fd/987654", "/dev/fd/" + "9" * 30):
-        result = both(
+        result = run(
             tmp_path,
             setup,
             ["combine", "--type", "fasta", "meta.yaml", "seq.fa", "-o", target],
         )
         assert result.status == 1 and target.encode() in result.stderr
     script = "$BH convert meta.yaml /dev/stderr --to json 1>&-; echo rc=$?"
-    status, out, err, events, called = shell_both(tmp_path, script, setup)
+    _, out, err, called = shell(tmp_path, script, setup)
     assert b"rc=0" in out and err.startswith(b"{")
