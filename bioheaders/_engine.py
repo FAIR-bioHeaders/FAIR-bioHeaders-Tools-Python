@@ -1,31 +1,18 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""The Rust engine backend, the default (Project 14).
+"""The Rust engine (``fair-bioheaders-tools``) behind the toolkit.
 
-The engine (the ``fair-bioheaders-tools`` package) reads, validates and verifies
-FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML and JSON metadata, and does
-the work of ``strip``, ``verify-links``, ``combine``, ``convert``,
-``metadata --stats-from``, ``gff3.header_report`` and the FHGM model checks.
-JSON-LD, HTML microdata, assessment, the BGZF writer and the all-or-nothing file
-writer are the toolkit's own.
+The engine reads, validates, verifies, combines, strips and converts; this module
+calls it and turns its diagnostics into the toolkit's exceptions. Its rejection is
+final. A missing or incompatible engine raises :class:`EngineRequiredError` when
+``bioheaders`` is imported.
 
-**The engine's answer stands.** When it rejects an input, its error is raised,
-with its text and as the exception class of its layer (``_raise_engine``); the
-Python reader does not run. ``_hint`` replaces the few messages that only show a
-schema pattern.
-
-The Python path still decides in the cases of ``FALLBACK_REASONS``, mostly
-numbers, integers and characters the engine reads otherwise. Each one is
-recorded as a ``fallback`` event in ``BIOHEADERS_ENGINE_TRACE``.
-
-``set_engine("python")`` or ``BIOHEADERS_ENGINE=python`` (read once, at import)
-selects the pure-Python reader instead, until it is removed. An engine that is
-not installed, or is an incompatible version, raises ``EngineRequiredError`` (an
-``ImportError``), also on ``import bioheaders``.
+Two reports still have a Python version for the cases the engine does not cover:
+``gff3.header_report`` and the experimental FHGM model checks. Each such run is a
+``fallback`` event in the file that ``BIOHEADERS_ENGINE_TRACE`` names.
 """
 
-import io
 import itertools
 import json
 import os
@@ -34,12 +21,11 @@ import stat
 import sys
 import warnings
 from collections import deque
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager
 
 import yaml
 
 from . import _integers
-from ._integers import IntegerLimitError
 
 #: The engine ABI this toolkit release was built against (exact match while 0.x).
 REQUIRED_ABI = "0.8"
@@ -58,9 +44,6 @@ ENGINE_COMMIT = "5520b3ed59087d26d45127b74e3854150a3ba73e"
 ENGINE_RELEASED = True
 #: The released versions with ``REQUIRED_ABI``, as in ``pyproject.toml``.
 ENGINE_VERSIONS = ">=0.11.0,<0.12"
-#: Bytes of a non-seekable input kept for replaying a failure's message.
-REPLAY_LIMIT = 64 * 2**20
-BACKENDS = ("python", "rust")
 
 
 def _environment_bytes(name, default):
@@ -93,12 +76,9 @@ FORMS = {
     "gfa": "gfa",
     "gff3": "gff3",
 }
-#: The engine's parent-set limits: at most this many parents, and labels (file
-#: names) of at most this many UTF-8 bytes. Larger runs stay on the Python path.
+#: The engine takes at most this many parents in one call.
 LINKS_PARENT_LIMIT = 4096
-LINKS_LABEL_LIMIT = 4096
 
-_backend = "python"
 _engines: dict = {}
 
 
@@ -124,7 +104,7 @@ def _check_installed():
         import fair_bioheaders_tools
     except ImportError as error:
         raise EngineRequiredError(
-            "the rust backend needs the fair-bioheaders-tools engine "
+            "bioheaders needs the fair-bioheaders-tools engine "
             f"(ABI {REQUIRED_ABI}); {install_hint()}"
         ) from error
     if fair_bioheaders_tools.ABI_VERSION != REQUIRED_ABI:
@@ -134,25 +114,6 @@ def _check_installed():
             f"{install_hint()}"
         )
     return fair_bioheaders_tools
-
-
-def set_engine(name):
-    """Select the backend: ``"rust"`` or ``"python"``."""
-    global _backend
-    if name not in BACKENDS:
-        raise ValueError(f"unknown engine {name!r}; use one of {', '.join(BACKENDS)}")
-    if name == "rust":
-        _check_installed()
-    _backend = name
-
-
-def engine():
-    """The selected backend: ``"rust"`` (default) or ``"python"``."""
-    return _backend
-
-
-def active():
-    return _backend == "rust"
 
 
 #: Toolkit limit constants and the engine limits they set (FORMAT.md defaults).
@@ -191,72 +152,30 @@ def _native_engine(raised=()):
     return _engines[key]
 
 
-def _initial():
-    set_engine(os.environ.get("BIOHEADERS_ENGINE", "").strip().lower() or "rust")
+def start():
+    """Check the engine when ``bioheaders`` is imported."""
+    _check_installed()
+    if os.environ.get("BIOHEADERS_ENGINE", "").strip().lower() == "python":
+        print(
+            "bioheaders: warning: BIOHEADERS_ENGINE=python has no effect: the Python "
+            "reader was removed. fair-bioheaders 0.14.1 is the last release with it",
+            file=sys.stderr,
+        )
 
 
 # ----------------------------------------------------------------- input
 
 
-class _Tee:
-    """Read ``stream`` in chunks while keeping up to REPLAY_LIMIT bytes, and
-    always its first ``head`` bytes (``_head_limit``: enough for the leading
-    header block, which ``_header_block`` finds in them)."""
+def _run(stream, operation, container):
+    """The engine's report on bytes, text or a readable stream.
 
-    def __init__(self, head=0):
-        self.kept = bytearray()
-        self.complete = True
-        self.head = bytearray()
-        self.head_size = head
-
-    def keep(self, chunk):
-        if len(self.head) < self.head_size:
-            self.head += chunk[: self.head_size - len(self.head)]
-        if self.complete:
-            if len(self.kept) + len(chunk) > REPLAY_LIMIT:
-                self.complete = False
-                self.kept = bytearray()
-            else:
-                self.kept += chunk
-
-
-class _GzipMagic(Exception):
-    """A hook's input starts with the gzip magic. The Python readers take a
-    hook's input as it is: the toolkit decompresses a file before the hook
-    (``cli.open_input``), and never again. The engine sniffs the transport
-    of whatever it is given, so it would decompress that input (again, for
-    a gzip member inside a gzip file) and read what the Python reader does
-    not. The Python reader reads it instead (``replay``: the whole input,
-    nothing consumed from it lost)."""
-
-    def __init__(self, replay):
-        super().__init__("gzip magic")
-        self.replay = replay
-
-
-def _run(stream, operation, container, tee=None):
-    """Run the engine on bytes, text or a readable stream.
-
-    Returns ``(report, replay)`` where ``replay`` is the input bytes when they
-    could be kept for replaying a failure, else None. ``tee`` (a ``_Tee``)
-    keeps a stream's bytes; give one with a ``head`` to keep the leading
-    header block of a stream over REPLAY_LIMIT. Raises ``_GzipMagic``, before
-    the engine runs, for an input that starts with the gzip magic."""
+    The engine decompresses what starts with the gzip magic. The toolkit has
+    already decompressed a file by then (``cli.open_input``), and its library
+    readers take plain data, so such input is refused here."""
     from . import read_chunks
-    from .cli import _PrefixedStream
     from .faidx import GZIP_MAGIC
 
     fht = _native_engine()
-    if isinstance(stream, (bytes, bytearray, memoryview)):
-        data = bytes(stream)
-        if data.startswith(GZIP_MAGIC):
-            raise _GzipMagic(stream)
-        return fht._run(operation, data, container), data
-    if isinstance(stream, str):
-        # Text cannot start with the magic: U+008B is two bytes in UTF-8.
-        data = stream.encode("utf-8")
-        return fht._run(operation, data, container), data
-    tee = _Tee() if tee is None else tee
     chunks = read_chunks(stream)
     head = b""
     for chunk in chunks:
@@ -264,97 +183,13 @@ def _run(stream, operation, container, tee=None):
         if len(head) >= len(GZIP_MAGIC):
             break
     if head.startswith(GZIP_MAGIC):
-        raise _GzipMagic(_PrefixedStream(head, stream))
+        raise ValueError("the data is still gzip-compressed; decompress it first")
+    if not hasattr(stream, "read"):
+        return fht._run(operation, b"".join([head, *chunks]), container)
     with fht.stream(operation, container=container) as feed:
         for chunk in itertools.chain((head,) if head else (), chunks):
-            tee.keep(chunk)
             feed.feed(chunk)
-        report = feed.finish()
-    # Replay a stream as a stream: the Python reader size-checks streams only.
-    return report, (io.BytesIO(bytes(tee.kept)) if tee.complete else None)
-
-
-def _head_limit():
-    """Bytes of a stream ``_Tee`` keeps for its leading header block: the
-    header lines' limit (``MAX_HEADER_BYTES``) plus 1 MiB of the comment,
-    directive and blank lines that may be mixed in."""
-    import bioheaders
-
-    return bioheaders.MAX_HEADER_BYTES + 2**20
-
-
-class _HeadEnd(Exception):
-    """The kept head ran out before the header block ended."""
-
-
-def _header_block(head, container):
-    """The leading header block of a stream (its bytes before the first
-    record) from ``head``, its first bytes: what the Python reader reads of
-    it, apart from the late FHR lines it rejects (framing errors, which the
-    engine reports too) and the checksum's digest. None when the block does
-    not end within ``head``. A framing error the Python reader raises within
-    the block is raised, as reading the whole stream raises it."""
-    from . import END, sequence_parts
-
-    marker = b";~" if container == "fasta" else b"#~"
-
-    def chunks():
-        yield bytes(head)
-        raise _HeadEnd  # never the end of the input: the stream went on
-
-    size = 0
-    try:
-        for kind, part in sequence_parts(chunks(), marker, container == "gff3"):
-            if kind == END:
-                return bytes(head[:size])
-            size += len(part)
-    except _HeadEnd:
-        return None
-    return None  # not reached: the input never ends within the head
-
-
-class _Recorded:
-    """A Python path run whose output (``print`` to standard output and
-    error) was recorded, not written: its ``result``, and ``emit`` to write
-    the output when the Python path's verdict stands."""
-
-    def __init__(self, result, log):
-        self.result = result
-        self.log = log
-
-    def emit(self):
-        for name, text in self.log:
-            getattr(sys, name).write(text)
-
-
-class _Recorder(io.TextIOBase):
-    def __init__(self, log, name):
-        self.log = log
-        self.name = name
-
-    def writable(self):
-        return True
-
-    def write(self, text):
-        self.log.append((self.name, text))
-        return len(text)
-
-
-def _recorded(run):
-    """Call ``run`` with its output recorded (``_Recorded``). If it raises,
-    the output is written first, as the Python path writes it before its
-    error."""
-    log = []  # (stream name, text) in order
-    try:
-        with (
-            redirect_stdout(_Recorder(log, "stdout")),
-            redirect_stderr(_Recorder(log, "stderr")),
-        ):
-            result = run()
-    except BaseException:
-        _Recorded(None, log).emit()
-        raise
-    return _Recorded(result, log)
+        return feed.finish()
 
 
 def _errors(report, layers):
@@ -389,10 +224,11 @@ def _first_error(report):
     return first
 
 
-def _raise_engine(diagnostic, record=None, text=None):
+def _raise_engine(diagnostic, record=None, text=None, numbered=True):
     """Raise the engine's ``diagnostic`` as the exception class of its layer.
     ``record`` is the metadata it is about, when it could be read, and ``text``
-    the JSON that could not."""
+    the JSON that could not. ``numbered`` is false when the line numbers are not
+    those of the input."""
     from . import NonFiniteValueError, selection
 
     record = record if isinstance(record, dict) else {}
@@ -408,8 +244,10 @@ def _raise_engine(diagnostic, record=None, text=None):
         "PyYAML refuses this flow collection",
         "a YAML [...] or {...} collection is nested too deeply or not written correctly",
     )
+    if message.endswith("found invalid Unicode character escape code"):
+        message += " (write the character itself, not as \\ud800-style escapes)"
     if diagnostic.layer == "yaml" and diagnostic.header_line is not None:
-        if " line " not in message:
+        if numbered and " line " not in message:
             message += f" (line {diagnostic.header_line})"
     if diagnostic.code == "JSON.syntax" and text is not None:
         error = _json_error(message, text)
@@ -533,28 +371,19 @@ def _write_trace(record):
             stream.write(json.dumps(record) + "\n")
 
 
-#: Why a command run with the engine selected took the Python path instead.
+#: Why a report (see the module's docstring) was made in Python.
 FALLBACK_REASONS = (
     "stdin",  # standard input
     "non-regular",  # an input that is not a regular file
-    "unreadable",  # an input the toolkit could not read (OSError)
-    "changed",  # an input that changed after the toolkit checked it (ValueError)
+    "unreadable",  # an input the engine could not read (OSError)
     "size-limit",  # more than HEADER_REPORT_BUFFER_LIMIT bytes
-    "parent-limit",  # more than LINKS_PARENT_LIMIT parents
-    "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
-    "r17-only",  # a target whose only engine errors are header-family (R17)
-    "engine-limit",  # an engine limit refused what the Python path accepts
-    "inexact-message",  # a message (or parent reason) that is the engine's text
-    "python-raises",  # the Python path raises (an unreadable parent)
-    "argument-type",  # an argument the Python path refuses with its own error
+    "engine-limit",  # an engine limit refused what the Python report accepts
+    "inexact-message",  # a message that is the engine's text
+    "python-raises",  # the Python report raises
+    "argument-type",  # an argument the Python report refuses with its own error
     "divergence",  # an FHGM run touching a pinned divergence (decision 9, K3)
     "bundle-mismatch",  # the engine's FHGM contract is not the bundled one
-    "integer-limit",  # an integer over Python's conversion limit, or a changed limit
-    "python-number",  # an engine rejection only of numbers Python reads otherwise
-    "missing-feature",  # an engine build without the ABI 0.5 W6 follow-up
-    "surrogate",  # a string with a lone UTF-16 surrogate, which the engine cannot hold
-    "gzip-magic",  # a hook input, verify stream or convert header block decoded to the gzip magic
-    "not-json",  # a record that is not JSON data (a NaN or infinity, a non-string key)
+    "integer-limit",  # an integer the engine read by Python's conversion limit
 )
 
 #: The reference text for the ``not``/``contains`` "at most one annotates"
@@ -600,14 +429,11 @@ PY_INT_LIMIT_TEXT = re.compile(
 
 
 def stale_int_limit(value):
-    """Whether ``value``, an engine ``gff3_header_report`` (its ``yaml``
-    layer failed) or a ``verify-links`` parent's ``unread`` reason, is
-    exactly Python's message for an integer over its default int/str
-    conversion limit. Those engine readings model the toolkit's reader as
-    bound by that limit, which it no longer is (it reads integers exactly up
-    to ``MAX_INTEGER_DIGITS`` digits, R13), so such a result is not the
-    Python path's and that path runs instead (a traced ``integer-limit``
-    fallback)."""
+    """Whether ``value``, an engine ``gff3_header_report`` (its ``yaml`` layer
+    failed) or a ``verify-links`` parent's ``unread`` reason, is exactly Python's
+    message for an integer over its default int/str conversion limit. Those two
+    engine readings apply that limit; the toolkit reads integers exactly up to
+    ``MAX_INTEGER_DIGITS`` digits (R13), so it reads such a file itself."""
     if isinstance(value, dict):
         layer = value.get("yaml")
         if not isinstance(layer, dict) or layer.get("ok") is not False:
@@ -616,189 +442,75 @@ def stale_int_limit(value):
     return isinstance(value, str) and PY_INT_LIMIT_TEXT.fullmatch(value) is not None
 
 
-def has_feature(name):
-    """Whether the installed engine has a feature added without an ABI change:
-    the ABI 0.5 W6 follow-ups ``"fhgm_bundle"`` and ``"parent_reference"``
-    (``ParentRow.reference``), or ``"validate_whole"``, the
-    ``"validate-whole"`` operation (FAIR-bioHeaders-Tools specs/018). An
-    engine built before them reports the same ABI and version, so the pinned
-    commit is not proof. Without the first two the Python path runs (a traced
-    ``missing-feature`` fallback); without ``validate_whole`` the read hooks
-    use the engine's ``verify`` as before."""
-    fht = _check_installed()
-    if name == "validate_whole":
-        return "validate-whole" in getattr(fht, "OPERATIONS", ())
-    if name == "fhgm_bundle":
-        return callable(getattr(fht, "fhgm_bundle", None))
-    if name == "parent_reference":
-        row = getattr(fht, "ParentRow", None)
-        return "reference" in getattr(row, "__dataclass_fields__", {})
-    raise ValueError(f"unknown engine feature {name!r}")
+def check_values(data):
+    """Raise for a value in ``data`` (a record) that the toolkit does not judge or
+    cannot write: an integer over its limits (``IntegerLimitError``, R13), which the
+    engine keeps exactly, or a string with half of a UTF-16 surrogate pair."""
+    from . import header_type
 
-
-def python_int_limit(value):
-    """Whether ``value`` (engine metadata) holds what the toolkit's readers
-    report as R13's limit outcome: an integer over ``MAX_INTEGER_DIGITS``
-    digits, or long integers over ``MAX_INTEGER_DIGITS_TOTAL`` digits in
-    total (``_integers.exceeds_limits``). The engine keeps such integers
-    exactly; the Python reader raises ``IntegerLimitError``, so the Python
-    path runs instead (a traced ``integer-limit`` fallback). Shorter
-    integers, also those over Python's own int/str conversion limit, are
-    read and printed exactly by both paths (``bioheaders._integers``), so the
-    engine's reading stands."""
-    return _integers.exceeds_limits(value)
+    kind = header_type(data) if isinstance(data, dict) else "FHR"
+    _integers.check_limits(data, kind)
+    place = _surrogate(data)
+    if place is not None:
+        raise ValueError(
+            f"{kind}: {place} holds half of a Unicode surrogate pair, "
+            "which is not a character"
+        )
 
 
 def trace_fallback(command, reason):
-    """Record that ``command`` took the Python path (event ``fallback``, one
-    of FALLBACK_REASONS). Not a divergence: the result is the Python path's."""
+    """Record that ``command`` made its report in Python (event ``fallback``, one of
+    FALLBACK_REASONS)."""
     assert reason in FALLBACK_REASONS, reason
     _write_trace({"event": "fallback", "command": command, "reason": reason})
-
-
-def _unchecked(command, diagnostic=None):
-    """Record that the engine's result stood without the Python reader's
-    check because the input could not be read again (a stream over
-    REPLAY_LIMIT whose header block did not fit the kept head, or whose
-    engine errors are framing errors outside it): event ``unchecked``."""
-    _write_trace(
-        {
-            "event": "unchecked",
-            "command": command,
-            "code": diagnostic.code if diagnostic is not None else None,
-            "message": diagnostic.message if diagnostic is not None else None,
-        }
-    )
-
-
-#: The engine's YAML diagnostics for scalars the Python reader reads: a
-#: number with an exponent beyond 64 bits (``1.0e-9223372036854775808``,
-#: which Python reads as ``0.0``) and a quoted escape of a UTF-16 surrogate
-#: (``"\ud800"``, or a surrogate pair), which Python keeps as lone
-#: surrogates and which no engine string can hold. With each, the fallback
-#: reason the Python path's run gets when its verdict stands.
-_PYTHON_READS = (
-    (re.compile(r"cannot read the number '"), "python-number"),
-    (
-        re.compile(
-            r"while parsing a quoted scalar, found invalid Unicode character "
-            r"escape code$"
-        ),
-        "surrogate",
-    ),
-)
-
-
-def python_reads(errors):
-    """The fallback reason when every one of ``errors`` is the engine
-    failing to read a scalar the Python reader reads (``_PYTHON_READS``),
-    else None. The Python path's run then decides: its validation goes
-    through the engine on its own reading (``validate``), so a decision-9
-    difference still stands."""
-    reasons = set()
-    for diagnostic in errors:
-        if diagnostic.layer != "yaml" or diagnostic.code != "YAML.syntax":
-            return None
-        for pattern, reason in _PYTHON_READS:
-            if pattern.match(diagnostic.message):
-                reasons.add(reason)
-                break
-        else:
-            return None
-    if not reasons:
-        return None
-    return "surrogate" if "surrogate" in reasons else "python-number"
-
-
-def _read_failed(record, python_reader, replay, errors, command):
-    """A read hook's engine rejection (``errors``, framing or YAML): the
-    engine's error, unless it failed only to read scalars the Python reader
-    reads (``python_reads``), whose reading is then installed in ``record``."""
-    reason = python_reads(errors)
-    if reason is not None and replay is not None:
-        trace_fallback(command, reason)
-        return _install(record, python_reader(replay).__dict__)
-    if reason is not None:
-        _unchecked(command, errors[0])
-    text = b"" if replay is None else replay
-    text = text.getvalue() if isinstance(text, io.BytesIO) else text
-    _raise_engine(errors[0], text=text.decode("utf-8", "replace"))
-
-
-def _metadata(report):
-    """Engine metadata as the Python reader returns it."""
-    return report.metadata
 
 
 # --------------------------------------------------------- the read hooks
 
 
-def input_header(record, stream, prefix, gff3, python_reader):
-    """``fhr._input_header`` through the engine (framing and YAML only).
-    ``python_reader`` reads bytes into a new record and returns it."""
-    container = "fasta" if prefix == ";~" else ("gff3" if gff3 else "gfa")
-    # The engine's validate is header-only (decision of 2026-11-28); the Python
-    # reader frames the whole input and rejects a late FHR line (R10). The
-    # engine's validate-whole frames and decodes the whole input as verify
-    # does, without its digest (FAIR-bioHeaders-Tools specs/018); an engine
-    # without it reads with verify, whose checksum result is ignored. Either
-    # way only the framing and YAML errors are used here, as the Python reader
-    # does.
-    operation = "validate-whole" if has_feature("validate_whole") else "verify"
-    tee = _Tee(_head_limit())
-    try:
-        report, replay = _run(stream, operation, container, tee)
-    except _GzipMagic as plain:
-        trace_fallback("input-header", "gzip-magic")
-        return _install(record, python_reader(plain.replay).__dict__)
-    if replay is None and not _errors(report, ("framing",)) and tee.head:
-        # A stream over REPLAY_LIMIT: without framing errors (such as a late
-        # FHR line), the Python reader reads its header block as the whole.
-        block = _header_block(tee.head, container)
-        replay = None if block is None else io.BytesIO(block)
+def _read(stream, operation, container, json_text=False, numbered=True):
+    """The metadata of ``stream``, from framing and YAML or JSON only."""
+    if json_text:
+        from . import _read as read_bounded
+
+        stream = read_bounded(stream)
+    report = _run(stream, operation, container)
     errors = _errors(report, ("framing", "yaml"))
     if errors:
-        return _read_failed(record, python_reader, replay, errors, "input-header")
-    return _install_read(record, report, replay, python_reader, "input-header")
-
-
-def input_metadata(record, stream, json_input, python_reader):
-    """``fhr.input_yaml`` / ``fhr.input_json`` through the engine.
-    ``python_reader`` reads bytes into a new record and returns it."""
-    container = "metadata-json" if json_input else "metadata-yaml"
-    try:
-        report, replay = _run(stream, "validate", container)
-    except _GzipMagic as plain:
-        trace_fallback("input-metadata", "gzip-magic")
-        return _install(record, python_reader(plain.replay).__dict__)
-    errors = _errors(report, ("framing", "yaml"))
-    if errors:
-        return _read_failed(record, python_reader, replay, errors, "input-metadata")
-    return _install_read(record, report, replay, python_reader, "input-metadata")
-
-
-def _install_read(record, report, replay, python_reader, command):
-    """Install the engine's metadata, or, for an integer over Python's limit,
-    the Python reader's own reading of the bytes (which raises for a
-    decimal literal). With the bytes gone the engine's reading stands
-    (traced ``unchecked``)."""
-    metadata = _metadata(report)
-    if python_int_limit(metadata):
-        if replay is None:
-            _unchecked(command)
-        else:
-            trace_fallback(command, "integer-limit")
-            return _install(record, python_reader(replay).__dict__)
-    return _install(record, metadata)
+        # json.JSONDecodeError holds its document.
+        text = stream if json_text else None
+        if isinstance(text, (bytes, bytearray)):
+            text = text.decode("utf-8", "replace")
+        _raise_engine(errors[0], text=text, numbered=numbered)
+    metadata = report.metadata
+    if not isinstance(metadata, dict):
+        raise ValueError("FHR metadata must be an object with string keys")
+    check_values(metadata)
+    # The engine's integers are exact at any length; make them print so.
+    return _integers.settle(metadata)
 
 
 def _install(record, metadata):
-    if not isinstance(metadata, dict):
-        raise ValueError("FHR metadata must be an object with string keys")
-    # The engine's integers are exact at any length; make them print so.
-    _integers.settle(metadata)
     record.__dict__.clear()
     record.__dict__.update(metadata)
+
+
+def input_header(record, stream, prefix, gff3):
+    """``fhr._input_header``: the header's framing and YAML, and the framing of the
+    whole input, where a late FHR line is an error (R10)."""
+    container = "fasta" if prefix == ";~" else ("gff3" if gff3 else "gfa")
+    _install(record, _read(stream, "validate-whole", container))
+
+
+def input_metadata(record, stream, json_input):
+    """``fhr.input_yaml`` and ``fhr.input_json``."""
+    container = "metadata-json" if json_input else "metadata-yaml"
+    _install(record, _read(stream, "validate", container, json_text=json_input))
+
+
+def load_yaml(text, numbered=True):
+    """The mapping in YAML ``text`` (FORMAT.md R8, R12 and R13)."""
+    return _read(text, "validate", "metadata-yaml", numbered=numbered)
 
 
 #: A UTF-16 surrogate code point: Python strings may hold one alone (a
@@ -806,182 +518,65 @@ def _install(record, metadata):
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
-def _has_surrogate(value):
-    """Whether ``value`` (a record) holds a string or key with a surrogate."""
-    stack = [value]
+def _surrogate(value):
+    """The dotted path of a string or key in ``value`` (a record) that holds a
+    surrogate, or None."""
+    stack = [("", value)]
+    seen = set()
     while stack:
-        item = stack.pop()
+        path, item = stack.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
         if isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
+            for key, child in item.items():
+                here = f"{path}.{key}" if path else str(key)
+                if isinstance(key, str) and _SURROGATE.search(key):
+                    return ascii(here)[1:-1]
+                stack.append((here, child))
         elif isinstance(item, (list, tuple)):
-            stack.extend(item)
+            stack.extend((f"{path}[{i}]", child) for i, child in enumerate(item))
         elif isinstance(item, str) and _SURROGATE.search(item):
-            return True
-    return False
+            return path
+    return None
 
 
-def validate(record, python_validate):
+def validate(record):
     """``fhr.fhr_validate`` through the engine (selection, schema, R4, C1).
 
     Success needs the engine's ``valid`` outcome: every required layer passed.
     Any other outcome (an error in any layer, including a framing-layer limit
     such as ``metadata_bytes`` on the serialised record, or a required layer
     that did not run) raises the engine's first error."""
+    from . import check_finite
+
     data = record.__dict__
-    if _has_surrogate(data):
-        # Read from a "\ud800" escape: no engine string can hold it.
-        trace_fallback("validate", "surrogate")
-        return python_validate()
-    if python_int_limit(data):
-        # Over the toolkit's R13 integer limit: the Python path's limit outcome.
-        trace_fallback("validate", "integer-limit")
-        return python_validate()
-    try:
-        # Integers of any length are written exactly; the engine reads them so.
-        text = _integers.dumps(data, allow_nan=False)
-    except IntegerLimitError:
-        raise  # a limit outcome, never a not-json fallback
-    except (TypeError, ValueError):
-        # Not JSON data (a NaN or infinity, a non-string key): the Python
-        # checks report it.
-        trace_fallback("validate", "not-json")
-        return python_validate()
+    check_finite(data)
+    check_values(data)
+    # Integers of any length are written exactly; the engine reads them so.
+    text = _integers.dumps(data, allow_nan=False)
     report = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")
     if report.valid:
-        return None
+        return
     error = _first_error(report)
     if error is None:  # not reachable: a non-valid outcome carries an error
         raise ValueError(f"metadata validation outcome: {report.outcome}")
     _raise_engine(error, data)
 
 
-def python_reading_passes(report):
-    """Whether the engine passes, as Python reads it, the record it rejected:
-    every error of ``report`` is in a layer ``validate`` judges, and the
-    engine's ``validate`` of the report's metadata (whose decimals are
-    already Python's floats) as JSON is valid. The rejection
-    then came only from header numbers Python reads as other values
-    (``0.99999999999999999999`` is ``1.0``, an integer; ``1.0e-400`` is
-    ``0.0``), not from a deliberate decision-9 difference, so the Python
-    path's acceptance stands (a traced ``python-number`` fallback)."""
-    record = report.metadata
-    if not isinstance(record, dict) or python_int_limit(record):
-        return False
-    try:
-        text = _integers.dumps(record, allow_nan=False)
-    except IntegerLimitError:
-        raise  # a limit outcome, never the engine's verdict
-    except (TypeError, ValueError):
-        return False
-    again = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")
-    if not again.valid:
-        return False
-    judged = {name for name, layer in again.layers.items() if layer.status == "pass"}
-    errors = [d for d in report.diagnostics if d.severity == "error"]
-    return bool(errors) and all(d.layer in judged for d in errors)
-
-
-def _python_verdict(report):
-    """The fallback reason when the Python path's acceptance of a record the
-    engine rejected (``report``) stands, else None: ``python_reads`` when
-    the engine only failed to read scalars Python reads, else
-    ``python-number`` when ``python_reading_passes``."""
-    reason = python_reads([d for d in report.diagnostics if d.severity == "error"])
-    if reason is not None:
-        return reason
-    return "python-number" if python_reading_passes(report) else None
-
-
-def _verify_failed(report, python_verify, announce):
-    """Raise the engine's first error for a report that is not ``valid``, after
-    ``announce`` has seen the record. Returns ``(reason, run)`` instead when the
-    Python path must decide: the record holds an integer over the toolkit's
-    limit, or the engine only failed to read scalars Python reads
-    (``_python_verdict``). ``run`` is then the Python path's ``_Recorded`` run,
-    whose output the caller emits."""
-    metadata = report.metadata
-    if isinstance(metadata, dict) and python_int_limit(metadata):
-        reason = "integer-limit"
-    else:
-        reason = _python_verdict(report)
-    if reason is None:
-        _verify_engine_error(report, announce)
-    if python_verify is None:
-        _unchecked("verify", report.first_error())
-        _verify_engine_error(report, announce)
-    return reason, _recorded(python_verify)
-
-
-def _python_verify_run(report, replay, tee, container, python_verify):
-    """How to run the Python path's ``verify`` again on a stream the engine
-    read: on the kept bytes (``replay``), else, for a stream over
-    REPLAY_LIMIT, on its header block from the kept head, with the engine's
-    digest of the whole for the checksum check. None when neither can
-    stand for the whole input: the head did not hold the block, the engine
-    has no digest, or a framing error (such as a late FHR line) lies
-    outside the block. Reading the block raises the Python reader's own
-    framing error in it."""
-    if replay is not None:
-        return lambda: python_verify(replay)
-    checksum = report.checksum
-    computed = None if checksum is None else checksum.computed
-    if computed is None or _errors(report, ("framing",)) or not tee.head:
-        return None
-    block = _header_block(tee.head, container)
-    if block is None:
-        return None
-    return lambda: python_verify(io.BytesIO(block), computed)
-
-
-def verify(path, kind, open_input, python_verify, announce):
+def verify(path, kind, open_input, announce):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
-    ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order.
-
-    ``python_verify(replay=None, computed=None)`` is the Python path's
-    ``verify`` with its output: it reads ``replay`` (a stream) or else
-    ``path``, compares the checksum with ``computed`` when given (the
-    engine's digest, for a stream's header block), and returns the record.
-    It runs only for a record with an integer over Python's limit
-    (``integer-limit``) or with scalars the engine cannot read that Python
-    reads (``python-number``, ``surrogate``; see ``_python_verdict``); its
-    output is then written and None returned. Any other rejection raises the
-    engine's error, after ``announce(metadata)``."""
-    container = {"fasta": "fasta", "gfa": "gfa", "gff3": "gff3"}[kind]
+    ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order. A
+    rejection raises the engine's error, after ``announce(metadata)``."""
     if path != "-" and os.path.isfile(path):
         # The engine reads (and decompresses) the file itself: no Python loop.
-        report = _native_engine().verify(path, container=container)
-        over = report.valid and python_int_limit(report.metadata)
-        python = python_verify
+        report = _native_engine().verify(path, container=kind)
     else:
-        tee = _Tee(_head_limit())
         with open_input(path) as stream:
-            try:
-                report, replay = _run(stream, "verify", container, tee)
-            except _GzipMagic as plain:
-                # open_input has decompressed the input already: a gzip
-                # member inside it is data to the Python reader.
-                replay = plain.replay
-                trace_fallback("verify", "gzip-magic")
-                _recorded(lambda: python_verify(replay)).emit()
-                return None
-        over = report.valid and python_int_limit(report.metadata)
-        python = None
-        if not report.valid or over:
-            python = _python_verify_run(report, replay, tee, container, python_verify)
-    if over:
-        if python is None:
-            _unchecked("verify")
-        else:
-            trace_fallback("verify", "integer-limit")
-            _recorded(python).emit()  # raises the Python reader's error
-            return None
-    if not report.valid:
-        reason, run = _verify_failed(report, python, announce)
-        trace_fallback("verify", reason)
-        run.emit()
-        return None
+            report = _run(stream, "verify", kind)
+    _check_report(report, announce)
     warnings = [
         d.message
         for d in report.warnings()
@@ -990,10 +585,14 @@ def verify(path, kind, open_input, python_verify, announce):
     return report.metadata, warnings
 
 
-def _verify_engine_error(report, announce):
-    """Raise the engine's first error of a report that is not ``valid``."""
-    error = _first_error(report)
+def _check_report(report, announce):
+    """Raise the first error of a verification ``report``, if it has one."""
     metadata = report.metadata
+    if isinstance(metadata, dict) and not _errors(report, ("framing", "yaml")):
+        check_values(metadata)
+    if report.valid:
+        return
+    error = _first_error(report)
     if isinstance(metadata, dict) and error.layer not in ("framing", "yaml"):
         announce(metadata)
     if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
@@ -1002,71 +601,49 @@ def _verify_engine_error(report, announce):
 
 
 def strip(path, kind, output):
-    """``strip`` of a file (a path, or a binary stream) through the engine (framing only), writing
-    the plain payload to ``output`` (a binary file object, or a path such as
-    the null device). Payload bytes already written before a late rejection
-    stay in ``output``, so the caller's writer must discard it
-    (``write_output`` does)."""
+    """``strip`` of a file (a path, or a binary stream) through the engine (framing
+    only), writing the plain payload to ``output`` (a binary file object, or a path
+    such as the null device). Payload bytes already written before a late rejection
+    stay in ``output``, so the caller's writer must discard it (``write_output``
+    does)."""
     result = _native_engine().strip(path, container=kind, output=output)
     if not result.stripped:
         _raise_engine(result.diagnostic)
     return result
 
 
-class Fallback:
-    """``verify_parent_links``'s answer when the Python path must decide:
-    its ``reason`` (one of FALLBACK_REASONS) and, when the Python target
-    checks already ran and their verdict stands, ``run`` (``_Recorded``:
-    their ``(data, scan)`` and output), for the caller to go on from."""
+def verify_parent_links(target, kind, parents, require_all, announce):
+    """``verify-links`` through the engine: its target report and the parents' rows.
 
-    def __init__(self, reason, run=None):
-        self.reason = reason
-        self.run = run
-
-
-def verify_parent_links(target, kind, parents, require_all, python_target, announce):
-    """``verify-links`` verdicts through the engine.
-
-    ``target`` is the target file's path and ``parents`` holds ``(label,
-    path, container)`` tuples, each path a regular file the engine reads in
-    chunks (ABI 0.6), never whole. A file the engine cannot open or read is
-    ``Fallback("unreadable")`` (the Python path then fails with its own
-    text). One the engine refuses (``ValueError``: no longer a regular
-    file, or replaced by another file during the call) changed after the
-    caller checked it and is ``Fallback("changed")``. Nothing has been
-    printed then. Returns the engine's ``ParentLinkReport`` when the target
-    is valid. When it is not, raises the engine's first target error, after
-    ``announce(metadata)``. Returns a
-    ``Fallback`` instead, for the caller to keep the Python path:
-    ``r17-only`` when the target's only errors are header-family errors
-    (R17, ``family`` layer), which ``verify-links`` has never applied
-    (``verify`` does), ``integer-limit`` for a target holding an integer
-    over Python's limit, and, with the Python target checks' run,
-    ``python-number`` or ``surrogate`` for a target the Python reader
-    accepts whose rejection came only from scalars Python reads otherwise
-    (``_python_verdict``)."""
-    try:
+    ``target`` is the target file's path and ``parents`` holds ``(path, container)``
+    pairs, each path a regular file, which the engine reads in chunks. Raises the
+    target's first error, after ``announce(metadata)``. A header type that does not
+    belong in the target's format (R17) is not an error here; ``verify`` reports
+    it."""
+    rows = []
+    # In groups, for the engine's limit on the number of parents. The labels are
+    # not shown.
+    for start in range(0, max(len(parents), 1), LINKS_PARENT_LIMIT):
+        group = [
+            (str(index), path, container)
+            for index, (path, container) in enumerate(
+                parents[start : start + LINKS_PARENT_LIMIT]
+            )
+        ]
         report = _native_engine().verify_parent_links(
-            target, parents, require_all=require_all, target_container=kind
+            target, group, require_all=require_all, target_container=kind
         )
-    except OSError:
-        return Fallback("unreadable")
-    except ValueError:
-        # The caller passed only regular files, so the engine's ValueError
-        # means one changed since: it is now a directory, FIFO or device, or
-        # it was replaced (another file at the path) during the call.
-        return Fallback("changed")
-    if not report.target.valid:
         errors = [d for d in report.target.diagnostics if d.severity == "error"]
-        if errors and all(
-            d.layer == "family" and d.code != "R11.raw-record-marker" for d in errors
-        ):
-            return Fallback("r17-only")
-        reason, run = _verify_failed(report.target, python_target, announce)
-        return Fallback(reason, run)
-    if python_int_limit(report.target.metadata):
-        return Fallback("integer-limit")
-    return report
+        family = [
+            d
+            for d in errors
+            if d.layer == "family" and d.code != "R11.raw-record-marker"
+        ]
+        if not family or len(family) < len(errors):
+            _check_report(report.target, announce)
+        check_values(report.target.metadata)
+        rows.extend(report.parents)
+    return report.target, rows
 
 
 #: ``FHGMReport`` attributes the engine's FHGM report carries, as the same values.
@@ -1152,8 +729,7 @@ def fhgm_check_models(data, predecessors, report, entry):
     divergence: decision 9's ECMA-262 ``\s`` or ``.``, K3's Unicode data,
     a ``repr`` judged on another Unicode version than this interpreter's, or
     a header number whose exact value is not the one Python reads
-    (``python-number``). An engine without ``fhgm_bundle`` falls back as
-    ``missing-feature``. The engine marks an integer over Python's default
+    (``python-number``). The engine marks an integer over Python's default
     4,300-digit limit as ``python-number``, a divergence, so such a run takes
     the Python path, whose reader keeps it exactly (R13)."""
     command = "fhgm-check-models"
@@ -1164,9 +740,6 @@ def fhgm_check_models(data, predecessors, report, entry):
         or not all(isinstance(prior, blobs) for prior in predecessors)
     ):
         trace_fallback(command, "argument-type")
-        return None
-    if not has_feature("fhgm_bundle"):
-        trace_fallback(command, "missing-feature")
         return None
     native = _native_engine()
     contract = "native" if entry.get("status") == "released" else "draft"
@@ -1211,8 +784,8 @@ class _Announced:
     """A binary output that calls ``announce`` once, before its first write.
 
     The engine writes nothing until it has computed and validated the
-    stamped header, which is where the Python path prints its
-    required-value warnings, so they come at the same point."""
+    stamped header, which is where ``combine`` prints its
+    required-value warnings."""
 
     def __init__(self, stream, announce):
         self.stream = stream
@@ -1225,67 +798,35 @@ class _Announced:
         return self.stream.write(data)
 
 
-def _limit(diagnostic):
-    return diagnostic.code.startswith("LIMIT.")
-
-
-def combine(
-    metadata, metadata_format, sequence, kind, output, announce, python, record
-):
+def combine(metadata, metadata_format, sequence, kind, output, announce, record):
     """``combine`` of a regular-file sequence through the engine (ABI 0.3): the
-    engine reads ``metadata`` (a path in ``metadata_format``), strips and
-    hashes ``sequence`` once, validates the stamped record and then writes
-    the combined file into ``output`` (a binary file object), calling
-    ``announce`` just before the first byte.
-
-    Returns None when the engine wrote the file. For an engine limit, or a
-    scalar the engine cannot read that Python reads (``python_reads``), it
-    returns ``python()``, the Python path's ``(lead, header)``, for the caller
-    to write the Python way (a traced ``engine-limit``, ``python-number`` or
-    ``surrogate`` fallback). Any other rejection raises the engine's error.
-
-    ``metadata`` may also be the record as JSON bytes, which cannot hold a lone
-    surrogate of ``record``: that too is the Python path's (``surrogate``)."""
-    if isinstance(metadata, bytes) and _has_surrogate(record):
-        trace_fallback("combine", "surrogate")
-        return python()
-    stream = _Announced(output, announce)
+    engine reads ``metadata`` (a path in ``metadata_format``, or the record as JSON
+    bytes), strips and hashes ``sequence`` once, validates the stamped record and
+    then writes the combined file into ``output`` (a binary file object), calling
+    ``announce`` just before the first byte. A rejection raises its error."""
     result = _native_engine().combine(
         metadata,
         sequence,
         metadata_container=FORMS[metadata_format],
         container=kind,
-        output=stream,
+        output=_Announced(output, announce),
     )
-    if result.written:
-        return None
-    diagnostic = result.diagnostic
-    reason = "engine-limit" if _limit(diagnostic) else python_reads([diagnostic])
-    if reason is not None:
-        trace_fallback("combine", reason)
-        return python()
-    _raise_engine(diagnostic, record)
+    if not result.written:
+        _raise_engine(result.diagnostic, record)
 
 
-def convert(record, output_format, python):
+def convert(record, output_format):
     """``convert``'s output text through the engine (ABI 0.3): it writes the
-    ``record`` (an ``fhr``), already read and validated, in ``output_format``.
-    The record goes as JSON, so its source (a file, a pipe, JSON-LD) does not
-    matter. ``python`` (the Python writer) gives the text for an engine limit or
-    a lone surrogate, which no engine string holds (traced fallbacks)."""
-    if _has_surrogate(record.__dict__):
-        trace_fallback("convert", "surrogate")
-        return python()
+    ``record`` (an ``fhr``), already read and validated, in ``output_format``. The
+    record goes as JSON, so its source (a file, a pipe, JSON-LD) does not matter."""
     source = _integers.dumps(record.__dict__).encode("utf-8")
     result = _native_engine().convert(
         source, from_container="metadata-json", to=FORMS[output_format]
     )
-    if result.written:
-        return result.output.decode("utf-8")
-    if _limit(result.diagnostic):
-        trace_fallback("convert", "engine-limit")
-        return python()
-    _raise_engine(result.diagnostic, record.__dict__)
+    if not result.written:
+        # A line would be one of the output, which is not written.
+        _raise_engine(result.diagnostic, record.__dict__, numbered=False)
+    return result.output.decode("utf-8")
 
 
 def vital_stats(source):
@@ -1387,4 +928,4 @@ def header_report(path, genome, python):
     return python()
 
 
-_initial()
+start()

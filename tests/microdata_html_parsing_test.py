@@ -242,7 +242,7 @@ def test_written_values_read_back_unchanged(write, read, load, field, value):
 def test_writer_refuses_values_html_cannot_carry(write, read, load, field, value):
     data = load()
     data[field] = value
-    with pytest.raises(_microdata.MicrodataError, match=rf"\$\.{field}"):
+    with pytest.raises(ValueError, match=rf"\$\.{field}|{field} holds half"):
         write(data)
 
 

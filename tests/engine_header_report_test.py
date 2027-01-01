@@ -1,11 +1,11 @@
-"""``gff3.header_report`` with both backends (Tools#214 W3, ABI 0.4).
+"""``gff3.header_report`` and its Python version.
 
-Every case runs with the Python backend and with ``BIOHEADERS_ENGINE=rust``
-semantics (``bioheaders.set_engine("rust")``); the returned dict, or the
-raised exception's type and text, must be the same. The trace shows where
-the engine answered and where a ``fallback`` ran the Python path, with its
-reason. The cases are the toolkit's GFF3 files, gff3-validator's HDR cases
-as its tests build them, and generated inputs for each fallback.
+The engine makes the report, and ``gff3._header_report_python`` makes it where
+the engine's would differ. Every case compares the two: the returned dict, or
+the raised exception's type and text, must be the same. The trace shows where
+the Python version ran, with its reason. The cases are the toolkit's GFF3
+files, gff3-validator's HDR cases as its tests build them, and generated inputs
+for each reason.
 """
 
 import base64
@@ -17,11 +17,10 @@ import threading
 from pathlib import Path
 
 import pytest
-from engine_backend_test import FHR, fasta, require_engine
+from engine_backend_test import FHR, fasta
 
-import bioheaders
 from bioheaders import _engine
-from bioheaders.gff3 import header_report
+from bioheaders.gff3 import _header_report_python, header_report
 
 ROOT = Path(__file__).resolve().parents[1]
 GENOME = ROOT / "examples/fhgff3/genome.fhr.fasta"
@@ -37,15 +36,11 @@ def gff3_files():
     )
 
 
-def outcome(mode, path, genome):
-    previous = bioheaders.engine()
-    bioheaders.set_engine(mode)
+def outcome(report, path, genome):
     try:
-        return ("report", header_report(path, genome))
+        return ("report", report(path, genome))
     except Exception as error:  # noqa: BLE001 - the exception is the datum
         return ("raises", type(error).__name__, str(error))
-    finally:
-        bioheaders.set_engine(previous)
 
 
 def events(trace):
@@ -58,16 +53,15 @@ def events(trace):
 
 @pytest.fixture
 def trace(tmp_path, monkeypatch):
-    require_engine()
     path = tmp_path / "trace.jsonl"
     monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(path))
     return path
 
 
 def both(path, genome=None, trace=None):
-    expected = outcome("python", path, genome)
+    expected = outcome(_header_report_python, path, genome)
     events(trace)
-    got = outcome("rust", path, genome)
+    got = outcome(header_report, path, genome)
     # A YAML error's text is the engine's own; the results are the same.
     for kind, *rest in (expected, got):
         report = rest[0]
@@ -171,7 +165,7 @@ def test_malformed_derived_from_reports_and_falls_back(trace, tmp_path):
     path.write_bytes(stamp(HEADER + "#~derivedFrom: 1\n"))
     recorded = both(path, None, trace)
     assert [e["reason"] for e in recorded] == ["python-raises"]
-    kind, report = outcome("rust", path, None)
+    kind, report = outcome(header_report, path, None)
     assert kind == "report"
     assert report["schema"]["ok"] is False
     assert "$.derivedFrom" in report["schema"]["message"]
@@ -203,7 +197,7 @@ def test_vacuous_derived_from_engine_report_falls_back(trace, tmp_path, header, 
     path.write_bytes(stamp(HEADER + header))
     recorded = both(path, None, trace)
     assert [e["reason"] for e in recorded] == ["inexact-message"]
-    kind, report = outcome("rust", path, None)
+    kind, report = outcome(header_report, path, None)
     assert kind == "report"
     assert report["schema"]["ok"] is False
     assert "$.derivedFrom" in report["schema"]["message"]
@@ -236,8 +230,8 @@ def test_pathlike_genome_with_a_seqcol_id(trace, tmp_path):
     genome = tmp_path / "genome.fa"
     genome.write_bytes(fasta(FHR + f";~seqcol_id: {seqcol}\n"))
     both(target, genome, trace)
-    for mode in ("python", "rust"):
-        kind, report = outcome(mode, target, genome)
+    for report_of in (_header_report_python, header_report):
+        kind, report = outcome(report_of, target, genome)
         assert kind == "report"
         assert (report["genome_match"], report["genome_detail"]) == (
             "matched",
@@ -252,8 +246,8 @@ def test_genome_fifo_is_read_once_by_python(trace, tmp_path):
     target = tmp_path / "valid.gff3"
     target.write_bytes((ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes())
     results = {}
-    for mode in ("python", "rust"):
-        fifo = tmp_path / f"{mode}.fasta"
+    for report_of in (_header_report_python, header_report):
+        fifo = tmp_path / f"{report_of.__name__}.fasta"
         os.mkfifo(fifo)
 
         def write(path=fifo):
@@ -264,16 +258,16 @@ def test_genome_fifo_is_read_once_by_python(trace, tmp_path):
         writer.start()
         done = {}
         worker = threading.Thread(
-            target=lambda: done.update(result=outcome(mode, target, fifo)),
+            target=lambda: done.update(result=outcome(report_of, target, fifo)),
             daemon=True,
         )
         worker.start()
         worker.join(30)
-        assert not worker.is_alive(), f"{mode}: header_report hung on a FIFO genome"
-        results[mode] = done["result"]
-        results[mode] = (results[mode][0], results[mode][1])
-    assert results["rust"] == results["python"]
-    assert results["python"][0] == "raises"
+        assert not worker.is_alive(), f"{report_of.__name__} hung on a FIFO genome"
+        results[report_of] = done["result"]
+        results[report_of] = (results[report_of][0], results[report_of][1])
+    assert results[header_report] == results[_header_report_python]
+    assert results[_header_report_python][0] == "raises"
     assert [e["reason"] for e in events(trace) if e["event"] == "fallback"] == [
         "non-regular"
     ]
@@ -286,7 +280,8 @@ def test_stdin_genome_and_argument_types(trace, tmp_path):
     # file type"), not standard input: neither path opens it.
     assert both(target, "-", trace) == []
     assert (
-        outcome("rust", target, "-")[1]["genome_detail"] == "-: unsupported file type"
+        outcome(header_report, target, "-")[1]["genome_detail"]
+        == "-: unsupported file type"
     )
     # Arguments the Python path refuses keep Python's own error.
     for path, genome in (
@@ -296,7 +291,7 @@ def test_stdin_genome_and_argument_types(trace, tmp_path):
     ):
         recorded = both(path, genome, trace)
         assert [e["reason"] for e in recorded] == ["argument-type"]
-        assert outcome("python", path, genome)[0] == "raises"
+        assert outcome(_header_report_python, path, genome)[0] == "raises"
 
 
 def test_oversized_genome_falls_back(trace, tmp_path, monkeypatch):

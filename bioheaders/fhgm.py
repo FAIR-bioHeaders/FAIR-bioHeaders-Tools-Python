@@ -389,16 +389,13 @@ def parse_snapshot(data: Union[bytes, bytearray]) -> dict:
         if kind is HEADER
     ]
     try:
-        header = load_yaml("\n".join(lines))
+        return load_yaml("\n".join(lines))
     except IntegerLimitError:
         raise  # R13's limit outcome: neither valid nor invalid, so no B1
     except Exception as error:  # any reader refusal is an unreadable carrier
         raise ModelCheckError(
             f"the FHGFF3 header cannot be read: {error}", "B1"
         ) from error
-    if not isinstance(header, dict):
-        raise ModelCheckError("the FHGFF3 header metadata must be an object", "B1")
-    return header
 
 
 def records_of(header: dict) -> List[dict]:
@@ -911,9 +908,8 @@ def check_models(
     closed); a model-rule rejection is a ``reject`` verdict inside the report, so a
     caller still prints every layer.
 
-    With the Rust engine (the default) the
-    layers come from the engine where its report is the reference's in full;
-    otherwise this Python path runs, with a traced ``fallback`` (see
+    The layers come from the engine where its report is the reference's in full;
+    otherwise this Python version runs, with a traced ``fallback`` (see
     :func:`bioheaders._engine.fhgm_check_models`)."""
     report = FHGMReport()
     entry = active_entry()
@@ -931,10 +927,9 @@ def check_models(
     report.disclosure = draft_warning()
     _, transport_bytes, _ = pinned("transport")
     _, record_bytes, _ = pinned("record")
-    if _engine.active():
-        routed = _engine.fhgm_check_models(data, predecessors, report, entry)
-        if routed is not None:
-            return routed
+    routed = _engine.fhgm_check_models(data, predecessors, report, entry)
+    if routed is not None:
+        return routed
     transport = draft_validator(json.loads(transport_bytes.decode("utf-8")))
     contract = draft_validator(json.loads(record_bytes.decode("utf-8")))
     raw = bytes(data)

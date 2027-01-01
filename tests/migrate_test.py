@@ -41,8 +41,8 @@ PAYLOAD = b">Contig1\nACGT\n" * 3
 def run(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
 
-    def call(*argv, mode="rust"):
-        return run_cli(monkeypatch, capsys, mode, "migrate", *argv)
+    def call(*argv):
+        return run_cli(monkeypatch, capsys, "migrate", *argv)
 
     return call
 
@@ -91,16 +91,8 @@ def test_migrates_to_a_new_file_that_verifies(run, old, tmp_path):
 
 def test_the_migrated_file_passes_verify(run, old, monkeypatch, capsys):
     assert run("old.fa", "-o", "new.fa")[0] == 0
-    for mode in bioheaders._engine.BACKENDS:
-        status, out, err = run_cli(monkeypatch, capsys, mode, "verify", "new.fa")
-        assert (status, err) == (0, ""), out
-
-
-def test_the_python_backend_migrates_with_the_engine_too(run, old, tmp_path):
-    first = run("old.fa", "-o", "new.fa", mode="python")
-    data = (tmp_path / "new.fa").read_bytes()
-    assert first == run("old.fa", "-o", "new.fa")
-    assert (tmp_path / "new.fa").read_bytes() == data
+    status, out, err = run_cli(monkeypatch, capsys, "verify", "new.fa")
+    assert (status, err) == (0, ""), out
 
 
 def test_stdout_gets_the_file_and_stderr_the_report(run, old, tmp_path):
@@ -388,9 +380,7 @@ def test_a_ledger_relinks_a_derived_file(run, old, tmp_path, monkeypatch, capsys
     assert "FHP: migrated FHP 1.2 -> 2.0" in err
     assert "parent-checksum  /derivedFrom/0/checksum" in err
     for child, expected in (("linked.fa", 0), ("unlinked.fa", 3)):
-        status = run_cli(monkeypatch, capsys, "rust", "verify-links", child, "new.fa")[
-            0
-        ]
+        status = run_cli(monkeypatch, capsys, "verify-links", child, "new.fa")[0]
         assert status == expected
 
 

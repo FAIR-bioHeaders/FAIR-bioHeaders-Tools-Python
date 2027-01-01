@@ -105,23 +105,33 @@ it as current authority.
 
 The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` stays in FAIR-bioHeaders-Tools, the source of truth for tooling integration (maintainer decision 29, FAIR-bioHeaders-Tools#206), with tools-iuc as the published copy. Its `@TOOL_VERSION@` is therefore no longer a release holder here (`scripts/check_release_versions.py` checks eight holders, including the `Toolkit version:` line of `docs/CAPABILITY-MATRIX.md`, and refuses current or previous release versions hardcoded in `tests/` or `scripts/`). After every `fair-bioheaders` release, open a FAIR-bioHeaders-Tools PR that bumps `@TOOL_VERSION@` (and resets `@VERSION_SUFFIX@` to 0), coordinated with Adam, then the tools-iuc PR; keep the wrappers' options in step with the CLI.
 
-## The Rust engine backend (Project 14)
+## The Rust engine (Project 14)
 
 `bioheaders/_engine.py` is the adapter to the `fair-bioheaders-tools` engine (the Rust
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
-The engine is a required dependency and the default backend; `import bioheaders` raises
-`EngineRequiredError` when it is missing or has another ABI (no silent fallback).
-`BIOHEADERS_ENGINE=python` or `bioheaders.set_engine("python")` selects the pure-Python reader,
-which will be removed. **An engine rejection is final**: `_engine._raise_engine`
-raises the engine's error, and the Python reader does not run for it (`tests/engine_rejection_test.py`).
-`_engine._hint` rewords only messages that would show a schema pattern. `strip`, `verify-links`,
-`combine`, `convert` and `metadata --stats-from` run through the engine for every input: standard
-input and non-regular files are copied to a temporary file first (`cli._rereadable`), `convert` hands
-over the record as JSON, and the toolkit keeps its own all-or-nothing and BGZF writers. The remaining
-cases the Python path decides (`FALLBACK_REASONS`: a legacy `/fhr.json` parent, non-regular parents,
-long integers, scalars the engine reads otherwise, engine limits) are `fallback` events in
-`BIOHEADERS_ENGINE_TRACE`, which `scripts/check_engine_trace.py` counts in `pytest.yaml`. Since ABI 0.4 `gff3.header_report` (gff3-validator's `headers` extra) runs through
-it too (`Engine.gff3_header_report`; specs/008-engine-header-report): the engine's report is
+The engine is a required dependency and the only reader; `import bioheaders` raises
+`EngineRequiredError` when it is missing or has another ABI. The Python reader was removed after
+0.14.1, and `BIOHEADERS_ENGINE=python` only warns. `_engine._raise_engine` raises the engine's
+error, and `_engine._hint` rewords only messages that would show a schema pattern. Standard input
+and non-regular files are copied to a temporary file first where the engine reads by path or more
+than once (`cli._rereadable`), `convert` hands over the record as JSON, and the toolkit keeps its
+own all-or-nothing and BGZF writers. What the toolkit adds to the engine's reading:
+- integers of any length stay exact (R13; `bioheaders._integers`: `ExactInt`, `dumps`, never
+  `sys.set_int_max_str_digits`). Over `MAX_INTEGER_DIGITS` (100,000) digits, or
+  `MAX_INTEGER_DIGITS_TOTAL` (1,000,000) digits of long literals in one document, it raises
+  `IntegerLimitError` (CLI exit status 4);
+- a string with half of a surrogate pair is refused (`_engine.check_values`);
+- data that still starts with the gzip magic is refused (`_engine._run`): the toolkit decompresses
+  once, in `open_input`, and the engine would do it again;
+- `verify-links` compares `derivedFrom` and `genomeReference` itself (`cli._links_report`), on the
+  engine's reading of each parent (`ParentRow.reference`), and does not apply R17 to the target. A parent that is
+  a pipe is read in Python (`cli._parent`), without a copy.
+
+Two reports also have a Python version, which runs where the engine's would differ. Each such run
+is a `fallback` event, with a reason from `FALLBACK_REASONS`, in the file that
+`BIOHEADERS_ENGINE_TRACE` names.
+**`gff3.header_report`** (gff3-validator's `headers` extra) runs through
+the engine (`Engine.gff3_header_report`; specs/008-engine-header-report): the engine's report is
 returned only when it is the reference's in full. These fall back, traced:
 - arguments the Python path refuses (`argument-type`: a bytes path, a tuple genome);
 - a GFF3 read from stdin, or a GFF3 or genome (a genome only when it would be read) that is
@@ -133,83 +143,32 @@ returned only when it is the reference's in full. These fall back, traced:
   otherwise (`inexact-message`, `_engine._vacuous_annotates_report`);
 - inputs the Python path raises on (`python-raises`, including the engine's `reference_raises`
   marker);
+- an integer over Python's default 4300-digit limit, by which the engine reads here
+  (`integer-limit`, `_engine.stale_int_limit`);
 - engine limits.
 
-Since ABI 0.5, two more paths run through the engine.
-- **`verify-links`'s parent rows and `genomeReference` comparison** (spec 007
-  D-08): the engine reads each parent once and gives the Python reader's view
-  of it (`ParentRow.reference`: checksum, header type and metadata, or the
-  reader's reason); `cli._links_report` compares those values as on the
-  Python path. The fallbacks are:
-  - a parent the Python reader raises on (`python-raises`);
-  - engine limits;
-  - a reason that is the engine's text, or a parent the engine cannot read
-    that the Python reader may (`inexact-message`);
-  - a target or parent holding an integer over the toolkit's R13 limit
-    (`MAX_INTEGER_DIGITS`), or a parent the engine read by Python's default
-    4300-digit limit, which the toolkit's reader does not apply
-    (`integer-limit`, `_engine.stale_int_limit`);
-  - a target the engine rejects only for scalars the Python reader reads
-    otherwise (`python-number`, `surrogate`): the Python target checks have
-    then decided, and the run goes on from their result, read and warned
-    about once;
-  - an engine without `ParentRow.reference` (`missing-feature`).
-- **`fhgm.check_models`** (`Engine.fhgm_check_models`; specs/009-engine-w6-routing)
-  runs after the Python path's own gate, contract selection, draft warning
-  and digest checks. It stays behind `BIOHEADERS_EXPERIMENTAL_FHGM`. The
-  engine's report is used only when it is the reference's in full. The
-  fallbacks are:
-  - a carrier or predecessors the Python path reads its own way
-    (`argument-type`: not `bytes`/`bytearray`, or predecessors that are not a
-    list or tuple);
-  - an engine FHGM bundle other than this package's: registry entry, base registry or any
-    artifact or base file's SHA-256 (`bundle-mismatch`, against `fair_bioheaders_tools.fhgm_bundle`);
-  - `python-raises`;
-  - engine limits;
-  - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
-    whitespace, K3's Unicode version, or a header number Python reads otherwise,
-    `python-number`);
-  - an integer over Python's default 4300-digit limit: the engine marks it
-    `python-number`, a `divergence`, and the Python path, exact at any length,
-    decides. `gff3.header_report` falls back (`integer-limit`) when the
-    engine's failed `yaml` layer is exactly Python's 4300-digit message, as for `verify-links`
-    parents;
-  - an engine without `fhgm_bundle` (`missing-feature`).
-
-  Every input is held in memory, as on the Python path.
-
-  Both paths keep integers of any length exactly (R13): the Python reader
-  and writers go through `bioheaders._integers` (`ExactInt`, `dumps`), not
-  `sys.set_int_max_str_digits`, so the process's limit is never changed, and
-  the engine's metadata is installed as `ExactInt`. Over
-  `MAX_INTEGER_DIGITS` (100,000) digits, or `MAX_INTEGER_DIGITS_TOTAL`
-  (1,000,000) digits of long literals in one document
-  (`_integers.exceeds_limits`), the Python reader reports the R13
-  limit outcome (`IntegerLimitError`, CLI exit status 4); `verify`,
-  `verify-links`, `validate` and the read hooks behind `validate`, `convert`,
-  `combine` and the API run the Python path (`integer-limit`) for a record
-  holding such an integer. `validate` of a record that is not JSON data (a
-  NaN or infinity built in Python) runs the Python checks, traced
-  `not-json`. When the engine rejects a record the Python reader accepts only for
-  how it reads scalars, the Python verdict stands: `python-number` (the
-  engine passes the record as Python reads it, or cannot read an exponent
-  beyond 64 bits) and `surrogate` (a quoted surrogate escape, which no
-  engine string holds), in `verify`, `verify-links`, the read hooks,
-  `validate`, `convert` and `combine`; otherwise the engine's error stands.
-  `verify` and
-  the read hooks keep a stream's bytes up to `REPLAY_LIMIT` (64 MiB), and
-  past it its header block, for the Python reader (the checksum's digest is
-  the engine's); where neither is kept the engine's verdict stands, traced
-  `unchecked`, which the trace check fails on. A read hook's input, a
-  decompressed `verify` stream, that starts with the gzip magic takes the Python path
-  (`gzip-magic`): the toolkit decompresses once, in `open_input`, and the
-  engine would sniff and decompress it again.
+**`fhgm.check_models`** (`Engine.fhgm_check_models`; specs/009-engine-w6-routing)
+runs after the Python path's own gate, contract selection, draft warning
+and digest checks. It stays behind `BIOHEADERS_EXPERIMENTAL_FHGM`. The
+engine's report is used only when it is the reference's in full. The
+fallbacks are:
+- a carrier or predecessors the Python path reads its own way
+  (`argument-type`: not `bytes`/`bytearray`, or predecessors that are not a
+  list or tuple);
+- an engine FHGM bundle other than this package's: registry entry, base registry or any
+  artifact or base file's SHA-256 (`bundle-mismatch`, against `fair_bioheaders_tools.fhgm_bundle`);
+- `python-raises`;
+- engine limits;
+- a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
+  whitespace, K3's Unicode version, or a header number Python reads otherwise,
+  `python-number`);
+- an integer over Python's default 4300-digit limit, which the engine marks `python-number`, a
+  `divergence`.
 
 `.github/engine-pin.json` names the released engine: version, ABI and `core-v*` tag commit.
 `scripts/check_engine_pin.py` compares the installed engine with it. A new minor version changes
 the pin, `REQUIRED_ABI`, `ENGINE_COMMIT` and `ENGINE_VERSIONS` in `_engine.py`, `pyproject.toml`,
-`poetry.lock` and `docker/requirements.*` together. `pytest.yaml` runs the suite on the engine
-(Python 3.10 and 3.13) and once on the Python reader (`BIOHEADERS_ENGINE=python`). To test an
+`poetry.lock` and `docker/requirements.*` together. To test an
 unreleased engine, build its wheel in a FAIR-bioHeaders-Tools checkout
 (`maturin build --release -m crates/fair-bioheaders-tools-python/Cargo.toml -o dist`) and install it with
 `pip install --force-reinstall --no-deps`: pip skips a wheel whose version is already installed.

@@ -5,8 +5,7 @@ document, the ledger and the usage errors. This module is the command around it:
 options, files, the order in which files are written, and the summary. The
 contract is FAIR-bioHeaders-Tools
 ``specs/020-spec-v1-support/contracts/migrate.md`` (M13.3; the ``M`` numbers
-below are its sections). The Python reader has no migrate, so the command uses
-the engine whichever backend is selected.
+below are its sections).
 """
 
 import argparse

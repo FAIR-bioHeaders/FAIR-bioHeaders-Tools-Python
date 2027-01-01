@@ -17,12 +17,11 @@ import copy
 import hashlib
 import io
 import json
-import os
 import sys
 from pathlib import Path
 
 import pytest
-from engine_backend_test import require_engine
+from engine_commands_test import run_cli as run
 from jsonschema.exceptions import ValidationError
 
 import bioheaders
@@ -45,31 +44,6 @@ VECTORS = [entry for entry in PROVENANCE["files"]]
 FASTA = b">ctg\nACGT\n"
 GFA = b"H\tVN:Z:1.0\nS\tctg\tACGT\n"
 LONG = 10**5000 - 1  # 5,000 nines: past CPython's default limit of 4,300 digits
-MODES = ("python", "rust")
-
-
-def modes():
-    """Both backends, or only Python when the engine is not installed (an
-    engine-mode run with FHR_REQUIRE_ENGINE=1 fails instead)."""
-    try:
-        import fair_bioheaders_tools  # noqa: F401
-    except ImportError:
-        if os.environ.get("FHR_REQUIRE_ENGINE") == "1":
-            require_engine()
-        return ("python",)
-    return MODES
-
-
-class bioheaders_engine:
-    def __init__(self, mode):
-        self.mode = mode
-
-    def __enter__(self):
-        self.previous = bioheaders.engine()
-        bioheaders.set_engine(self.mode)
-
-    def __exit__(self, *exc):
-        bioheaders.set_engine(self.previous)
 
 
 def limit_digits():
@@ -82,35 +56,6 @@ def metadata():
     record = json.loads((ROOT / "examples/example.fhr.json").read_text())
     record.pop("checksum", None)
     return record
-
-
-@pytest.fixture
-def trace(monkeypatch, tmp_path):
-    path = tmp_path / "trace.jsonl"
-    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(path))
-    return path
-
-
-def fallbacks(path):
-    if not path.exists():
-        return []
-    events = [json.loads(line) for line in path.read_text().splitlines()]
-    return [(e["command"], e["reason"]) for e in events if e["event"] == "fallback"]
-
-
-def run(monkeypatch, capsys, mode, *argv):
-    """``bioheaders ARGV`` in-process with backend MODE: (status, out, err)."""
-    if mode == "rust":
-        require_engine()
-    previous = bioheaders.engine()
-    bioheaders.set_engine(mode)
-    monkeypatch.setattr(sys, "argv", ["bioheaders", *map(str, argv)])
-    try:
-        status = cli.main()
-    finally:
-        bioheaders.set_engine(previous)
-    out, err = capsys.readouterr()
-    return status, out, err
 
 
 def with_long(metadata, where, value=LONG):
@@ -140,11 +85,10 @@ def test_vendored_vectors_match_their_provenance(entry):
     assert entry["local"].endswith(entry["path"].split("conformance/", 1)[1])
 
 
-@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("command", ["validate", "verify"])
 @pytest.mark.parametrize("entry", VECTORS, ids=lambda e: Path(e["path"]).name)
-def test_r13_vectors(entry, command, mode, monkeypatch, capsys):
-    status, _, err = run(monkeypatch, capsys, mode, command, ROOT / entry["local"])
+def test_r13_vectors(entry, command, monkeypatch, capsys):
+    status, _, err = run(monkeypatch, capsys, command, ROOT / entry["local"])
     if entry["expected"] == "valid":
         assert status == 0, err
     else:
@@ -196,43 +140,34 @@ def test_long_integers_round_trip_every_form(metadata, where, kind):
 
 @pytest.mark.parametrize("where", ["extension", "vitalStats"])
 def test_long_integers_through_the_commands(
-    metadata, where, tmp_path, monkeypatch, capsys, trace
+    metadata, where, tmp_path, monkeypatch, capsys
 ):
-    """Every command gives the same result in both modes, and the engine
-    keeps its reading (no ``integer-limit`` fallback)."""
     (tmp_path / "meta.json").write_text(_integers.dumps(with_long(metadata, where)))
     (tmp_path / "seq.fa").write_bytes(FASTA)
     monkeypatch.chdir(tmp_path)
     commands = [
-        ("combine", "meta.json", "seq.fa", "-o", "{mode}.fhr.fa"),
-        ("validate", "{mode}.fhr.fa"),
-        ("verify", "{mode}.fhr.fa"),
-        ("convert", "{mode}.fhr.fa", "{mode}.fhr.yaml"),
-        ("convert", "{mode}.fhr.yaml", "{mode}.fhr.json"),
-        ("convert", "{mode}.fhr.fa", "{mode}.fhr.html"),
-        ("convert", "{mode}.fhr.html", "{mode}.html.fhr.json"),
-        ("strip", "{mode}.fhr.fa", "{mode}.plain.fa"),
+        ("combine", "meta.json", "seq.fa", "-o", "x.fhr.fa"),
+        ("validate", "x.fhr.fa"),
+        ("verify", "x.fhr.fa"),
+        ("convert", "x.fhr.fa", "x.fhr.yaml"),
+        ("convert", "x.fhr.yaml", "x.fhr.json"),
+        ("convert", "x.fhr.fa", "x.fhr.html"),
+        ("convert", "x.fhr.html", "x.html.fhr.json"),
+        ("strip", "x.fhr.fa", "x.plain.fa"),
     ]
     if where == "vitalStats":
         commands += [
-            ("convert", "{mode}.fhr.fa", "{mode}.fhr.jsonld"),
-            ("convert", "{mode}.fhr.jsonld", "{mode}.ld.fhr.json"),
+            ("convert", "x.fhr.fa", "x.fhr.jsonld"),
+            ("convert", "x.fhr.jsonld", "x.ld.fhr.json"),
         ]
-    outputs = {}
-    for mode in modes():
-        for argv in commands:
-            argv = [part.format(mode=mode) for part in argv]
-            status, _, err = run(monkeypatch, capsys, mode, *argv)
-            assert status == 0, (argv, err)
-        outputs[mode] = {
-            path.name.split(".", 1)[1]: path.read_bytes()
-            for path in tmp_path.glob(f"{mode}.*")
-        }
-    assert all(found == outputs["python"] for found in outputs.values())
-    names = ["fhr.json"] + (["html.fhr.json"] if where == "vitalStats" else [])
+    for argv in commands:
+        status, _, err = run(monkeypatch, capsys, *argv)
+        assert status == 0, (argv, err)
+    names = ["x.fhr.json"] + (["x.html.fhr.json"] if where == "vitalStats" else [])
     for name in names:
-        assert read_value(_integers.loads(outputs["python"][name]), where) == LONG
-    assert "integer-limit" not in {reason for _, reason in fallbacks(trace)}
+        assert (
+            read_value(_integers.loads((tmp_path / name).read_bytes()), where) == LONG
+        )
 
 
 def test_reading_ignores_a_lowered_process_limit(metadata):
@@ -328,10 +263,9 @@ def test_a_value_at_the_limit_is_read(monkeypatch):
 
 @pytest.mark.parametrize("where", ["extension", "vitalStats"])
 def test_the_limit_outcome_has_its_own_exit_status(
-    metadata, where, tmp_path, monkeypatch, capsys, trace
+    metadata, where, tmp_path, monkeypatch, capsys
 ):
-    """Over the limit, every command exits 4 (not 1, invalid) in both modes,
-    names the value and the limit, and writes nothing."""
+    """Over the limit, every command exits 4 (not 1, invalid), names the value and the limit, and writes nothing."""
     with_value = with_long(metadata, where)
     (tmp_path / "meta.json").write_text(_integers.dumps(with_value))
     (tmp_path / "seq.fa").write_bytes(FASTA)
@@ -339,22 +273,19 @@ def test_the_limit_outcome_has_its_own_exit_status(
     monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
     monkeypatch.chdir(tmp_path)
     location = "x-big" if where == "extension" else "vitalStats.totalBasePairs"
-    for mode in modes():
-        for argv in (
-            ("validate", "t.fhr.fa"),
-            ("verify", "t.fhr.fa"),
-            ("validate", "meta.json"),
-            ("combine", "meta.json", "seq.fa", "-o", "out.fa"),
-            ("convert", "t.fhr.fa", "out.json"),
-        ):
-            status, out, err = run(monkeypatch, capsys, mode, *argv)
-            assert status == 4, (mode, argv, err)
-            assert f"{location} is an integer of 5000 digits" in err
-            assert "limit of 4000 digits" in err
-            assert not (tmp_path / "out.fa").exists()
-            assert not (tmp_path / "out.json").exists()
-    if (tmp_path / "trace.jsonl").exists():
-        assert {reason for _, reason in fallbacks(trace)} == {"integer-limit"}
+    for argv in (
+        ("validate", "t.fhr.fa"),
+        ("verify", "t.fhr.fa"),
+        ("validate", "meta.json"),
+        ("combine", "meta.json", "seq.fa", "-o", "out.fa"),
+        ("convert", "t.fhr.fa", "out.json"),
+    ):
+        status, out, err = run(monkeypatch, capsys, *argv)
+        assert status == 4, (argv, err)
+        assert f"{location} is an integer of 5000 digits" in err
+        assert "limit of 4000 digits" in err
+        assert not (tmp_path / "out.fa").exists()
+        assert not (tmp_path / "out.json").exists()
 
 
 def test_assess_does_not_call_a_limit_outcome_invalid(metadata, tmp_path, monkeypatch):
@@ -455,39 +386,33 @@ def test_pyld_expands_the_written_document():
 # ------------------------------------------------------- engine routing
 
 
-def test_a_non_finite_record_traces_its_fallback(metadata, monkeypatch, capsys, trace):
-    """A record the engine's read hooks did not see (built in Python) and
-    that cannot be written as JSON (a NaN or infinity) is validated by the
-    Python checks, traced ``not-json``. Read from a file, the engine's read
-    hook rejects such a value itself (R13) and the Python reader agrees."""
-    require_engine()
+def test_a_non_finite_record_is_refused(metadata, monkeypatch, capsys):
+    """A NaN or infinity, which cannot be written as JSON, in a record built in
+    Python and in a file (R13)."""
     record = fhr(**dict(metadata, checksum="A" * 43 + "=", **{"x-ratio": float("inf")}))
-    with bioheaders_engine("rust"):
-        with pytest.raises(bioheaders.NonFiniteValueError):
-            record.fhr_validate()
-    assert fallbacks(trace) == [("validate", "not-json")]
+    with pytest.raises(bioheaders.NonFiniteValueError):
+        record.fhr_validate()
     path = FIXTURES / "invalid/fasta-extension-float-overflow.fhr.fasta"
-    status, _, err = run(monkeypatch, capsys, "rust", "validate", path)
+    status, _, err = run(monkeypatch, capsys, "validate", path)
     assert status == 1 and "not a finite number" in err
 
 
-def test_engine_json_writing_never_turns_a_limit_into_not_json(
-    metadata, monkeypatch, trace
-):
-    """Should the ``python_int_limit`` guard ever miss, the JSON writer's
-    IntegerLimitError (a ValueError) stays a limit outcome: it is not caught
-    as a ``not-json`` record or an engine verdict."""
-    require_engine()
-    monkeypatch.setattr(_engine, "python_int_limit", lambda value: False)
-    record = fhr(**dict(metadata, **{"x-big": 10**200_000}))
-    with bioheaders_engine("rust"):
-        with pytest.raises(IntegerLimitError):
-            record.fhr_validate()
-        with pytest.raises(IntegerLimitError):
-            _engine.python_reading_passes(
-                type("Report", (), {"metadata": {"x-big": 10**200_000}})()
-            )
-    assert ("validate", "not-json") not in fallbacks(trace)
+@pytest.mark.parametrize("value", ["a\ud800", "\ud83d\ude00"])
+def test_a_record_with_half_characters_is_refused(metadata, value):
+    """In a record built in Python, and in JSON and JSON-LD escapes."""
+    record = fhr(**dict(metadata, checksum="A" * 43 + "=", genome=value))
+    with pytest.raises(ValueError, match="genome holds half of a Unicode surrogate"):
+        record.fhr_validate()
+
+
+@pytest.mark.parametrize("form", ["json", "jsonld"])
+def test_half_characters_in_json_are_refused(metadata, form):
+    text = getattr(fhr(**dict(metadata, genome="PLACE")), f"output_{form}")()
+    with pytest.raises(ValueError, match="(?i)surrogate|Invalid .uXXXX escape"):
+        getattr(fhr(), f"input_{form}")(text.replace("PLACE", "a\\ud800"))
+    record = fhr()  # an escaped pair is JSON's spelling of one character
+    getattr(record, f"input_{form}")(text.replace("PLACE", "\\ud83d\\ude00"))
+    assert record.genome == "\U0001f600"
 
 
 def test_engine_stale_limit_messages_are_detected():
@@ -499,25 +424,18 @@ def test_engine_stale_limit_messages_are_detected():
     assert not _engine.stale_int_limit({"yaml": {"ok": True, "message": ""}})
 
 
-def test_engine_metadata_is_settled(metadata):
-    """The engine's reading of a long integer is installed so it prints."""
+def test_a_long_integer_read_by_the_engine_prints():
     record = fhr()
-    _engine._install(record, {"x": LONG, "y": [LONG]})
+    record.input_yaml(f"x: {'9' * 5000}\nz:\n- {'9' * 5000}\n")
     assert type(record.__dict__["x"]) is ExactInt
-    assert str(record.__dict__["y"][0]) == "9" * 5000
-    assert not _engine.python_int_limit({"x": LONG})
-    assert _engine.python_int_limit({"x": 10**MAX_INTEGER_DIGITS})
-    assert not _engine.python_int_limit({"x": 10**MAX_INTEGER_DIGITS - 1})
+    assert str(record.__dict__["z"][0]) == "9" * 5000
 
 
 def test_stream_input_reads_long_integers(metadata, monkeypatch, capsys):
     data = combine(fhr(**with_long(metadata, "vitalStats")), FASTA, "fasta")
-    for mode in modes():
-        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
-        status, out, err = run(
-            monkeypatch, capsys, mode, "verify", "--type", "fasta", "-"
-        )
-        assert status == 0, err
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+    status, _, err = run(monkeypatch, capsys, "verify", "--type", "fasta", "-")
+    assert status == 0, err
 
 
 # ------------------------------------------------ review of #42: reports
@@ -534,19 +452,14 @@ def test_assess_json_and_batch_reports_print_long_integers(
     record's values; a 5,000-digit one is written exactly."""
     (tmp_path / "v.fa").write_bytes(_long_fasta(metadata))
     monkeypatch.chdir(tmp_path)
-    for mode in modes():
-        status, out, err = run(
-            monkeypatch, capsys, mode, "assess", "v.fa", "--format", "json"
-        )
-        assert status == 0, err
-        report = _integers.loads(out)
-        assert report["conformance"]["result"] == "valid"
-        status, _, err = run(
-            monkeypatch, capsys, mode, "assess", "v.fa", "--output", f"out-{mode}"
-        )
-        assert status == 0, err
-        for path in (tmp_path / f"out-{mode}").glob("*.json"):
-            _integers.loads(path.read_text())
+    status, out, err = run(monkeypatch, capsys, "assess", "v.fa", "--format", "json")
+    assert status == 0, err
+    report = _integers.loads(out)
+    assert report["conformance"]["result"] == "valid"
+    status, _, err = run(monkeypatch, capsys, "assess", "v.fa", "--output", "reports")
+    assert status == 0, err
+    for path in (tmp_path / "reports").glob("*.json"):
+        _integers.loads(path.read_text())
 
 
 def test_assess_report_names_the_limit_outcome(metadata, tmp_path, monkeypatch, capsys):
@@ -564,18 +477,14 @@ def test_assess_report_names_the_limit_outcome(metadata, tmp_path, monkeypatch, 
     )
     (tmp_path / "v.fa").write_bytes(_long_fasta(metadata))
     monkeypatch.chdir(tmp_path)
-    status, out, err = run(
-        monkeypatch, capsys, "python", "assess", "v.fa", "--format", "json"
-    )
+    status, out, err = run(monkeypatch, capsys, "assess", "v.fa", "--format", "json")
     assert status == 0, err
     report = _integers.loads(out)
     assert report["report_version"] == "1.0.0"
     assert not [r for r in report["results"] if r["reason"] == "limit-outcome"]
     validator.validate(report)
     monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
-    status, out, err = run(
-        monkeypatch, capsys, "python", "assess", "v.fa", "--format", "json"
-    )
+    status, out, err = run(monkeypatch, capsys, "assess", "v.fa", "--format", "json")
     assert status == 0, err
     report = _integers.loads(out)
     assert report["report_version"] == "1.1.0"
@@ -605,11 +514,11 @@ def test_npp_report_prints_long_integers_and_limit_outcomes(
 ):
     (tmp_path / "v.fa").write_bytes(_long_fasta(metadata))
     monkeypatch.chdir(tmp_path)
-    status, out, err = run(monkeypatch, capsys, "python", "npp", "v.fa")
+    status, out, err = run(monkeypatch, capsys, "npp", "v.fa")
     assert status == 0, err
     assert _integers.loads(out)["layers"]["schema"]["outcome"] == "valid"
     monkeypatch.setattr(_integers, "MAX_INTEGER_DIGITS", 4000)
-    status, out, err = run(monkeypatch, capsys, "python", "npp", "v.fa")
+    status, out, err = run(monkeypatch, capsys, "npp", "v.fa")
     assert status == cli.LIMIT_EXIT, err
     report = _integers.loads(out)
     assert report["layers"]["schema"]["outcome"] == "limit-outcome"
@@ -928,9 +837,6 @@ def test_the_documented_total_limit(monkeypatch):
                 '"PLACE"', "[" + ",".join(["9" * 5000] * 3) + "]"
             )
         )
-    # The engine's reading is judged by the same totals (python_int_limit).
-    assert _engine.python_int_limit({"a": [LONG, LONG, LONG]})
-    assert not _engine.python_int_limit({"a": [LONG, LONG]})
     # Separate documents each have their own total.
     for _ in range(3):
         fhr().input_yaml("genome: g\n" + three.split("x-2")[0])

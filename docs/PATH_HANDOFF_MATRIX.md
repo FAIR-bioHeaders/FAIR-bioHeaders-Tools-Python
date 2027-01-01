@@ -224,7 +224,7 @@ membership is in Appendix A.
 - **Accepted replacement:** The history-preserving handoff is accepted in design (Tools #206 D4, decisions 25/29). The maintained copy exists at `92eaa3bc9`. Final removal is **not** accepted; G1 accepted only the bounded engine pair using toolkit `c8b9ff1`.
 - **Immutable evidence:** relocation record (`c7abb735` → `bfd73ddc`), `python-paths.txt`, commit map, Tools pin `af98c82`, 30 diverged files, ABI `0.1` vs `0.7`.
 - **Missing tests:** the relocated suite covers the package; faidx comparison tests require samtools/pysam and skip without them. The Tools copy's own suite is not acceptance evidence.
-- **Rollback mechanism:** keep the Tools copy until cleanup; Tools-Python `main`; published `fair-bioheaders` 0.14.1; `BIOHEADERS_ENGINE=python` remains the default in the toolkit.
+- **Rollback mechanism:** keep the Tools copy until cleanup; Tools-Python `main`; published `fair-bioheaders` 0.14.1, the last release with the Python reader.
 - **Retirement prerequisite:** #206 D6 step 5 authorization; supported API/CLI parity; installed-artifact evidence outside the checkout; no hidden fallback to the Tools checkout.
 - **Owning issue:** #206 (removal umbrella #266).
 

@@ -16,7 +16,7 @@ At most ``MAX_HEADER_BYTES`` of header and ``MAX_LINE_BYTES`` per line are kept
 (findings ``header-truncated`` and ``line-too-long``). After the header, up to
 ``record_limit`` records (and ``MAX_SAMPLE_BYTES``) are sampled for sequence
 names and a parse check. FAIR-bioHeaders lines are found with
-``bioheaders.header_lines``, the function that ``validate`` and ``verify`` use.
+``bioheaders.header_lines``.
 """
 
 import hashlib

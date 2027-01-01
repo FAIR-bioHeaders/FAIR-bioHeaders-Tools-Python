@@ -2,9 +2,30 @@
 
 ## Unreleased
 
+- **The Python reader is removed; the Rust engine reads and checks every file**
+  (FAIR-bioHeaders/FAIR-bioHeaders-Tools#215). `bioheaders.engine()` and
+  `bioheaders.set_engine()` are gone, and `BIOHEADERS_ENGINE=python` has no effect but a warning.
+  0.14.1 is the last release with the Python reader. **These inputs were accepted and are now
+  refused**:
+  - A character written as surrogate escapes in YAML, such as `"\ud83d\ude00"`: write the
+    character itself. JSON escapes of a whole pair are still read.
+  - Half of a surrogate pair (`\ud800` alone) in JSON, JSON-LD, HTML or a record built in Python.
+  - A number with an exponent beyond 64 bits, such as `1.0e-9223372036854775808`.
+  - In `verify` and `verify-links`, a number that is an integer only after rounding, such as
+    `0.99999999999999999999` for a count.
+  - Data that still starts with the gzip signature after decompression, when `verify -` or a
+    library method such as `input_fasta` reads it: `the data is still gzip-compressed;
+    decompress it first`.
+  - In `convert` to YAML, FASTA, GFA or GFF3, a record whose output would be over the limit of
+    20,000 YAML nodes. Such an output failed `validate`.
+  - In the library, text given to `bioheaders.load_yaml` that is not a mapping, such as a list or
+    an empty text. It returned the value or `None`.
+
+  `verify-links` no longer reads its files again when one changes during the run; it stops with
+  an error.
 - **The engine's error messages are now the toolkit's** (FAIR-bioHeaders/FAIR-bioHeaders-Tools#215).
   Before, the toolkit ran the old Python reader again on every rejected file to word the error.
-  The same files are accepted and rejected, with the same exit codes; **scripts that match exact
+  Exit codes stay the same; **scripts that match exact
   error text may need a change**:
   - YAML errors are one line and name the line: `found duplicate key 'genome' (line 12)`.
     In the library they are both `yaml.YAMLError` and `ValueError`; PyYAML's subclasses, such as
@@ -36,7 +57,7 @@
 
 - **Specification v1.0.0 is supported and current: FHR 3.0, FHP 2.0 and FHGFF3 2.0**
   (FHT stays 1.0; FAIR-bioHeaders/FAIR-bioHeaders-Tools specs/020 T070). All 478 v1.0.0
-  conformance vectors pass with the Rust engine and with the Python reader.
+  conformance vectors pass.
   - The raw-main schema URL now selects v1.0.0. A record that cites it and states an
     earlier major (`'2.1'`, `'1.2'`, ...) is read against v0.8.0 with a warning (rule V8),
     HTML microdata included. Files that cite a release keep their result.
@@ -51,13 +72,12 @@
   - `ITEM_TYPE` no longer comes from the schema's `$id`, which now names a release; its
     value is unchanged.
 
-- **The shared Rust engine is now the default** (FAIR-bioHeaders/FAIR-bioHeaders-Tools
+- **The toolkit now uses the shared Rust engine** (FAIR-bioHeaders/FAIR-bioHeaders-Tools
   specs/020 T070). `fair-bioheaders-tools` 0.11 is a required dependency, installed with the
   toolkit. PyPI has wheels for Linux (glibc 2.28 or later, or musl; x86-64 and ARM), macOS
   (x86-64 and ARM) and Windows (x86-64). Elsewhere pip builds it, which needs a Rust toolchain.
   Results and messages stay the same, with one deliberate difference: JSON metadata is now held
-  to the limits YAML already had, 20,000 nodes and 64 levels of nesting. `BIOHEADERS_ENGINE=python` or
-  `bioheaders.set_engine("python")` still selects the Python reader, which will be removed.
+  to the limits YAML already had, 20,000 nodes and 64 levels of nesting.
   `import bioheaders` raises `ImportError` when the engine is missing or has another ABI.
 
 - `cross_check` reads the v1.0.0 taxon forms, but only when a record
