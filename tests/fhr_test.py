@@ -834,4 +834,5 @@ def test_cli_deep_nesting_is_an_error(tmp_path, name, start):
     source.write_text(start + "[" * 100000 + "]" * 100000)
     result = command(tmp_path, "fhr_validate.py", source)
     assert result.returncode == 1
-    assert result.stderr.decode() == "FHR: metadata is nested too deeply\n"
+    error = result.stderr.decode()
+    assert "nested too deeply" in error and len(error.splitlines()) == 1

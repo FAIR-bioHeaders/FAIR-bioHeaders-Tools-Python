@@ -1,7 +1,9 @@
 """An engine rejection is final: its error is raised, with a readable message,
 and the Python reader does not run."""
 
+import gzip
 import json
+import os
 import subprocess
 import sys
 
@@ -115,7 +117,7 @@ def test_a_changed_file(no_python_reader, monkeypatch, capsys, tmp_path):
     [
         (b"a: 1\nb: c: d\n", "mapping values are not allowed in this context"),
         (b"a: 1\na: 2\n", "found duplicate key 'a'"),
-        (b"a: 1\nb: [1\n", "collection is not written correctly"),
+        (b"a: 1\nb: [1\n", "nested too deeply or not written correctly"),
     ],
 )
 def test_yaml_errors_name_the_line(no_python_reader, data, message):
@@ -155,7 +157,10 @@ def test_a_missing_or_wrong_engine(installed):
         "import bioheaders\n"
     )
     result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "BIOHEADERS_ENGINE"},
     )
     assert result.returncode == 1
     last = result.stderr.strip().splitlines()[-1]
@@ -185,3 +190,18 @@ def test_line_numbers_count_every_line_of_the_file(
     path.write_bytes(b";a comment\n;~a: 1\n;another\n;~a: 2\n>x\nACGT\n")
     _, _, err = run_cli(monkeypatch, capsys, "rust", command, path)
     assert err.splitlines()[-1] == "FHR: found duplicate key 'a' (line 4)"
+
+
+@pytest.mark.parametrize("command", ["verify", "strip", "validate"])
+def test_damaged_gzip_is_named_before_the_errors_it_causes(
+    monkeypatch, capsys, tmp_path, command
+):
+    """The damaged data reads as a late header line; the gzip error explains it."""
+    content = b";~a: 1\n>x\nACGT\n;~b: 2\n"
+    data = bytearray(gzip.compress(content))
+    data[-6] ^= 0xFF  # the CRC
+    path = tmp_path / "x.fa.gz"
+    path.write_bytes(data)
+    code, _, err = run_cli(monkeypatch, capsys, "rust", command, path)
+    assert code == 1
+    assert err.startswith(f"FHR: Invalid gzip input {path}: ")

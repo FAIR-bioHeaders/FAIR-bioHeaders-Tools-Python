@@ -1162,8 +1162,8 @@ def _read_fasta(path):
 
     The input is opened and read once, so a pipe works as a file does. The scan
     checks the framing of the whole input (R10) and keeps only the bytes before
-    the first record, which hold all the reader needs; the comments among them
-    keep the line numbers of its errors right."""
+    the first record, which hold all the reader needs. Of the comments among
+    them only the line ends are kept, so the line numbers of its errors are right."""
     prefix = _prefix("fasta")
     lines, block, ended = [], [], False
     with open_input(path) as stream:
@@ -1172,7 +1172,8 @@ def _read_fasta(path):
             if part is HEADER:
                 lines.append(line)
             if not ended:
-                block.append(line)
+                header = part is HEADER
+                block.append(line if header else re.sub(rb"[^\r\n]+", b"", line))
     data = fhr()
     data.input_fasta(b"".join(block))
     return data, lines
@@ -1250,6 +1251,9 @@ def _rereadable(path):
 
 
 def _combine(args, kind):
+    if args.sequence == STANDARD_STREAM:
+        # Read only once the metadata and the output are known to be usable.
+        return _combine_from(args, kind, STANDARD_STREAM)
     with _rereadable(args.sequence) as sequence:
         _combine_from(args, kind, sequence)
 
@@ -1274,7 +1278,11 @@ def _combine_from(args, kind, sequence):
     _warn_schema(data)
     validate_header_family(data, kind)
     if _engine.active():
-        return _combine_engine(args, kind, sequence, data, output)
+        with (
+            _rereadable(sequence) as source,
+            _engine.gzip_errors(args.sequence, source),
+        ):
+            return _combine_engine(args, kind, source, data, output)
     if sequence != STANDARD_STREAM:
         # Hash the stripped sequence, then read it again to write it.
         lead, rest = split_lead(_stripped(sequence, kind), kind)
@@ -1389,7 +1397,8 @@ def _strip(args, kind):
         raise ValueError("Output must differ from the input file")
     with _rereadable(args.input) as source:
         if _engine.active():
-            return _strip_engine(source, kind, output)
+            with _engine.gzip_errors(args.input, source):
+                return _strip_engine(source, kind, output)
         if output == STANDARD_STREAM and source != STANDARD_STREAM:
             # Find input errors before writing anything to stdout.
             _drain(_stripped(source, kind))
@@ -1456,15 +1465,16 @@ def _verify_engine(args, kind):
     """``verify`` with the opt-in Rust engine (Project 14): the engine scans,
     parses, validates and checks the checksum; the advisory warnings and the
     output are the Python reader's."""
-    result = _engine.verify(
-        args.input,
-        kind,
-        open_input,
-        lambda replay=None, computed=None: _verify_reference(
-            args, kind, replay, computed
-        ),
-        _announce,
-    )
+    with _engine.gzip_errors(args.input):
+        result = _engine.verify(
+            args.input,
+            kind,
+            open_input,
+            lambda replay=None, computed=None: _verify_reference(
+                args, kind, replay, computed
+            ),
+            _announce,
+        )
     if result is None:
         # The Python path ran and its output was written: an integer over
         # Python's limit, or scalars Python reads otherwise (python-number,
@@ -1893,7 +1903,7 @@ def _vital_stats(path):
         return typed_metadata.fasta_stats(_stripped(path, "fasta"))
 
     if _engine.active():
-        with _rereadable(path) as source:
+        with _rereadable(path) as source, _engine.gzip_errors(path, source):
             return _engine.vital_stats(source)
     return python()
 

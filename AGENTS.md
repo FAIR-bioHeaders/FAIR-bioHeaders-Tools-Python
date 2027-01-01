@@ -129,7 +129,8 @@ returned only when it is the reference's in full. These fall back, traced:
 - a GFF3 or genome over 256 MiB (`BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT`). Each is read into
   memory whole, where the Python path streams, and a genome path costs a second scan of the
   GFF3, because the first decides whether the genome is read;
-- messages whose text is the engine's (`inexact-message`);
+- the engine's finding on a `derivedFrom` that is not a sequence, which the Python path words
+  otherwise (`inexact-message`, `_engine._vacuous_annotates_report`);
 - inputs the Python path raises on (`python-raises`, including the engine's `reference_raises`
   marker);
 - engine limits.

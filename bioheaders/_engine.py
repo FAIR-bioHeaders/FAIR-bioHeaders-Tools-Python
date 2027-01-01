@@ -34,7 +34,7 @@ import stat
 import sys
 import warnings
 from collections import deque
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 
 from . import _integers
 from ._integers import IntegerLimitError
@@ -401,14 +401,49 @@ def _raise_engine(diagnostic, record=None):
         raise _validation_error(diagnostic, record)
     message = diagnostic.message.replace(
         "PyYAML refuses this flow collection",
-        "a YAML [...] or {...} collection is not written correctly",
+        "a YAML [...] or {...} collection is nested too deeply or not written correctly",
     )
     if diagnostic.layer == "yaml" and diagnostic.header_line is not None:
         if " line " not in message:
             message += f" (line {diagnostic.header_line})"
-    if diagnostic.code == "YAML.syntax":
-        raise _yaml_error(message)
-    raise ValueError(message)
+    error = (_yaml_error if diagnostic.layer == "yaml" else ValueError)(message)
+    error.layer = diagnostic.layer
+    raise error
+
+
+@contextmanager
+def gzip_errors(path, source=None):
+    """Report damaged gzip data of the input ``path`` as ``cli.open_input`` does:
+    with the input's name, and before any other framing or YAML error, which the
+    damaged data may have caused. ``source`` is the file the engine reads, when it
+    is a copy of ``path``."""
+    try:
+        yield
+    except ValueError as error:
+        message, unnamed = str(error), "Invalid gzip input: "
+        name = "<stdin>" if path == "-" else os.fspath(path)
+        if message.startswith(unnamed):
+            reason = message[len(unnamed) :]
+            raise ValueError(f"Invalid gzip input {name}: {reason}") from None
+        if getattr(error, "layer", None) in ("framing", "yaml"):
+            _check_gzip(path if source is None else source, name)
+        raise
+
+
+def _check_gzip(source, name):
+    """Raise the error of a damaged gzip file ``source``, if it is one."""
+    from . import read_chunks
+    from .cli import open_input
+
+    if not os.path.isfile(source):
+        return
+    try:
+        with open_input(source) as stream:
+            for _ in read_chunks(stream):
+                pass
+    except ValueError as error:
+        reason = str(error).replace(os.fspath(source), name, 1)
+        raise ValueError(reason) from None
 
 
 #: The engine's message for an older record with an extension field, which shows
@@ -425,7 +460,7 @@ _LINK_PATTERN = "[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp]"
 def _hint(diagnostic, path, record):
     """The toolkit's message where the engine's only shows a schema pattern or
     lacks the usual fix, else the engine's message."""
-    from . import old_extension_message, quoted_number_message
+    from . import line_feed_message, old_extension_message, quoted_number_message
     from .jsonld import link_problem_message
 
     message = diagnostic.message
@@ -442,6 +477,10 @@ def _hint(diagnostic, path, record):
         return f"{value!r} must not contain a line break"
     if isinstance(value, str) and _NOT_BLANK in message and not value.strip():
         return f"{value!r} must not be blank"
+    if diagnostic.code == "R15.unknown-field" and isinstance(value, dict):
+        for key in value:
+            if "\n" in str(key) and message.startswith(f"unknown field {key!r}"):
+                return line_feed_message(key)
     old = _OLD_EXTENSION.fullmatch(message)
     if old:
         return old_extension_message(json.loads(old.group(1)))

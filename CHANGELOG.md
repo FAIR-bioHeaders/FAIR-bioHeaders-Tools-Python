@@ -7,7 +7,7 @@
   The same files are accepted and rejected, with the same exit codes; **scripts that match exact
   error text may need a change**:
   - YAML errors are one line and name the line: `found duplicate key 'genome' (line 12)`.
-    In the library they are both `yaml.YAMLError` and `ValueError`, or `ValueError` alone.
+    In the library they are both `yaml.YAMLError` and `ValueError`.
   - Schema errors name the exact field: `$.assemblySoftware[0].uri`, not the whole
     `$.assemblySoftware`. An error about `schema` or `schemaVersion` comes first.
   - A blank value and one with a line break are described in words, not by a pattern, and a

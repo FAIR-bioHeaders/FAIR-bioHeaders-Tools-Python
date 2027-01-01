@@ -1649,12 +1649,17 @@ def quoted_number_message(message):
     return f"{message}; quote the value exactly as written to keep it a string"
 
 
+def line_feed_message(key):
+    """The message for an extension field whose name holds a line feed (R15)."""
+    return f"the key {key!r} contains a line feed ({EXTENSION_RULE})"
+
+
 def _extension_message(error):
     """Messages for the extension-field rules of FHR 2.1 and FHP/FHGFF3 1.1 (R15)."""
     if error.validator == "not" and error.validator_value == {"pattern": "^x-"}:
         return old_extension_message(error.instance)
     if error.validator == "not" and error.validator_value == {"pattern": "\n"}:
-        return f"the key {error.instance!r} contains a line feed ({EXTENSION_RULE})"
+        return line_feed_message(error.instance)
     if error.validator != "additionalProperties" or not isinstance(
         error.instance, dict
     ):
