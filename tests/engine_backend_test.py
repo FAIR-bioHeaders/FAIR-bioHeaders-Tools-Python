@@ -183,6 +183,18 @@ def _gzip_cases(data):
     return cases
 
 
+@pytest.mark.parametrize("kind", [bytes, bytearray, memoryview])
+def test_library_input_types(kind):
+    record = bioheaders.fhr()
+    for form, text in (
+        ("fasta", fasta()),
+        ("yaml", b"genome: g\n"),
+        ("json", b'{"genome": "g"}'),
+    ):
+        getattr(record, f"input_{form}")(kind(text))
+        assert record.genome in ("g", "Synthetic genome")
+
+
 def test_reading_outcomes(tmp_path):
     """A tampered payload is read: reading computes no digest."""
     from bioheaders.cli import read_metadata

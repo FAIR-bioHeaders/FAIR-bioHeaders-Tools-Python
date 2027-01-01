@@ -12,7 +12,7 @@ import sys
 import tempfile
 import warnings
 import zlib
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from datetime import date
 from functools import partial
@@ -1098,7 +1098,7 @@ def _engine_metadata(path, format_name, data):
 
 def _convert_engine(args, data, output_format):
     """``convert``'s output from the engine, for the record already read and
-    validated (through the engine hooks); the toolkit's writer stores it."""
+    validated; the toolkit's writer stores it."""
     content = _engine.convert(data, output_format)
     write_text(content, args.output)
 
@@ -1831,7 +1831,7 @@ def _links_arguments(args_parser):
     )
 
 
-def _parent(path, kind=None):
+def _parent(path):
     """Return (computed checksum, header type, reason, metadata) for a candidate.
 
     The checksum is computed from the file's bytes (FAIR-bioHeaders-Specification R1 to R4).
@@ -1840,8 +1840,7 @@ def _parent(path, kind=None):
     otherwise unknown (``None``). When no checksum can be
     computed, the checksum and metadata are ``None`` and ``reason`` says why.
     """
-    if kind is None:
-        kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
+    kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
     if kind not in SEQUENCE_KINDS:
         return None, None, "unsupported file type", None
     with open_input(path) as stream:
@@ -1914,17 +1913,19 @@ def _verify_links(args, kind):
         (path, None, None, "unsupported file type", None) for path in args.parents
     ]
     supported = []  # (index into parents, path, kind)
+    # A parent that the engine cannot read by name, more than once: a pipe, or one
+    # that is missing, whose error comes after the target's.
+    others = []  # (index into parents, path)
     for index, path in enumerate(args.parents):
         parent_kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
-        if parent_kind in SEQUENCE_KINDS:
+        if parent_kind not in SEQUENCE_KINDS:
+            continue
+        if os.path.isfile(path) and os.access(path, os.R_OK):
             supported.append((index, path, parent_kind))
-    with ExitStack() as stack:
-        source = stack.enter_context(_rereadable(args.input))
-        # The engine reads files by name, and more than once.
-        sources = [
-            (stack.enter_context(_rereadable(path)), parent_kind)
-            for _, path, parent_kind in supported
-        ]
+        else:
+            others.append((index, path))
+    with _rereadable(args.input) as source:
+        sources = [(path, parent_kind) for _, path, parent_kind in supported]
         with _engine.gzip_errors(args.input, source):
             target, rows = _engine.verify_parent_links(
                 source, kind, sources, args.require_all, _announce
@@ -1934,18 +1935,19 @@ def _verify_links(args, kind):
         _integers.settle(data.__dict__)  # exact integers print exactly (R13)
         note_header_type(data.header_type())
         _warn_schema(data)
-        for (index, path, _), (copy, _), row in zip(supported, sources, rows):
-            parents[index] = (path,) + _engine_parent(path, copy, row.reference)
+        for (index, path, _), row in zip(supported, rows):
+            parents[index] = (path,) + _engine_parent(path, row.reference)
+        for index, path in others:
+            parents[index] = (path,) + _parent(path)
     warnings = [
         d.message for d in target.warnings() if d.code == "FHGFF3.directive-mismatch"
     ]
     return _links_report(args, data, parents, warnings)
 
 
-def _engine_parent(path, source, reference):
-    """``_parent``'s answer for the parent ``path`` from the engine's reading of it
-    (``source``, which may be a copy). ``_parent`` itself reads one that the engine
-    gives no exact answer for, such as a file it cannot read at all."""
+def _engine_parent(path, reference):
+    """``_parent``'s answer for the parent ``path`` from the engine's reading of it.
+    ``_parent`` itself reads one that the engine gives no exact answer for."""
     if reference.status == "read":
         if not _integers.exceeds_limits(reference.metadata):
             metadata = dict(reference.metadata)
@@ -1953,8 +1955,7 @@ def _engine_parent(path, source, reference):
     elif reference.status == "unread" and reference.exact:
         if not _engine.stale_int_limit(reference.reason):
             return None, None, reference.reason, None
-    with _engine.gzip_errors(path, source):
-        return _parent(source, FORMATS[_uncompressed_path(Path(path)).suffix.lower()])
+    return _parent(path)
 
 
 def _links_report(args, data, parents, warnings):

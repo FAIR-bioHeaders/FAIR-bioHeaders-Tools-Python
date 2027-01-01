@@ -124,7 +124,8 @@ own all-or-nothing and BGZF writers. What the toolkit adds to the engine's readi
 - data that still starts with the gzip magic is refused (`_engine._run`): the toolkit decompresses
   once, in `open_input`, and the engine would do it again;
 - `verify-links` compares `derivedFrom` and `genomeReference` itself (`cli._links_report`), on the
-  engine's reading of each parent (`ParentRow.reference`), and does not apply R17 to the target.
+  engine's reading of each parent (`ParentRow.reference`), and does not apply R17 to the target. A parent that is
+  a pipe is read in Python (`cli._parent`), without a copy.
 
 Two reports also have a Python version, which runs where the engine's would differ. Each such run
 is a `fallback` event, with a reason from `FALLBACK_REASONS`, in the file that

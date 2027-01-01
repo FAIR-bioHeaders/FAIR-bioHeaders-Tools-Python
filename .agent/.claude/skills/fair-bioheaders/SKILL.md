@@ -73,4 +73,4 @@ feature/model checks individually.
 
 ## Repository scope
 
-Use the installed toolkit’s version-matched supported commands. Record which backend was selected when a result depends on the Rust engine (the default) or the Python reader. Follow the commands and pins in [AGENTS.md](../../../../AGENTS.md).
+Use the installed toolkit’s version-matched supported commands. Follow the commands and pins in [AGENTS.md](../../../../AGENTS.md).

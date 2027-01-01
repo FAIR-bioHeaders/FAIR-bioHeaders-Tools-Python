@@ -389,16 +389,13 @@ def parse_snapshot(data: Union[bytes, bytearray]) -> dict:
         if kind is HEADER
     ]
     try:
-        header = load_yaml("\n".join(lines))
+        return load_yaml("\n".join(lines))
     except IntegerLimitError:
         raise  # R13's limit outcome: neither valid nor invalid, so no B1
     except Exception as error:  # any reader refusal is an unreadable carrier
         raise ModelCheckError(
             f"the FHGFF3 header cannot be read: {error}", "B1"
         ) from error
-    if not isinstance(header, dict):
-        raise ModelCheckError("the FHGFF3 header metadata must be an object", "B1")
-    return header
 
 
 def records_of(header: dict) -> List[dict]:

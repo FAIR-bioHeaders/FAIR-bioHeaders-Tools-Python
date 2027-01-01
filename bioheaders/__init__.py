@@ -187,6 +187,8 @@ def split_lines(content):
 def _bytes(value):
     if isinstance(value, str):
         value = value.encode("utf-8")
+    elif isinstance(value, (bytearray, memoryview)):
+        value = bytes(value)
     if not isinstance(value, bytes):
         raise TypeError("Expected bytes, text, or a readable stream")
     return value

@@ -337,37 +337,30 @@ D08_CASES = [
 ]
 
 
-@pytest.mark.parametrize(
-    "files, extra", [c[1:] for c in D08_CASES], ids=[c[0] for c in D08_CASES]
-)
-def test_links_genome_reference(metadata, tmp_path, monkeypatch, capsys, files, extra):
+#: The cases where nothing could be compared, and the one that matches.
+D08_STATUS = {
+    "matched": ("matched", 0),
+    "plain-fasta": ("not checked", 0),
+    "unsupported": ("not checked", 0),
+    "no-genome": ("not checked", 0),
+}
+
+
+@pytest.mark.parametrize("name, files, extra", D08_CASES, ids=[c[0] for c in D08_CASES])
+def test_links_genome_reference(
+    metadata, tmp_path, monkeypatch, capsys, name, files, extra
+):
     monkeypatch.chdir(tmp_path)
     reference = _reference_target(tmp_path)
-    for name, builder in files.items():
-        (tmp_path / name).write_bytes(builder(metadata))
+    for file, builder in files.items():
+        (tmp_path / file).write_bytes(builder(metadata))
     (code, out, _), spy = spied(
         monkeypatch, capsys, "verify-links", *extra, "ref.gff3", *files
     )
     assert spy.reports == 1
-    assert f"genomeReference {reference['accession']}: " in out
-
-
-def test_d08_cases_cover_every_status(metadata, tmp_path, monkeypatch, capsys):
-    """The D-08 cases reach every comparison status."""
-    statuses = set()
-    for name, files, extra in D08_CASES:
-        root = tmp_path / name
-        root.mkdir()
-        monkeypatch.chdir(root)
-        _reference_target(root)
-        for file, builder in files.items():
-            (root / file).write_bytes(builder(metadata))
-        _, out, _ = run_cli(
-            monkeypatch, capsys, "verify-links", *extra, "ref.gff3", *files
-        )
-        line = next(x for x in out.splitlines() if x.startswith("genomeReference"))
-        statuses.add(line.split(": ", 1)[1].split(" (", 1)[0])
-    assert statuses == {"matched", "not matched", "not checked"}
+    status, expected = D08_STATUS.get(name, ("not matched", 3))
+    assert out.startswith(f"genomeReference {reference['accession']}: {status} (")
+    assert code == expected
 
 
 def test_links_damaged_genome(metadata, tmp_path, monkeypatch, capsys):
@@ -432,16 +425,14 @@ def test_links_parent_over_the_integer_limit_is_a_limit_outcome(
 @pytest.mark.parametrize("extra", [(), ("--require-all",)])
 def test_links_refused_parent(name, extra, metadata, tmp_path, monkeypatch, capsys):
     """A parent whose header cannot be read never matches: it is ``not checked``,
-    with the reason, or an error if the header is not YAML."""
+    with the reason."""
     monkeypatch.chdir(tmp_path)
     _reference_target(tmp_path)
     (tmp_path / "g.fa").write_bytes(_refused_genome(metadata, REFUSED_GENOMES[name]))
     code, out, err = run_cli(
         monkeypatch, capsys, "verify-links", *extra, "ref.gff3", "g.fa"
     )
-    if code == 1:
-        assert out == "" and err
-        return
+    assert err == ""
     assert "g.fa: not checked (" in out and "matched (g.fa)" not in out
     assert code == (3 if extra else 0)
 
@@ -450,7 +441,7 @@ def test_links_parent_with_an_integer_over_pythons_limit(
     metadata, tmp_path, monkeypatch, capsys
 ):
     """A parent holding a 5,000-digit integer is read exactly (R13) and
-    matched."""
+    compared."""
     monkeypatch.chdir(tmp_path)
     _reference_target(tmp_path)
     data = _genome(metadata, seqcol_id=SEQCOL)
@@ -463,8 +454,8 @@ def test_links_parent_with_an_integer_over_pythons_limit(
     (code, out, err), spy = spied(
         monkeypatch, capsys, "verify-links", "ref.gff3", "g.fa"
     )
-    assert "Exceeds the limit" not in out + err
-    assert "g.fa: not checked" not in out
+    assert (code, err) == (3, "")
+    assert ": not matched (g.fa records seqcol_id SSS" in out
 
 
 def test_links_legacy_fhr_json_parent(metadata, family, monkeypatch, capsys):
@@ -508,8 +499,8 @@ def _legacy_file(record):
 
 @pytest.mark.parametrize("name", ["genome.fhr.fa", "target.fhp.fa"])
 def test_links_reads_a_named_pipe(family, name, monkeypatch, capsys):
-    """The engine reads files by name; an input that is not a regular file is
-    copied first."""
+    """The engine reads files by name, so a target that is a pipe is copied,
+    and a parent is read in Python, without a copy."""
     if not hasattr(os, "mkfifo"):
         return  # the session forbids skips
     monkeypatch.chdir(family)
@@ -628,9 +619,20 @@ def test_links_unreadable_input(family, unreadable, monkeypatch, capsys):
     finally:
         (family / unreadable).chmod(0o644)
     assert code == 1 and out == "" and spy.reports == 0
-    assert (
-        err.startswith("FHR: ") and unreadable in err and "Permission denied" in err
-    ), err
+    label = "FHP" if unreadable == "genome.fhr.fa" else "FHR"
+    assert err.startswith(f"{label}: [Errno 13] Permission denied: "), err
+    assert unreadable in err
+
+
+def test_links_target_errors_come_before_a_missing_parent(family, monkeypatch, capsys):
+    monkeypatch.chdir(family)
+    argv = ["verify-links", "target.fhp.fa", "missing.fa"]
+    code, out, err = run_cli(monkeypatch, capsys, *argv)
+    assert (code, out) == (1, "") and err.startswith("FHP: [Errno 2] ")
+    target = family / "target.fhp.fa"
+    target.write_bytes(target.read_bytes().replace(b"MKTAY", b"MKTAW"))
+    code, out, err = run_cli(monkeypatch, capsys, *argv)
+    assert (code, out, err) == (1, "", "FHP: Checksum verification failed\n")
 
 
 def test_links_stdin(family, monkeypatch, capsys):

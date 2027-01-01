@@ -13,8 +13,13 @@
   - A number with an exponent beyond 64 bits, such as `1.0e-9223372036854775808`.
   - In `verify` and `verify-links`, a number that is an integer only after rounding, such as
     `0.99999999999999999999` for a count.
-  - Data that still starts with the gzip signature after decompression, from standard input or
-    given to the library: `the data is still gzip-compressed; decompress it first`.
+  - Data that still starts with the gzip signature after decompression, when `verify -` or a
+    library method such as `input_fasta` reads it: `the data is still gzip-compressed;
+    decompress it first`.
+  - In `convert` to YAML, FASTA, GFA or GFF3, a record whose output would be over the limit of
+    20,000 YAML nodes. Such an output failed `validate`.
+  - In the library, text given to `bioheaders.load_yaml` that is not a mapping, such as a list or
+    an empty text. It returned the value or `None`.
 
   `verify-links` no longer reads its files again when one changes during the run; it stops with
   an error.

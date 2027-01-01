@@ -18,6 +18,7 @@ import json
 import os
 import re
 import stat
+import sys
 import warnings
 from collections import deque
 from contextlib import contextmanager
@@ -155,10 +156,10 @@ def start():
     """Check the engine when ``bioheaders`` is imported."""
     _check_installed()
     if os.environ.get("BIOHEADERS_ENGINE", "").strip().lower() == "python":
-        warnings.warn(
-            "BIOHEADERS_ENGINE=python has no effect: the Python reader was removed. "
-            "fair-bioheaders 0.14.1 is the last release with it",
-            stacklevel=3,
+        print(
+            "bioheaders: warning: BIOHEADERS_ENGINE=python has no effect: the Python "
+            "reader was removed. fair-bioheaders 0.14.1 is the last release with it",
+            file=sys.stderr,
         )
 
 
@@ -783,8 +784,8 @@ class _Announced:
     """A binary output that calls ``announce`` once, before its first write.
 
     The engine writes nothing until it has computed and validated the
-    stamped header, which is where the Python path prints its
-    required-value warnings, so they come at the same point."""
+    stamped header, which is where ``combine`` prints its
+    required-value warnings."""
 
     def __init__(self, stream, announce):
         self.stream = stream
@@ -823,7 +824,8 @@ def convert(record, output_format):
         source, from_container="metadata-json", to=FORMS[output_format]
     )
     if not result.written:
-        _raise_engine(result.diagnostic, record.__dict__)
+        # A line would be one of the output, which is not written.
+        _raise_engine(result.diagnostic, record.__dict__, numbered=False)
     return result.output.decode("utf-8")
 
 
