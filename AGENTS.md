@@ -110,24 +110,17 @@ The Galaxy wrappers are not in this repository: `galaxy/tools/fair_bioheaders` s
 `bioheaders/_engine.py` is the adapter to the `fair-bioheaders-tools` engine (the Rust
 read/validate/verify core and its PyO3 wheel, built in FAIR-bioHeaders-Tools under `crates/`).
 The engine is a required dependency and the default backend; `import bioheaders` raises
-`ImportError` when it is missing or has another ABI (no silent fallback).
+`EngineRequiredError` when it is missing or has another ABI (no silent fallback).
 `BIOHEADERS_ENGINE=python` or `bioheaders.set_engine("python")` selects the pure-Python reader,
-which will be removed. With the engine (ABI 0.8), `strip` and `verify-links` also
-run through it (`Engine.strip`, `Engine.verify_parent_links`; specs/006-engine-strip-verify-links):
-the output and error text stay the Python path's, `strip` keeps the Python atomic/BGZF writer,
-and a legacy `/fhr.json` parent, stdin, non-regular and unreadable inputs stay on the Python
-path. Since ABI 0.6 the engine reads the `verify-links` target and parents by path, in chunks, so
-no run is too large for it (no size limit); an input changed after the toolkit checked it
-(another file at the path, or no longer a regular file) falls back as `changed`. Each such
-fallback is a `fallback` event in `BIOHEADERS_ENGINE_TRACE`; `pytest.yaml` fails
-on divergences (`python-accepted`, `scripts/check_engine_trace.py`). Since ABI 0.3 the writers
-run through it too (`Engine.combine`, `Engine.convert`, `Engine.vital_stats`;
-specs/007-engine-writers): `combine`'s stamped output (streamed into the toolkit's writer),
-`convert`'s JSON/YAML/header text (from the metadata file, or only the leading header block of a
-sequence file) and `metadata --stats-from`'s statistics. Stdin, non-regular inputs (a FIFO or
-process substitution, including `--stats-from`), BGZF outputs, JSON-LD/HTML forms, `convert` input
-over 64 MiB (`BIOHEADERS_ENGINE_CONVERT_LIMIT`) and engine limits the Python path lacks fall back,
-traced. Since ABI 0.4 `gff3.header_report` (gff3-validator's `headers` extra) runs through
+which will be removed. **An engine rejection is final**: `_engine._raise_engine`
+raises the engine's error, and the Python reader does not run for it (`tests/engine_rejection_test.py`).
+`_engine._hint` rewords only messages that would show a schema pattern. `strip`, `verify-links`,
+`combine`, `convert` and `metadata --stats-from` run through the engine for every input: standard
+input and non-regular files are copied to a temporary file first (`cli._rereadable`), `convert` hands
+over the record as JSON, and the toolkit keeps its own all-or-nothing and BGZF writers. The remaining
+cases the Python path decides (`FALLBACK_REASONS`: a legacy `/fhr.json` parent, non-regular parents,
+long integers, scalars the engine reads otherwise, engine limits) are `fallback` events in
+`BIOHEADERS_ENGINE_TRACE`, which `scripts/check_engine_trace.py` counts in `pytest.yaml`. Since ABI 0.4 `gff3.header_report` (gff3-validator's `headers` extra) runs through
 it too (`Engine.gff3_header_report`; specs/008-engine-header-report): the engine's report is
 returned only when it is the reference's in full. These fall back, traced:
 - arguments the Python path refuses (`argument-type`: a bytes path, a tuple genome);
@@ -172,7 +165,6 @@ Since ABI 0.5, two more paths run through the engine.
     artifact or base file's SHA-256 (`bundle-mismatch`, against `fair_bioheaders_tools.fhgm_bundle`);
   - `python-raises`;
   - engine limits;
-  - `inexact-message`;
   - a run touching a pinned divergence (`divergence`: decision 9's ECMA-262
     whitespace, K3's Unicode version, or a header number Python reads otherwise,
     `python-number`);
@@ -202,14 +194,13 @@ Since ABI 0.5, two more paths run through the engine.
   engine passes the record as Python reads it, or cannot read an exponent
   beyond 64 bits) and `surrogate` (a quoted surrogate escape, which no
   engine string holds), in `verify`, `verify-links`, the read hooks,
-  `validate`, `convert` and `combine`; otherwise the engine's error stands
-  (`python-accepted`), and the Python run's output is dropped. `verify` and
+  `validate`, `convert` and `combine`; otherwise the engine's error stands.
+  `verify` and
   the read hooks keep a stream's bytes up to `REPLAY_LIMIT` (64 MiB), and
   past it its header block, for the Python reader (the checksum's digest is
   the engine's); where neither is kept the engine's verdict stands, traced
   `unchecked`, which the trace check fails on. A read hook's input, a
-  decompressed `verify` stream, or the decompressed header block `convert`
-  hands the engine, that starts with the gzip magic takes the Python path
+  decompressed `verify` stream, that starts with the gzip magic takes the Python path
   (`gzip-magic`): the toolkit decompresses once, in `open_input`, and the
   engine would sniff and decompress it again.
 

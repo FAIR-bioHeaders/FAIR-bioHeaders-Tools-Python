@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **The engine's error messages are now the toolkit's** (FAIR-bioHeaders/FAIR-bioHeaders-Tools#215).
+  Before, the toolkit ran the old Python reader again on every rejected file to word the error.
+  The same files are accepted and rejected, with the same exit codes; **scripts that match exact
+  error text may need a change**:
+  - YAML errors are one line and name the line: `found duplicate key 'genome' (line 12)`.
+    In the library they are both `yaml.YAMLError` and `ValueError`, or `ValueError` alone.
+  - Schema errors name the exact field: `$.assemblySoftware[0].uri`, not the whole
+    `$.assemblySoftware`. An error about `schema` or `schemaVersion` comes first.
+  - A blank value and one with a line break are described in words, not by a pattern, and a
+    checksum in the wrong form is reported as rule R4.
+  - For a `ValidationError`, `validator` and `validator_value` no longer name the schema keyword;
+    use the message and `json_path`.
+- Standard input, pipes, `.gz` and `.bgz` output and JSON-LD or HTML input now go through the
+  engine in `combine`, `convert`, `strip`, `verify-links` and `metadata --stats-from`. Input
+  that is not a regular file is first copied to the temporary directory (`TMPDIR`).
+  `BIOHEADERS_ENGINE_CONVERT_LIMIT` no longer has an effect.
+- A missing or incompatible engine raises `bioheaders.EngineRequiredError`, an `ImportError`.
+
 - **New command `bioheaders migrate`**: moves an FHR 2.x, FHP 1.x or FHGFF3 1.x file, or YAML
   or JSON metadata, to FHR 3.0, FHP 2.0 or FHGFF3 2.0 (Specification v1.0.0;
   FAIR-bioHeaders/FAIR-bioHeaders-Tools specs/020 contracts/migrate.md). The input is never

@@ -504,34 +504,18 @@ def test_plain_and_gzip_hook_inputs_stay_on_the_engine(monkeypatch, tmp_path):
     assert not trace.exists()
 
 
-def test_rust_validate_never_passes_a_blocked_record(rust, monkeypatch, tmp_path):
+def test_rust_validate_never_passes_a_blocked_record(rust, monkeypatch):
     """Review 6091339996 finding 1 (PR #217): when the engine blocks validation
-    (here the metadata_bytes limit on the serialised record, a framing-layer
-    limit), fhr_validate does not return success. A malformed record raises the
-    Python reader's exception; a well-formed one raises the engine's limit,
-    recorded as a deliberate divergence (kept out of the suite-wide trace)."""
-    import json
-
-    from jsonschema.exceptions import ValidationError
-
-    trace = tmp_path / "divergences.jsonl"
-    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
-
+    (here the metadata_bytes limit on the serialised record), fhr_validate raises
+    the engine's limit, for a well-formed and for a malformed record."""
     monkeypatch.setattr(bioheaders, "MAX_METADATA_BYTES", 1024)
     record = bioheaders.fhr()
     record.input_fasta(fasta())
     record.__dict__["x-pad"] = "y" * 2048
-    record.__dict__["masking"] = "maybe"
-    with pytest.raises(ValidationError) as error:
-        record.fhr_validate()
-    assert error.value.json_path == "$.masking"
-    record.__dict__["masking"] = "soft-masked"
-    with pytest.raises(ValueError, match="Metadata input exceeds the .* size limit"):
-        record.fhr_validate()
-    events = [json.loads(line) for line in trace.read_text().splitlines()]
-    assert [(e["event"], e["code"]) for e in events] == [
-        ("python-accepted", "LIMIT.metadata-bytes")
-    ]
+    for masking in ("maybe", "soft-masked"):
+        record.__dict__["masking"] = masking
+        with pytest.raises(ValueError, match="exceeds the .* size limit"):
+            record.fhr_validate()
 
 
 def test_rust_verify_command(rust, tmp_path):

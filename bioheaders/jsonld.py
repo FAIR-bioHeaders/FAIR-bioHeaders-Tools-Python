@@ -253,6 +253,17 @@ def link_problem(value):
     return f"uses the URI scheme {scheme!r}"
 
 
+def link_problem_message(value):
+    """Why the link ``value`` is refused (R14), or None when it is accepted."""
+    problem = link_problem(value)
+    if problem is None:
+        return None
+    return (
+        f"the value {problem}; links must use an accepted scheme "
+        f"({', '.join(LINK_SCHEMES)}; docs/FORMAT.md R14)"
+    )
+
+
 def check_links(record, body, what="JSON-LD"):
     """Refuse a record whose IRI-valued fields use a scheme other than
     ``LINK_SCHEMES`` (FAIR-bioHeaders-Specification docs/FORMAT.md R14)."""

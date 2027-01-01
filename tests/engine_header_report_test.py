@@ -68,6 +68,14 @@ def both(path, genome=None, trace=None):
     expected = outcome("python", path, genome)
     events(trace)
     got = outcome("rust", path, genome)
+    # A YAML error's text is the engine's own; the results are the same.
+    for kind, *rest in (expected, got):
+        report = rest[0]
+        if kind != "report":
+            continue
+        if report["yaml"]["ok"] is False:
+            assert report["yaml"]["message"]
+            report["yaml"]["message"] = "YAML"
     assert got == expected, (path, genome)
     return events(trace)
 
@@ -138,7 +146,7 @@ def test_fallbacks_are_traced_and_agree(trace, tmp_path):
     valid = (ROOT / "examples/fhgff3/annotation.fhgff3.gff3").read_bytes()
     syntax = tmp_path / "syntax.gff3"
     syntax.write_bytes(b"##gff-version 3\n#~a: b: c\n")
-    assert [e["reason"] for e in both(syntax, None, trace)] == ["inexact-message"]
+    assert both(syntax, None, trace) == []
     target = tmp_path / "valid.gff3"
     target.write_bytes(valid)
     bad_genome = tmp_path / "bad.fa"

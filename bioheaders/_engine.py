@@ -3,38 +3,26 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """The Rust engine backend, the default (Project 14).
 
-``set_engine("python")`` or ``BIOHEADERS_ENGINE=python`` (read once, at import)
-selects the pure-Python reader instead, until it is removed. The engine reads,
-validates and verifies FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML/JSON metadata
-(the ``fair-bioheaders-tools`` package), and does the ``strip`` and
-``verify-links`` commands' framing, checksums and parent-link verdicts (ABI
-0.2). Since ABI 0.5 ``verify-links`` reads every parent as the Python reader
-does from the engine's single scan of it (``ParentRow.reference``), so its
-``derivedFrom`` and ``genomeReference`` (D-08) comparisons are the Python
-path's own over the same values, and the FHGM model checks, themselves opt-in,
-(``fhgm.check_models``) run in the engine. Since ABI 0.6 the engine reads
-the ``verify-links`` target and parents by path, in chunks, so no run is too
-large for it. Writers (including ``strip``'s
-atomic and BGZF output), exports, assessment, JSON-LD and microdata stay in
-Python. So do the ``verify-links`` runs the engine does not cover, such as
-non-regular inputs and parents the Python reader raises on. Since ABI 0.3
-the writers go through it too: ``combine``'s checksum stamping and output
-bytes, ``convert``'s JSON, YAML and FASTA/GFA/GFF3 header output, and
-``metadata --stats-from``'s statistics. They stay in Python for standard
-input, BGZF (``.gz``/``.bgz``) output, the JSON-LD and HTML forms,
-``convert`` inputs over ``CONVERT_BUFFER_LIMIT``, and inputs an engine limit
-refuses that the Python path accepts. Each such fallback is recorded as a
-``fallback`` event in ``BIOHEADERS_ENGINE_TRACE`` (``FALLBACK_REASONS``).
+The engine (the ``fair-bioheaders-tools`` package) reads, validates and verifies
+FASTA, GFA, FHP-FASTA and FHGFF3 headers and YAML and JSON metadata, and does
+the work of ``strip``, ``verify-links``, ``combine``, ``convert``,
+``metadata --stats-from``, ``gff3.header_report`` and the FHGM model checks.
+JSON-LD, HTML microdata, assessment, the BGZF writer and the all-or-nothing file
+writer are the toolkit's own.
 
-With the engine selected, verdicts, checksums and metadata values come from the
-engine. When the engine reports a failure and the input can be read again, the
-Python reader is replayed on the same bytes so that the exception class, its
-message and a schema error's ``json_path`` stay exactly as they were; where the
-Python reader accepts what the engine rejects (the deliberate decision-9
-changes: ECMA-262 ``pattern`` and deterministic ``format: uri``), an
-engine-derived exception of the same class is raised instead. An engine that is
-not installed, or is an incompatible version, raises ``ImportError``, also on
-``import bioheaders``; there is no silent fallback.
+**The engine's answer stands.** When it rejects an input, its error is raised,
+with its text and as the exception class of its layer (``_raise_engine``); the
+Python reader does not run. ``_hint`` replaces the few messages that only show a
+schema pattern.
+
+The Python path still decides in the cases of ``FALLBACK_REASONS``, mostly
+numbers, integers and characters the engine reads otherwise. Each one is
+recorded as a ``fallback`` event in ``BIOHEADERS_ENGINE_TRACE``.
+
+``set_engine("python")`` or ``BIOHEADERS_ENGINE=python`` (read once, at import)
+selects the pure-Python reader instead, until it is removed. An engine that is
+not installed, or is an incompatible version, raises ``EngineRequiredError`` (an
+``ImportError``), also on ``import bioheaders``.
 """
 
 import io
@@ -84,16 +72,6 @@ def _environment_bytes(name, default):
     return int(value)
 
 
-#: Bytes of ``convert`` input handed to the engine in memory. A YAML or JSON
-#: metadata file is passed whole (its size on disk is checked first); a
-#: FASTA/GFA/GFF3 input passes only its leading header block (the bytes
-#: before the first record, decompressed and read as a stream; the toolkit
-#: has already read the whole file), so its size does not matter. The engine
-#: holds about two to three times what it is given while converting. Larger
-#: inputs stay on the Python path (``size-limit``).
-#: ``BIOHEADERS_ENGINE_CONVERT_LIMIT`` (bytes, read at import) overrides the
-#: default of 64 MiB, the toolkit's metadata size limit.
-CONVERT_BUFFER_LIMIT = _environment_bytes("BIOHEADERS_ENGINE_CONVERT_LIMIT", 64 * 2**20)
 #: Largest file ``gff3.header_report`` hands to the engine, for the GFF3 and
 #: for the genome alike: each is read into memory whole (the Python path
 #: streams them), and a genome path costs a second scan of the GFF3, the
@@ -135,16 +113,20 @@ def install_hint():
     )
 
 
+class EngineRequiredError(ImportError):
+    """The Rust engine is missing, or is not the version this toolkit needs."""
+
+
 def _check_installed():
     try:
         import fair_bioheaders_tools
     except ImportError as error:
-        raise ImportError(
+        raise EngineRequiredError(
             "the rust backend needs the fair-bioheaders-tools engine "
             f"(ABI {REQUIRED_ABI}); {install_hint()}"
         ) from error
     if fair_bioheaders_tools.ABI_VERSION != REQUIRED_ABI:
-        raise ImportError(
+        raise EngineRequiredError(
             f"fair-bioheaders-tools {fair_bioheaders_tools.__version__} has engine ABI "
             f"{fair_bioheaders_tools.ABI_VERSION}; this toolkit needs ABI {REQUIRED_ABI}; "
             f"{install_hint()}"
@@ -379,30 +361,112 @@ def _errors(report, layers):
     ]
 
 
-def _raise_engine(diagnostic, schema=None):
-    """An exception of the class the Python reader raises for this layer."""
+def _yaml_error(message):
+    """A YAML rejection is both a ``yaml.YAMLError`` and a ``ValueError``, so a
+    caller that catches either one catches it."""
+    import yaml
+
+    class MetadataYAMLError(yaml.YAMLError, ValueError):
+        pass
+
+    return MetadataYAMLError(message)
+
+
+def _first_error(report):
+    """The error of a rejected ``report`` to raise: the engine's first, but of
+    several schema errors one about the record's own ``schema`` or
+    ``schemaVersion``, which explains the others (a record that cites another
+    header type's schema lacks that type's fields)."""
+    first = report.first_error()
+    if first is not None and first.layer == "schema":
+        for diagnostic in _errors(report, ("schema",)):
+            if diagnostic.json_pointer in ("/schema", "/schemaVersion"):
+                return diagnostic
+    return first
+
+
+def _raise_engine(diagnostic, record=None):
+    """Raise the engine's ``diagnostic`` as the exception class of its layer.
+    ``record`` is the metadata it is about, when it could be read."""
     from . import NonFiniteValueError, selection
 
+    record = record if isinstance(record, dict) else {}
     if diagnostic.code == "V4.unsupported-version":
+        schema = record.get("schema")
         parsed = selection.parse(schema)
         raise selection.UnsupportedSchemaVersion(schema, parsed[0] if parsed else "FHR")
     if diagnostic.rule == "R13":
         raise NonFiniteValueError(diagnostic.message)
     if diagnostic.layer == "schema":
-        raise _validation_error(diagnostic)
-    raise ValueError(diagnostic.message)
+        raise _validation_error(diagnostic, record)
+    message = diagnostic.message.replace(
+        "PyYAML refuses this flow collection",
+        "a YAML [...] or {...} collection is not written correctly",
+    )
+    if diagnostic.layer == "yaml" and diagnostic.header_line is not None:
+        if " line " not in message:
+            message += f" (line {diagnostic.header_line})"
+    if diagnostic.code == "YAML.syntax":
+        raise _yaml_error(message)
+    raise ValueError(message)
 
 
-def _validation_error(diagnostic):
+#: The engine's message for an older record with an extension field, which shows
+#: the schema's own rule: ``{"pattern":"^x-"} is not allowed for "x-note"``.
+_OLD_EXTENSION = re.compile(r'\{"pattern":"\^x-"\} is not allowed for (".*")$', re.S)
+#: How the engine's message shows the rules against a line break in a value and
+#: against a blank value.
+_NO_LINE_BREAK = "should not be valid under {'pattern': '\\n'}"
+_NOT_BLANK = r"does not match '[^\\t-\\r \\x1c-\\x1f"
+#: How the engine's message shows the link rule of the v1.0.0 schemas (R14).
+_LINK_PATTERN = "[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp]"
+
+
+def _hint(diagnostic, path, record):
+    """The toolkit's message where the engine's only shows a schema pattern or
+    lacks the usual fix, else the engine's message."""
+    from . import old_extension_message, quoted_number_message
+    from .jsonld import link_problem_message
+
+    message = diagnostic.message
+    value = record
+    try:
+        for part in path:
+            value = value[part]
+    except (KeyError, IndexError, TypeError):
+        value = None
+    if isinstance(value, str) and "does not match" in message:
+        if _LINK_PATTERN in message:
+            return link_problem_message(value) or message
+    if isinstance(value, str) and message.endswith(_NO_LINE_BREAK):
+        return f"{value!r} must not contain a line break"
+    if isinstance(value, str) and _NOT_BLANK in message and not value.strip():
+        return f"{value!r} must not be blank"
+    old = _OLD_EXTENSION.fullmatch(message)
+    if old:
+        return old_extension_message(json.loads(old.group(1)))
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if number and message.endswith("is not of type 'string'"):
+        if path and isinstance(path[-1], str) and path[-1] != "schemaVersion":
+            return quoted_number_message(message)
+    return message
+
+
+def _validation_error(diagnostic, record):
     from jsonschema.exceptions import ValidationError
 
     path = deque()
-    pointer = diagnostic.json_pointer or ""
-    for part in pointer.split("/")[1:]:
+    value = record
+    for part in (diagnostic.json_pointer or "").split("/")[1:]:
         part = part.replace("~1", "/").replace("~0", "~")
-        path.append(int(part) if part.isdigit() else part)
+        index = isinstance(value, list) or (value is None and part.isdigit())
+        path.append(int(part) if index and part.isdigit() else part)
+        try:
+            value = value[path[-1]]
+        except (KeyError, IndexError, TypeError):
+            value = None
     validator = diagnostic.rule if diagnostic.rule in ("R4", "C1") else "pattern"
-    message = diagnostic.message
+    message = _hint(diagnostic, path, record)
     if diagnostic.rule == "R4" and not message.startswith("R4:"):
         message = f"R4: {message}"
     return ValidationError(
@@ -418,31 +482,16 @@ def _write_trace(record):
             stream.write(json.dumps(record) + "\n")
 
 
-def _trace(event, diagnostic):
-    """Record a divergence (engine rejects, Python reader accepts; event
-    ``python-accepted``) in the trace; evidence for Tools#208 FR-062."""
-    _write_trace(
-        {
-            "event": event,
-            "code": diagnostic.code,
-            "rule": diagnostic.rule,
-            "message": diagnostic.message,
-        }
-    )
-
-
 #: Why a command run with the engine selected took the Python path instead.
 FALLBACK_REASONS = (
     "stdin",  # standard input
     "non-regular",  # an input that is not a regular file
     "unreadable",  # an input the toolkit could not read (OSError)
     "changed",  # an input that changed after the toolkit checked it (ValueError)
-    "size-limit",  # more than CONVERT_BUFFER_LIMIT or HEADER_REPORT_BUFFER_LIMIT bytes
+    "size-limit",  # more than HEADER_REPORT_BUFFER_LIMIT bytes
     "parent-limit",  # more than LINKS_PARENT_LIMIT parents
     "label-limit",  # a file name over LINKS_LABEL_LIMIT bytes, or undecodable
     "r17-only",  # a target whose only engine errors are header-family (R17)
-    "form",  # a JSON-LD or HTML microdata input or output
-    "bgzf-output",  # a .gz/.bgz output (the toolkit's BGZF writer)
     "engine-limit",  # an engine limit refused what the Python path accepts
     "inexact-message",  # a message (or parent reason) that is the engine's text
     "python-raises",  # the Python path raises (an unreadable parent)
@@ -612,20 +661,14 @@ def python_reads(errors):
 
 def _read_failed(record, python_reader, replay, errors, command):
     """A read hook's engine rejection (``errors``, framing or YAML): the
-    Python reader's exception when it rejects the replayed bytes too; its
-    reading of them, installed in ``record``, when the engine failed only to
-    read scalars Python reads (``python_reads``); else the engine's error.
-    The engine's error also stands, traced ``unchecked``, when the bytes
-    are gone."""
-    if replay is None:
-        _unchecked(command, errors[0])
-        _raise_engine(errors[0])
-    reading = python_reader(replay)  # raises the reference exception if Python agrees
+    engine's error, unless it failed only to read scalars the Python reader
+    reads (``python_reads``), whose reading is then installed in ``record``."""
     reason = python_reads(errors)
-    if reason is not None:
+    if reason is not None and replay is not None:
         trace_fallback(command, reason)
-        return _install(record, reading.__dict__)
-    _trace("python-accepted", errors[0])
+        return _install(record, python_reader(replay).__dict__)
+    if reason is not None:
+        _unchecked(command, errors[0])
     _raise_engine(errors[0])
 
 
@@ -731,8 +774,7 @@ def validate(record, python_validate):
     Success needs the engine's ``valid`` outcome: every required layer passed.
     Any other outcome (an error in any layer, including a framing-layer limit
     such as ``metadata_bytes`` on the serialised record, or a required layer
-    that did not run) raises: the Python reader's exception when it rejects
-    the record too, else the engine's first error."""
+    that did not run) raises the engine's first error."""
     data = record.__dict__
     if _has_surrogate(data):
         # Read from a "\ud800" escape: no engine string can hold it.
@@ -755,12 +797,10 @@ def validate(record, python_validate):
     report = _native_engine()._run("validate", text.encode("utf-8"), "metadata-json")
     if report.valid:
         return None
-    error = report.first_error()
-    python_validate()  # raises the reference exception when Python agrees
+    error = _first_error(report)
     if error is None:  # not reachable: a non-valid outcome carries an error
         raise ValueError(f"metadata validation outcome: {report.outcome}")
-    _trace("python-accepted", error)
-    _raise_engine(error, data.get("schema"))
+    _raise_engine(error, data)
 
 
 def python_reading_passes(report):
@@ -800,20 +840,24 @@ def _python_verdict(report):
     return "python-number" if python_reading_passes(report) else None
 
 
-def _verify_failed(report, python_verify):
-    """Raise for a report that is not ``valid``: the Python reader's exception
-    when ``python_verify`` rejects too (after the output it printed), else
-    the engine's first error. Returns ``(reason, run)`` instead when Python
-    accepts and its verdict stands (``_python_verdict``): ``run`` is its
-    ``_Recorded`` run, whose output the caller emits. Output of a Python
-    run whose verdict does not stand is dropped."""
-    error = report.first_error()
-    run = _recorded(python_verify)  # raises the reference exception when Python agrees
-    reason = _python_verdict(report)
-    if reason is not None:
-        return reason, run
-    _trace("python-accepted", error)
-    _verify_engine_error(report)
+def _verify_failed(report, python_verify, announce):
+    """Raise the engine's first error for a report that is not ``valid``, after
+    ``announce`` has seen the record. Returns ``(reason, run)`` instead when the
+    Python path must decide: the record holds an integer over the toolkit's
+    limit, or the engine only failed to read scalars Python reads
+    (``_python_verdict``). ``run`` is then the Python path's ``_Recorded`` run,
+    whose output the caller emits."""
+    metadata = report.metadata
+    if isinstance(metadata, dict) and python_int_limit(metadata):
+        reason = "integer-limit"
+    else:
+        reason = _python_verdict(report)
+    if reason is None:
+        _verify_engine_error(report, announce)
+    if python_verify is None:
+        _unchecked("verify", report.first_error())
+        _verify_engine_error(report, announce)
+    return reason, _recorded(python_verify)
 
 
 def _python_verify_run(report, replay, tee, container, python_verify):
@@ -837,7 +881,7 @@ def _python_verify_run(report, replay, tee, container, python_verify):
     return lambda: python_verify(io.BytesIO(block), computed)
 
 
-def verify(path, kind, open_input, python_verify):
+def verify(path, kind, open_input, python_verify, announce):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
     ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order.
@@ -846,21 +890,15 @@ def verify(path, kind, open_input, python_verify):
     ``verify`` with its output: it reads ``replay`` (a stream) or else
     ``path``, compares the checksum with ``computed`` when given (the
     engine's digest, for a stream's header block), and returns the record.
-    It runs again when the engine rejects the input, or the record holds an
-    integer over Python's limit: its exception is raised when it rejects;
-    when its verdict stands its output is written and None returned (the
-    Python path ran: ``integer-limit``, or ``python-number`` and
-    ``surrogate`` for scalars Python reads otherwise; see
-    ``_python_verdict``). An I/O error on a regular file raises the Python
-    reader's error when it fails too."""
+    It runs only for a record with an integer over Python's limit
+    (``integer-limit``) or with scalars the engine cannot read that Python
+    reads (``python-number``, ``surrogate``; see ``_python_verdict``); its
+    output is then written and None returned. Any other rejection raises the
+    engine's error, after ``announce(metadata)``."""
     container = {"fasta": "fasta", "gfa": "gfa", "gff3": "gff3"}[kind]
     if path != "-" and os.path.isfile(path):
         # The engine reads (and decompresses) the file itself: no Python loop.
-        try:
-            report = _native_engine().verify(path, container=container)
-        except OSError:
-            _recorded(python_verify)  # raises the reference I/O error
-            raise
+        report = _native_engine().verify(path, container=container)
         over = report.valid and python_int_limit(report.metadata)
         python = python_verify
     else:
@@ -887,10 +925,7 @@ def verify(path, kind, open_input, python_verify):
             _recorded(python).emit()  # raises the Python reader's error
             return None
     if not report.valid:
-        if python is None:
-            _unchecked("verify", report.first_error())
-            _verify_engine_error(report)
-        reason, run = _verify_failed(report, python)
+        reason, run = _verify_failed(report, python, announce)
         trace_fallback("verify", reason)
         run.emit()
         return None
@@ -902,33 +937,26 @@ def verify(path, kind, open_input, python_verify):
     return report.metadata, warnings
 
 
-def _verify_engine_error(report):
+def _verify_engine_error(report, announce):
     """Raise the engine's first error of a report that is not ``valid``."""
-    error = report.first_error()
+    error = _first_error(report)
+    metadata = report.metadata
+    if isinstance(metadata, dict) and error.layer not in ("framing", "yaml"):
+        announce(metadata)
     if error.layer == "checksum" and error.code == "R3.checksum-mismatch":
         raise ValueError("Checksum verification failed")
-    _raise_engine(error, (report.metadata or {}).get("schema"))
+    _raise_engine(error, metadata)
 
 
-def strip(path, kind, output, python_strip):
+def strip(path, kind, output):
     """``strip`` of a regular file through the engine (framing only), writing
     the plain payload to ``output`` (a binary file object, or a path such as
-    the null device). A framing rejection raises the Python reader's
-    exception (``python_strip`` reads the input again and raises it), else
-    the engine's diagnostic; payload bytes already written before a late
-    rejection stay in ``output``, so the caller's writer must discard it
-    (``write_output`` does). An I/O error (``OSError``) replays the Python
-    reader first, so an unreadable input fails with the Python reader's
-    error; only if Python reads the input does the engine's error stand."""
-    try:
-        result = _native_engine().strip(path, container=kind, output=output)
-    except OSError:
-        python_strip()  # raises the reference I/O error when Python agrees
-        raise
+    the null device). Payload bytes already written before a late rejection
+    stay in ``output``, so the caller's writer must discard it
+    (``write_output`` does)."""
+    result = _native_engine().strip(path, container=kind, output=output)
     if not result.stripped:
-        python_strip()  # raises the reference exception when Python agrees
-        _trace("python-accepted", result.diagnostic)
-        raise ValueError(result.diagnostic.message)
+        _raise_engine(result.diagnostic)
     return result
 
 
@@ -943,7 +971,7 @@ class Fallback:
         self.run = run
 
 
-def verify_parent_links(target, kind, parents, require_all, python_target):
+def verify_parent_links(target, kind, parents, require_all, python_target, announce):
     """``verify-links`` verdicts through the engine.
 
     ``target`` is the target file's path and ``parents`` holds ``(label,
@@ -954,9 +982,8 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
     file, or replaced by another file during the call) changed after the
     caller checked it and is ``Fallback("changed")``. Nothing has been
     printed then. Returns the engine's ``ParentLinkReport`` when the target
-    is valid. When it is not, raises the Python reader's exception
-    (``python_target`` repeats the Python target checks and raises it,
-    after its output), else the engine's first target error. Returns a
+    is valid. When it is not, raises the engine's first target error, after
+    ``announce(metadata)``. Returns a
     ``Fallback`` instead, for the caller to keep the Python path:
     ``r17-only`` when the target's only errors are header-family errors
     (R17, ``family`` layer), which ``verify-links`` has never applied
@@ -982,7 +1009,7 @@ def verify_parent_links(target, kind, parents, require_all, python_target):
             d.layer == "family" and d.code != "R11.raw-record-marker" for d in errors
         ):
             return Fallback("r17-only")
-        reason, run = _verify_failed(report.target, python_target)
+        reason, run = _verify_failed(report.target, python_target, announce)
         return Fallback(reason, run)
     if python_int_limit(report.target.metadata):
         return Fallback("integer-limit")
@@ -1113,9 +1140,6 @@ def fhgm_check_models(data, predecessors, report, entry):
     ):
         trace_fallback(command, "bundle-mismatch")
         return None
-    if result.inexact:
-        trace_fallback(command, "inexact-message")
-        return None
     if result.effective_divergences:
         # A pinned divergence touched (decision 9's `\s` or `.`, K3's
         # Unicode data, or a `repr` on another Unicode version): the
@@ -1152,98 +1176,69 @@ def _limit(diagnostic):
     return diagnostic.code.startswith("LIMIT.")
 
 
-def combine(metadata, metadata_format, sequence, kind, output, announce, python):
+def combine(
+    metadata, metadata_format, sequence, kind, output, announce, python, record
+):
     """``combine`` of a regular-file sequence through the engine (ABI 0.3): the
     engine reads ``metadata`` (a path in ``metadata_format``), strips and
     hashes ``sequence`` once, validates the stamped record and then writes
     the combined file into ``output`` (a binary file object), calling
     ``announce`` just before the first byte.
 
-    Returns None when the engine wrote the file. On a rejection, ``python``
-    (the Python path's header computation, which reads the sequence again)
-    raises the reference exception; if it does not, an engine limit, or a
-    scalar the engine cannot read that Python reads (``python_reads``),
-    returns its ``(lead, header)`` for the caller to write the Python way (a
-    traced ``engine-limit``, ``python-number`` or ``surrogate`` fallback;
-    the Python path validated its own reading through the engine), and
-    anything else raises the engine's diagnostic (a ``python-accepted``
-    divergence). An I/O error replays ``python`` first, as ``strip`` does."""
+    Returns None when the engine wrote the file. For an engine limit, or a
+    scalar the engine cannot read that Python reads (``python_reads``), it
+    returns ``python()``, the Python path's ``(lead, header)``, for the caller
+    to write the Python way (a traced ``engine-limit``, ``python-number`` or
+    ``surrogate`` fallback). Any other rejection raises the engine's error."""
     stream = _Announced(output, announce)
-    try:
-        result = _native_engine().combine(
-            metadata,
-            sequence,
-            metadata_container=FORMS[metadata_format],
-            container=kind,
-            output=stream,
-        )
-    except OSError:
-        python()  # raises the reference I/O error when Python agrees
-        raise
+    result = _native_engine().combine(
+        metadata,
+        sequence,
+        metadata_container=FORMS[metadata_format],
+        container=kind,
+        output=stream,
+    )
     if result.written:
         return None
     diagnostic = result.diagnostic
-    header = python()  # raises the reference exception when Python agrees
     reason = "engine-limit" if _limit(diagnostic) else python_reads([diagnostic])
     if reason is not None:
         trace_fallback("combine", reason)
-        return header
-    _trace("python-accepted", diagnostic)
-    _raise_engine(diagnostic)
+        return python()
+    _raise_engine(diagnostic, record)
 
 
-def convert(data, input_format, output_format, python):
-    """``convert``'s output text through the engine (ABI 0.3): the engine reads
-    ``data`` in ``input_format`` (a metadata file's bytes, or the leading
-    header block of a FASTA/GFA/GFF3 file; see ``cli._convert_input``),
-    validates it and writes ``output_format``. The caller has already read and
-    validated the record (through the engine hooks), so a rejection is
-    unexpected: ``python`` (the Python writer) then gives the reference
-    exception, or its text for an engine limit or a scalar the engine cannot
-    read that Python reads (a traced ``engine-limit``, ``python-number`` or
-    ``surrogate`` fallback); otherwise the engine's diagnostic is raised."""
+def convert(record, output_format, python):
+    """``convert``'s output text through the engine (ABI 0.3): it writes the
+    ``record`` (an ``fhr``), already read and validated, in ``output_format``.
+    The record goes as JSON, so its source (a file, a pipe, JSON-LD) does not
+    matter. ``python`` (the Python writer) gives the text for an engine limit or
+    a lone surrogate, which no engine string holds (traced fallbacks)."""
+    if _has_surrogate(record.__dict__):
+        trace_fallback("convert", "surrogate")
+        return python()
+    source = _integers.dumps(record.__dict__).encode("utf-8")
     result = _native_engine().convert(
-        data, from_container=FORMS[input_format], to=FORMS[output_format]
+        source, from_container="metadata-json", to=FORMS[output_format]
     )
     if result.written:
         return result.output.decode("utf-8")
-    diagnostic = result.diagnostic
-    content = python()  # raises the reference exception when Python agrees
-    reason = "engine-limit" if _limit(diagnostic) else python_reads([diagnostic])
-    if reason is not None:
-        trace_fallback("convert", reason)
-        return content
-    _trace("python-accepted", diagnostic)
-    _raise_engine(diagnostic)
+    if _limit(result.diagnostic):
+        trace_fallback("convert", "engine-limit")
+        return python()
+    _raise_engine(result.diagnostic, record.__dict__)
 
 
-def vital_stats(path, python):
+def vital_stats(path):
     """``metadata --stats-from`` statistics through the engine (ABI 0.3):
     ``(vitalStats, warnings)`` as ``metadata.fasta_stats`` returns them, the
-    FASTA read streaming by path. A framing rejection, a FASTA without
-    statistics or an I/O error replays ``python`` (the Python path's
-    statistics) for the reference exception; if it does not raise, the
-    engine's message stands (a ``python-accepted`` divergence)."""
-    try:
-        result = _native_engine().vital_stats(path)
-    except OSError:
-        python()
-        raise
+    FASTA read streaming by path."""
+    result = _native_engine().vital_stats(path)
     if result.status == "computed":
         warnings = [f"--stats-from: {w}" for w in result.warnings]
         return result.values, warnings
-    python()  # raises the reference exception when Python agrees
     if result.diagnostic is not None:
-        _trace("python-accepted", result.diagnostic)
-        raise ValueError(result.diagnostic.message)
-    _write_trace(
-        {
-            "event": "python-accepted",
-            "code": None,
-            "rule": None,
-            "message": result.message,
-        }
-    )
+        _raise_engine(result.diagnostic)
     raise ValueError(f"--stats-from: {result.message}")
 
 
@@ -1312,11 +1307,11 @@ def header_report(path, genome, python):
         # The genome could not be read: the Python path raises its own error.
         trace_fallback(command, "unreadable")
         return python()
-    if result.exact and stale_int_limit(result.report):
+    if result.status == "report" and stale_int_limit(result.report):
         # The engine read an integer by Python's default limit.
         trace_fallback(command, "integer-limit")
         return python()
-    if result.exact and not _vacuous_annotates_report(result.report):
+    if result.status == "report" and not _vacuous_annotates_report(result.report):
         return result.report
     if result.reference_raises is not None:
         # The pinned engine marks where its reference model raises (a truthy

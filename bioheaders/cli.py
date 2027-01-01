@@ -1088,90 +1088,26 @@ def _convert(args):
                     f"missing: {', '.join(missing)}",
                     file=sys.stderr,
                 )
-    if _engine.active():
-        reason = _convert_engine_reason(
-            args.input, input_format, output_format, args.output
-        )
-        if reason is None:
-            return _convert_engine(args, data, input_format, output_format)
-        _engine.trace_fallback("convert", reason)
+    if _engine.active() and output_format in _engine.FORMS:
+        return _convert_engine(args, data, output_format)
     write_metadata(data, args.output, output_format, **options)
 
 
-def _engine_input_reason(path):
-    """Why the engine cannot read ``path`` by name (None when it can): standard
-    input, and descriptors or files that are not regular (already read once)."""
-    if path == STANDARD_STREAM:
-        return "stdin"
-    try:
-        regular = stat.S_ISREG(os.stat(path).st_mode)
-    except OSError:
-        return "unreadable"
-    if _stream_path(path) or not regular:
-        return "non-regular"
-    return None
+def _engine_metadata(path, format_name, data):
+    """``(source, format)`` of a metadata input for the engine: its path, or the
+    record ``data`` read from it as JSON when the engine cannot read the input
+    itself (standard input, a pipe, JSON-LD or HTML)."""
+    if format_name in _engine.FORMS and path != STANDARD_STREAM:
+        if not _stream_path(path) and os.path.isfile(path):
+            return path, format_name
+    return _integers.dumps(data.__dict__).encode("utf-8"), "json"
 
 
-def _convert_engine_reason(path, input_format, output_format, output):
-    """Why ``convert`` keeps the Python writer in engine mode (None: it does
-    not). The engine writes the JSON, YAML and FASTA/GFA/GFF3 header forms
-    from a regular file of at most CONVERT_BUFFER_LIMIT bytes."""
-    if input_format not in _engine.FORMS or output_format not in _engine.FORMS:
-        return "form"
-    reason = _engine_input_reason(path)
-    if reason is not None:
-        return reason
-    if output != STANDARD_STREAM and is_compressed_path(output):
-        return "bgzf-output"
-    if (
-        input_format in ("yaml", "json")
-        and os.path.getsize(path) > _engine.CONVERT_BUFFER_LIMIT
-    ):
-        return "size-limit"
-    return None
-
-
-def _convert_input(path, input_format):
-    """The bytes ``convert`` hands the engine: a metadata file whole, or only
-    the leading header block of a FASTA/GFA/GFF3 file (every byte before its
-    first record, decompressed), read as a stream that stops there. The
-    record was already read from the whole file, so the body is never
-    needed. None when that is over CONVERT_BUFFER_LIMIT."""
-    if input_format in ("yaml", "json"):
-        with open(path, "rb") as stream:
-            return stream.read()
-    lead = bytearray()
-    with open_input(path) as stream:
-        for part, data in _parts(read_chunks(stream), input_format):
-            if part is END:
-                break
-            lead += data
-            if len(lead) > _engine.CONVERT_BUFFER_LIMIT:
-                return None
-    return bytes(lead)
-
-
-def _convert_engine(args, data, input_format, output_format):
-    """``convert``'s output with the opt-in Rust engine (Project 14, Tools#214
-    W2 slice D): the record was read and validated as in the Python path
-    (through the engine hooks); the engine writes its text, which the
-    toolkit's writer stores as ``write_metadata`` does."""
-    source = _convert_input(args.input, input_format)
-    if source is None:
-        _engine.trace_fallback("convert", "size-limit")
-        return write_text(metadata_text(data, output_format), args.output)
-    if input_format not in ("yaml", "json") and source.startswith(GZIP_MAGIC):
-        # The header block was decompressed once, in open_input; the engine
-        # would sniff the magic and decompress it again (review of #36).
-        # A YAML or JSON file is handed over as it is on disk, so the
-        # engine's single decompression is the one the Python reader makes.
-        _engine.trace_fallback("convert", "gzip-magic")
-        return write_text(metadata_text(data, output_format), args.output)
+def _convert_engine(args, data, output_format):
+    """``convert``'s output from the engine, for the record already read and
+    validated (through the engine hooks); the toolkit's writer stores it."""
     content = _engine.convert(
-        source,
-        input_format,
-        output_format,
-        lambda: metadata_text(data, output_format),
+        data, output_format, lambda: metadata_text(data, output_format)
     )
     write_text(content, args.output)
 
@@ -1225,17 +1161,20 @@ def _read_fasta(path):
     """Return the record of a FASTA input and its FHR header lines.
 
     The input is opened and read once, so a pipe works as a file does. The scan
-    checks the framing of the whole input (R10) and keeps only the header lines,
-    which hold all the reader needs."""
+    checks the framing of the whole input (R10) and keeps only the bytes before
+    the first record, which hold all the reader needs; the comments among them
+    keep the line numbers of its errors right."""
     prefix = _prefix("fasta")
+    lines, block, ended = [], [], False
     with open_input(path) as stream:
-        lines = [
-            line
-            for part, line in sequence_parts(read_chunks(stream), prefix)
-            if part is HEADER
-        ]
+        for part, line in sequence_parts(read_chunks(stream), prefix):
+            ended = ended or part is END
+            if part is HEADER:
+                lines.append(line)
+            if not ended:
+                block.append(line)
     data = fhr()
-    data.input_fasta(b"".join(lines))
+    data.input_fasta(b"".join(block))
     return data, lines
 
 
@@ -1288,16 +1227,23 @@ def _combine_arguments(args_parser):
 def _rereadable(path):
     """Yield ``path``, or a temporary copy if it can't be read twice (a FIFO,
     process substitution or device). Commands that read their input twice would
-    otherwise see it empty the second time and write a file without data."""
-    if path == STANDARD_STREAM:
+    otherwise see it empty the second time and write a file without data. For the
+    engine, which reads files by name, standard input is copied too."""
+    if path == STANDARD_STREAM and not _engine.active():
         yield path
         return
-    if not _stream_path(path) and stat.S_ISREG(os.stat(path).st_mode):
-        yield path
-        return
+    if path != STANDARD_STREAM and not _stream_path(path):
+        if stat.S_ISREG(os.stat(path).st_mode):
+            yield path
+            return
     with tempfile.TemporaryDirectory() as directory:
         copy = os.path.join(directory, "input")
-        with open(path, "rb") as source, open(copy, "wb") as target:
+        opened = (
+            nullcontext(sys.stdin.buffer)
+            if path == STANDARD_STREAM
+            else open(path, "rb")
+        )
+        with opened as source, open(copy, "wb") as target:
             for chunk in iter(lambda: source.read(2**20), b""):
                 target.write(chunk)
         yield copy
@@ -1328,10 +1274,7 @@ def _combine_from(args, kind, sequence):
     _warn_schema(data)
     validate_header_family(data, kind)
     if _engine.active():
-        reason = _combine_engine_reason(args.metadata, sequence, output)
-        if reason is None:
-            return _combine_engine(args, kind, sequence, data, output)
-        _engine.trace_fallback("combine", reason)
+        return _combine_engine(args, kind, sequence, data, output)
     if sequence != STANDARD_STREAM:
         # Hash the stripped sequence, then read it again to write it.
         lead, rest = split_lead(_stripped(sequence, kind), kind)
@@ -1368,30 +1311,13 @@ def _combine_from(args, kind, sequence):
         write_to(output, write)
 
 
-def _combine_engine_reason(metadata, sequence, output):
-    """Why ``combine`` keeps the Python path in engine mode (None: it does
-    not). The engine reads both inputs by name (the sequence twice) and
-    writes plain output."""
-    if sequence == STANDARD_STREAM:
-        return "stdin"
-    if file_format(metadata) not in _engine.FORMS:
-        return "form"
-    reason = _engine_input_reason(metadata)
-    if reason is not None:
-        return reason
-    if output != STANDARD_STREAM and is_compressed_path(output):
-        return "bgzf-output"
-    return None
-
-
 def _combine_engine(args, kind, sequence, data, output):
     """``combine`` of a regular-file sequence with the opt-in Rust engine
     (Project 14, Tools#214 W2 slice D): the engine stamps the checksum,
     validates the stamped record and streams the combined file into
     ``write_to``'s file object, so the output keeps the Python writer's
     all-or-nothing replacement. The required-value warnings are printed
-    just before the first byte, where the Python path prints them. A
-    rejection replays the Python path for its exception."""
+    just before the first byte, where the Python path prints them."""
 
     def python_header():
         lead, rest = split_lead(_stripped(sequence, kind), kind)
@@ -1399,15 +1325,18 @@ def _combine_engine(args, kind, sequence, data, output):
 
     opened = []
 
+    metadata, form = _engine_metadata(args.metadata, file_format(args.metadata), data)
+
     def combine_into(stream):
         return _engine.combine(
-            args.metadata,
-            file_format(args.metadata),
+            metadata,
+            form,
             sequence,
             kind,
             stream,
             lambda: _warn_required_values(data),
             python_header,
+            data.__dict__,
         )
 
     def write(stream):
@@ -1460,9 +1389,7 @@ def _strip(args, kind):
         raise ValueError("Output must differ from the input file")
     with _rereadable(args.input) as source:
         if _engine.active():
-            if source != STANDARD_STREAM:
-                return _strip_engine(source, kind, output)
-            _engine.trace_fallback("strip", "stdin")
+            return _strip_engine(source, kind, output)
         if output == STANDARD_STREAM and source != STANDARD_STREAM:
             # Find input errors before writing anything to stdout.
             _drain(_stripped(source, kind))
@@ -1470,21 +1397,15 @@ def _strip(args, kind):
 
 
 def _strip_engine(source, kind, output):
-    """``strip`` of a regular file with the opt-in Rust engine (Project 14,
-    Tools#214 W1 slice D): the engine finds and removes the header block and
-    streams the payload into ``write_to``'s file object, so the output keeps
-    the Python writer's all-or-nothing replacement and BGZF for ``.gz`` and
-    ``.bgz`` paths. A rejection or an I/O error replays the Python reader for
-    its message."""
-
-    def replay():
-        _drain(_stripped(source, kind))
-
+    """``strip`` of a regular file with the Rust engine: it finds and removes the
+    header block and streams the payload into ``write_to``'s file object, so the
+    output keeps the toolkit's all-or-nothing replacement and BGZF for ``.gz``
+    and ``.bgz`` paths."""
     if output == STANDARD_STREAM:
         # Find input errors before writing anything to stdout (a first pass in
         # the engine, path to the null device, without the GIL).
-        _engine.strip(source, kind, os.devnull, replay)
-    write_to(output, lambda stream: _engine.strip(source, kind, stream, replay))
+        _engine.strip(source, kind, os.devnull)
+    write_to(output, lambda stream: _engine.strip(source, kind, stream))
 
 
 def _verify_arguments(args_parser):
@@ -1522,6 +1443,15 @@ def _verify(args, kind):
     return _verify_python(args, kind, lane)
 
 
+def _announce(metadata):
+    """Before an engine error about a record: label messages with its type and
+    print the schema-selection warnings."""
+    data = fhr()
+    data.__dict__.update(metadata)
+    note_header_type(data.header_type())
+    _warn_schema(data)
+
+
 def _verify_engine(args, kind):
     """``verify`` with the opt-in Rust engine (Project 14): the engine scans,
     parses, validates and checks the checksum; the advisory warnings and the
@@ -1533,6 +1463,7 @@ def _verify_engine(args, kind):
         lambda replay=None, computed=None: _verify_reference(
             args, kind, replay, computed
         ),
+        _announce,
     )
     if result is None:
         # The Python path ran and its output was written: an integer over
@@ -1962,12 +1893,8 @@ def _vital_stats(path):
         return typed_metadata.fasta_stats(_stripped(path, "fasta"))
 
     if _engine.active():
-        # Only a regular file: on a failure the Python path is replayed, and a
-        # FIFO, pipe or process substitution cannot be read again.
-        reason = _engine_input_reason(path)
-        if reason is None:
-            return _engine.vital_stats(path, python)
-        _engine.trace_fallback("metadata", reason)
+        with _rereadable(path) as source:
+            return _engine.vital_stats(source)
     return python()
 
 
@@ -2065,12 +1992,14 @@ def genome_reference_result(reference, parents):
 
 def _verify_links(args, kind):
     """Compare recorded derivedFrom parents with files; never write anything."""
-    if _engine.active():
-        result = _verify_links_engine(args, kind)
-        if result is not None:
-            return result
-    data, scan = _links_target(args, kind)
-    return _links_python(args, kind, data, scan)
+    with _rereadable(args.input) as source:
+        args = argparse.Namespace(**{**vars(args), "input": source})
+        if _engine.active():
+            result = _verify_links_engine(args, kind)
+            if result is not None:
+                return result
+        data, scan = _links_target(args, kind)
+        return _links_python(args, kind, data, scan)
 
 
 def _links_python(args, kind, data, scan):
@@ -2145,6 +2074,7 @@ def _verify_links_engine(args, kind):
         [(path, path, container) for _, path, container in supported],
         args.require_all,
         lambda: _links_target(args, kind),
+        _announce,
     )
     if isinstance(report, _engine.Fallback):
         _engine.trace_fallback("verify-links", report.reason)

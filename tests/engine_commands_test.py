@@ -218,7 +218,7 @@ def test_strip_rejection_keeps_the_python_message(
     assert events(trace) == []  # Python agrees: no divergence
 
 
-def test_strip_stdin_stays_on_the_python_path(metadata, monkeypatch, capsys, trace):
+def test_strip_stdin_runs_on_the_engine(metadata, monkeypatch, capsys, trace):
     require_engine()
     data = build(metadata)
     for mode in ("python", "rust"):
@@ -237,39 +237,18 @@ def test_strip_stdin_stays_on_the_python_path(metadata, monkeypatch, capsys, tra
             bioheaders.set_engine(previous)
         sys.stdout.flush()
         assert out.getvalue() == FASTA
-        assert spy.strips == 0
-    assert fallbacks(trace) == [("strip", "stdin")]  # the rust run only
+        # To stdout: a first pass for errors, then the output.
+        assert spy.strips == (2 if mode == "rust" else 0)
+    assert fallbacks(trace) == []
 
 
-def test_strip_divergence_is_traced(tmp_path, trace):
-    """Where the Python reader accepts what the engine rejects, the engine's
-    diagnostic stands and the divergence is traced.
-
-    No natural divergence is known for framing-only strip: the engine and
-    the Python reader agree on every input tried (late header lines, the
-    1 MiB header-bytes and 10,000 header-line limits, non-UTF-8 and NUL
-    bytes, bare ``;~`` lines, CR-only line ends, malformed YAML, duplicate
-    keys, blank lines and comments inside the header block). The natural
-    cases known elsewhere are scalars the engine reads otherwise (an
-    integer over Python's limit, a decimal Python reads as an integer, an
-    exponent beyond 64 bits, a surrogate escape); those are fallbacks, not
-    divergences (``test_scalars_python_reads_keep_the_python_verdict`` and
-    the tests around it), and strip does not read YAML. So the Python
-    replay is stubbed to accept (``python_strip`` does nothing) to exercise
-    the trace."""
+def test_strip_rejection_is_the_engines(tmp_path):
+    """A rejected input raises the engine's error, without a Python run."""
     require_engine()
-    previous = bioheaders.engine()
-    bioheaders.set_engine("rust")
-    try:
-        source = tmp_path / "late.fa"
-        source.write_bytes(b">s\nACGT\n;~genome: late\n")
-        with pytest.raises(ValueError) as error:
-            _engine.strip(str(source), "fasta", io.BytesIO(), lambda: None)
-    finally:
-        bioheaders.set_engine(previous)
-    [event] = events(trace)
-    assert event["event"] == "python-accepted"
-    assert str(error.value) == event["message"]
+    source = tmp_path / "late.fa"
+    source.write_bytes(b">s\nACGT\n;~genome: late\n")
+    with pytest.raises(ValueError, match="FHR header line after sequence data"):
+        _engine.strip(str(source), "fasta", io.BytesIO())
 
 
 # ----------------------------------------------------------- verify-links
@@ -845,10 +824,9 @@ def test_links_large_parent_memory_stays_flat(metadata, tmp_path):
 
 
 def test_environment_byte_limits_parse(monkeypatch):
-    """The remaining engine size limits read a whole number of bytes from
-    the environment (``BIOHEADERS_ENGINE_CONVERT_LIMIT``,
-    ``BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT``); ``verify-links`` has none."""
-    name = "BIOHEADERS_ENGINE_CONVERT_LIMIT"
+    """The remaining engine size limit reads a whole number of bytes from
+    the environment (``BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT``)."""
+    name = "BIOHEADERS_ENGINE_HEADER_REPORT_LIMIT"
     monkeypatch.delenv(name, raising=False)
     assert _engine._environment_bytes(name, 64 * 2**20) == 64 * 2**20
     monkeypatch.setenv(name, " 1048576 ")
@@ -921,7 +899,7 @@ def test_links_unreadable_input_keeps_the_python_message(
     assert fallbacks(trace) == [("verify-links", "unreadable")]
 
 
-def test_links_stdin_stays_on_the_python_path(family, monkeypatch, capsys, trace):
+def test_links_stdin_runs_on_the_engine(family, monkeypatch, capsys, trace):
     require_engine()
     monkeypatch.chdir(family)
     spy = Spy(monkeypatch)
@@ -938,8 +916,8 @@ def test_links_stdin_stays_on_the_python_path(family, monkeypatch, capsys, trace
         "genome.fhr.fa",
     )
     assert status == 0, out
-    assert spy.reports == [False]
-    assert fallbacks(trace) == [("verify-links", "stdin")]
+    assert spy.reports == [True]
+    assert fallbacks(trace) == []
 
 
 @unless_root
@@ -966,26 +944,6 @@ def test_strip_unreadable_input_keeps_the_python_message(
     assert spy.strips == 1
     assert target.read_bytes() == b"existing\n"
     assert events(trace) == []
-
-
-def test_strip_engine_io_error_stands_when_python_reads(
-    metadata, tmp_path, monkeypatch
-):
-    """An engine I/O error where the Python reader reads the input: the
-    replay succeeds, so the engine's error is raised (nothing is written)."""
-    require_engine()
-    source = tmp_path / "in.fhr.fa"
-    source.write_bytes(build(metadata))
-    replays = []
-
-    class Failing:
-        def strip(self, *args, **kwargs):
-            raise OSError("engine read failed")
-
-    monkeypatch.setattr(_engine, "_native_engine", Failing)
-    with pytest.raises(OSError, match="engine read failed"):
-        _engine.strip(str(source), "fasta", io.BytesIO(), lambda: replays.append(1))
-    assert replays == [1]
 
 
 def test_trace_check_fails_only_on_divergences(tmp_path):
@@ -1586,10 +1544,10 @@ def test_scalars_python_reads_keep_the_python_verdict(
 def test_a_verify_divergence_prints_only_the_engine_error(
     metadata, tmp_path, monkeypatch, capsys, trace, stdin
 ):
-    """#30 re-review finding 6: where the Python path accepts what the engine
-    rejects and the engine's verdict stands (a ``python-accepted``
-    divergence, stubbed here), the Python run's output (its warnings,
-    ``Checksum verified.``) is dropped: only the engine's error is printed."""
+    """#30 re-review finding 6: where the engine's rejection stands (stubbed
+    here for a number Python reads otherwise), the Python path does not run:
+    its ``Checksum verified.`` is never printed. The schema-selection warning
+    comes first, as before every schema error."""
     data = stamped(
         metadata,
         old=b";~schema: https://w3id.org/fair-bioheaders/fhr/v0.6.0\n",
@@ -1602,8 +1560,9 @@ def test_a_verify_divergence_prints_only_the_engine_error(
     argv = ("verify", "--type", "fasta", "-") if stdin else ("verify", "t.fhr.fa")
     code, out, err = run_cli(monkeypatch, capsys, "rust", *argv)
     assert code == 1 and out == "", out
-    assert "warning" not in err and "Checksum verified" not in err, err
-    assert [e["event"] for e in events(trace)] == ["python-accepted"]
+    assert "Checksum verified" not in err, err
+    assert [("warning" in line) for line in err.splitlines()] == [True, False], err
+    assert events(trace) == []
 
 
 @pytest.mark.parametrize("nested", [True, False], ids=["gzip-gzip", "gzip"])
@@ -1688,12 +1647,9 @@ def test_validate_stdin_decoded_to_the_magic_is_not_decoded_again(
 def test_convert_header_block_decoded_to_the_magic(
     metadata, tmp_path, monkeypatch, capsys, trace, inner
 ):
-    """Review of #36: ``convert`` hands the engine a FASTA file's header
-    block decompressed once (``_convert_input``). A block starting with the
-    gzip magic (here a junk ``1f 8b`` line, which the Python reader skips)
-    was decompressed again by the engine and failed ("Invalid gzip input");
-    it now takes the Python writer, traced ``gzip-magic``. A plain gzip
-    file stays on the engine."""
+    """Review of #36: a header block that starts with the gzip magic once
+    decompressed (here a junk ``1f 8b`` line, which is skipped) is not
+    decompressed again: the engine gets the record, not the block."""
     data = build(metadata)
     if inner == "magic-line":
         data = b"\x1f\x8b\n" + data
@@ -1712,10 +1668,7 @@ def test_convert_header_block_decoded_to_the_magic(
     )
     assert code in (0, None) and json.loads(out)["schemaVersion"], (out, err)
     assert divergences(trace) == []
-    if inner == "none":
-        assert fallbacks(trace) == []
-    else:
-        assert fallbacks(trace) == [("convert", "gzip-magic")]
+    assert ("convert", "gzip-magic") not in fallbacks(trace)
 
 
 @unless_root
