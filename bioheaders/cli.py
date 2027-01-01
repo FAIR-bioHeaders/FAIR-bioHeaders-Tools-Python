@@ -1991,7 +1991,13 @@ def genome_reference_result(reference, parents):
         return "not checked", f"{names}: no seqcol_id recorded", []
     matched, different = [], []
     for path, _, _, _, metadata in recorded:
-        accession = (metadata.get("accessionID") or {}).get("name")
+        accession = metadata.get("accessionID") or {}
+        if not isinstance(accession, dict):  # a parent's header is not validated
+            raise ValueError(
+                f"{path}: accessionID must be an object with a name, so this genome "
+                "cannot be compared with genomeReference"
+            )
+        accession = accession.get("name")
         same = metadata["seqcol_id"] == reference.get("seqcol_id") and (
             accession is None or accession == reference.get("accession")
         )

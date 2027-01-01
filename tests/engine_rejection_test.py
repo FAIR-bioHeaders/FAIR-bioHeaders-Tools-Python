@@ -291,3 +291,34 @@ def test_strip_streams_standard_input():
     feeder.join()
     assert process.wait(timeout=60) == 0 and len(rest) == 5 * 2**20
     assert streamed == [True]
+
+
+@pytest.mark.parametrize("engine", ["rust", "python"])
+def test_verify_links_names_a_genome_with_a_text_accession(
+    monkeypatch, capsys, tmp_path, engine
+):
+    """A parent's header is not validated, so its accessionID may be a string."""
+    record = json.loads(
+        (ROOT / "examples/r4-current/fhgff3/minimal-reference.fhgff3.json").read_text()
+    )
+    seqcol = record["genomeReference"]["seqcol_id"]
+    (tmp_path / "a.json").write_text(json.dumps(record))
+    (tmp_path / "a.gff3").write_text(
+        "##gff-version 3\nx\ts\tgene\t1\t4\t.\t+\t.\tID=g\n"
+    )
+    genome = tmp_path / "g.fa"
+    genome.write_text(
+        ";~schema: https://raw.githubusercontent.com/FAIR-bioHeaders/"
+        "FAIR-bioHeaders-Specification/main/fhr.json\n;~schemaVersion: 2.1\n"
+        f";~accessionID: GCA_1\n;~seqcol_id: {seqcol}\n"
+        f";~checksum: {'A' * 43}=\n>x\nACGT\n"
+    )
+    target = tmp_path / "t.gff3"
+    metadata, body = tmp_path / "a.json", tmp_path / "a.gff3"
+    code, _, err = run_cli(
+        monkeypatch, capsys, engine, "combine", metadata, body, "-o", target
+    )
+    assert code in (0, None), err
+    code, _, err = run_cli(monkeypatch, capsys, engine, "verify-links", target, genome)
+    assert code == 1
+    assert f"{genome}: accessionID must be an object" in err

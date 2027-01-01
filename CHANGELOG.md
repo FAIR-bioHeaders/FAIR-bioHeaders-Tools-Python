@@ -23,6 +23,8 @@
   directory (`TMPDIR`) when they are standard input or a pipe; `strip -` still streams.
   `BIOHEADERS_ENGINE_CONVERT_LIMIT` no longer has an effect.
 - The experimental FHGM model checks may word a reason as the engine does.
+- `verify-links` says so when a genome's `accessionID` is not an object, instead of
+  `'str' object has no attribute 'get'`.
 - A missing or incompatible engine raises `bioheaders.EngineRequiredError`, an `ImportError`.
 
 - **New command `bioheaders migrate`**: moves an FHR 2.x, FHP 1.x or FHGFF3 1.x file, or YAML
