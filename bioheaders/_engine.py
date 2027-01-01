@@ -36,6 +36,8 @@ import warnings
 from collections import deque
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 
+import yaml
+
 from . import _integers
 from ._integers import IntegerLimitError
 
@@ -361,15 +363,17 @@ def _errors(report, layers):
     ]
 
 
-def _yaml_error(message):
-    """A YAML rejection is both a ``yaml.YAMLError`` and a ``ValueError``, so a
-    caller that catches either one catches it."""
-    import yaml
+class MetadataYAMLError(yaml.YAMLError, ValueError):
+    """A YAML (or JSON) rejection: both a ``yaml.YAMLError`` and a ``ValueError``,
+    so a caller that catches either one catches it."""
 
-    class MetadataYAMLError(yaml.YAMLError, ValueError):
-        pass
 
-    return MetadataYAMLError(message)
+def _json_error(message, text):
+    """The ``json.JSONDecodeError`` of a JSON syntax error in ``text``."""
+    place = re.search(r": line [0-9]+ column [0-9]+ \(char ([0-9]+)\)$", message)
+    if place is None:
+        return MetadataYAMLError(message)
+    return json.JSONDecodeError(message[: place.start()], text, int(place.group(1)))
 
 
 def _first_error(report):
@@ -385,9 +389,10 @@ def _first_error(report):
     return first
 
 
-def _raise_engine(diagnostic, record=None):
+def _raise_engine(diagnostic, record=None, text=None):
     """Raise the engine's ``diagnostic`` as the exception class of its layer.
-    ``record`` is the metadata it is about, when it could be read."""
+    ``record`` is the metadata it is about, when it could be read, and ``text``
+    the JSON that could not."""
     from . import NonFiniteValueError, selection
 
     record = record if isinstance(record, dict) else {}
@@ -406,7 +411,12 @@ def _raise_engine(diagnostic, record=None):
     if diagnostic.layer == "yaml" and diagnostic.header_line is not None:
         if " line " not in message:
             message += f" (line {diagnostic.header_line})"
-    error = (_yaml_error if diagnostic.layer == "yaml" else ValueError)(message)
+    if diagnostic.code == "JSON.syntax" and text is not None:
+        error = _json_error(message, text)
+    else:
+        error = (MetadataYAMLError if diagnostic.layer == "yaml" else ValueError)(
+            message
+        )
     error.layer = diagnostic.layer
     raise error
 
@@ -422,9 +432,11 @@ def gzip_errors(path, source=None):
     except ValueError as error:
         message, unnamed = str(error), "Invalid gzip input: "
         name = "<stdin>" if path == "-" else os.fspath(path)
-        if message.startswith(unnamed):
-            reason = message[len(unnamed) :]
-            raise ValueError(f"Invalid gzip input {name}: {reason}") from None
+        copied = f"Invalid gzip input {path if source is None else source}: "
+        for start in (unnamed, copied):
+            if message.startswith(start):
+                reason = message[len(start) :]
+                raise ValueError(f"Invalid gzip input {name}: {reason}") from None
         if getattr(error, "layer", None) in ("framing", "yaml"):
             _check_gzip(path if source is None else source, name)
         raise
@@ -708,7 +720,9 @@ def _read_failed(record, python_reader, replay, errors, command):
         return _install(record, python_reader(replay).__dict__)
     if reason is not None:
         _unchecked(command, errors[0])
-    _raise_engine(errors[0])
+    text = b"" if replay is None else replay
+    text = text.getvalue() if isinstance(text, io.BytesIO) else text
+    _raise_engine(errors[0], text=text.decode("utf-8", "replace"))
 
 
 def _metadata(report):
@@ -988,7 +1002,7 @@ def _verify_engine_error(report, announce):
 
 
 def strip(path, kind, output):
-    """``strip`` of a regular file through the engine (framing only), writing
+    """``strip`` of a file (a path, or a binary stream) through the engine (framing only), writing
     the plain payload to ``output`` (a binary file object, or a path such as
     the null device). Payload bytes already written before a late rejection
     stay in ``output``, so the caller's writer must discard it
@@ -1228,7 +1242,13 @@ def combine(
     scalar the engine cannot read that Python reads (``python_reads``), it
     returns ``python()``, the Python path's ``(lead, header)``, for the caller
     to write the Python way (a traced ``engine-limit``, ``python-number`` or
-    ``surrogate`` fallback). Any other rejection raises the engine's error."""
+    ``surrogate`` fallback). Any other rejection raises the engine's error.
+
+    ``metadata`` may also be the record as JSON bytes, which cannot hold a lone
+    surrogate of ``record``: that too is the Python path's (``surrogate``)."""
+    if isinstance(metadata, bytes) and _has_surrogate(record):
+        trace_fallback("combine", "surrogate")
+        return python()
     stream = _Announced(output, announce)
     result = _native_engine().combine(
         metadata,
@@ -1268,11 +1288,11 @@ def convert(record, output_format, python):
     _raise_engine(result.diagnostic, record.__dict__)
 
 
-def vital_stats(path):
+def vital_stats(source):
     """``metadata --stats-from`` statistics through the engine (ABI 0.3):
     ``(vitalStats, warnings)`` as ``metadata.fasta_stats`` returns them, the
-    FASTA read streaming by path."""
-    result = _native_engine().vital_stats(path)
+    FASTA (a path or a binary stream) read streaming."""
+    result = _native_engine().vital_stats(source)
     if result.status == "computed":
         warnings = [f"--stats-from: {w}" for w in result.warnings]
         return result.values, warnings

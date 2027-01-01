@@ -1395,10 +1395,15 @@ def _strip(args, kind):
     if _output_is_input(output, [args.input]):
         _drain(_stripped(args.input, kind))  # Report input errors first.
         raise ValueError("Output must differ from the input file")
-    with _rereadable(args.input) as source:
+    if args.input == STANDARD_STREAM and _engine.active():
+        # Streamed: no copy, and the output starts before the input ends.
+        source = sys.stdin.buffer
+        with _engine.gzip_errors(args.input):
+            write_to(output, lambda stream: _engine.strip(source, kind, stream))
+        return
+    with _rereadable(args.input) as source, _engine.gzip_errors(args.input, source):
         if _engine.active():
-            with _engine.gzip_errors(args.input, source):
-                return _strip_engine(source, kind, output)
+            return _strip_engine(source, kind, output)
         if output == STANDARD_STREAM and source != STANDARD_STREAM:
             # Find input errors before writing anything to stdout.
             _drain(_stripped(source, kind))
@@ -1902,6 +1907,9 @@ def _vital_stats(path):
     def python():
         return typed_metadata.fasta_stats(_stripped(path, "fasta"))
 
+    if _engine.active() and path == STANDARD_STREAM:
+        with _engine.gzip_errors(path):
+            return _engine.vital_stats(sys.stdin.buffer)
     if _engine.active():
         with _rereadable(path) as source, _engine.gzip_errors(path, source):
             return _engine.vital_stats(source)
@@ -2002,14 +2010,15 @@ def genome_reference_result(reference, parents):
 
 def _verify_links(args, kind):
     """Compare recorded derivedFrom parents with files; never write anything."""
-    with _rereadable(args.input) as source:
+    if not _engine.active():
+        return _links_python(args, kind, *_links_target(args, kind))
+    path = args.input
+    with _rereadable(path) as source, _engine.gzip_errors(path, source):
         args = argparse.Namespace(**{**vars(args), "input": source})
-        if _engine.active():
-            result = _verify_links_engine(args, kind)
-            if result is not None:
-                return result
-        data, scan = _links_target(args, kind)
-        return _links_python(args, kind, data, scan)
+        result = _verify_links_engine(args, kind)
+        if result is not None:
+            return result
+        return _links_python(args, kind, *_links_target(args, kind))
 
 
 def _links_python(args, kind, data, scan):
@@ -2045,8 +2054,8 @@ def _verify_links_engine(args, kind):
     the output is the Python path's, line for line. Returns None, before
     printing anything, for the runs the engine does not cover, which take the
     Python path (each recorded as a ``fallback`` trace event with the reason
-    in brackets): stdin (``stdin``) or a non-regular input (``non-regular``),
-    an input that cannot be read (``unreadable``; the Python path then fails
+    in brackets): a parent that is stdin (``stdin``) or non-regular
+    (``non-regular``; such a target is copied to a regular file first), an input that cannot be read (``unreadable``; the Python path then fails
     with its own error text; also when the engine cannot open or read a
     file), an input that stops being a regular file, or is replaced by
     another file, after the guard checked it (``changed``), more than ``LINKS_PARENT_LIMIT`` parents
@@ -2077,7 +2086,7 @@ def _verify_links_engine(args, kind):
         if parent_kind in SEQUENCE_KINDS:
             supported.append((index, path, parent_kind))
     # The engine reads every file by path, in chunks (ABI 0.6); the guard
-    # has already sent standard input and non-regular files to Python.
+    # has already sent standard input and non-regular parents to Python.
     report = _engine.verify_parent_links(
         args.input,
         kind,
@@ -2153,10 +2162,10 @@ def _engine_parent(path, reference):
 def _links_engine_guard(args):
     """The fallback reason for a ``verify-links`` run the engine cannot take
     before reading anything, or None."""
-    paths = [args.input] + list(args.parents)
-    if STANDARD_STREAM in paths:
+    if STANDARD_STREAM in args.parents:
         return "stdin"
-    if not all(os.path.isfile(path) for path in paths):
+    # The target is a regular file (``_rereadable``), unless it is gone.
+    if not all(os.path.isfile(path) for path in [args.input] + list(args.parents)):
         return "non-regular"
     if len(args.parents) > _engine.LINKS_PARENT_LIMIT:
         return "parent-limit"

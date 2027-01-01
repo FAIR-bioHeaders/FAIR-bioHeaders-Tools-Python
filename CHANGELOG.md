@@ -7,7 +7,10 @@
   The same files are accepted and rejected, with the same exit codes; **scripts that match exact
   error text may need a change**:
   - YAML errors are one line and name the line: `found duplicate key 'genome' (line 12)`.
-    In the library they are both `yaml.YAMLError` and `ValueError`.
+    In the library they are both `yaml.YAMLError` and `ValueError`; PyYAML's subclasses, such as
+    `ParserError`, are no longer raised. Invalid UTF-8 and metadata nested too deeply raise the
+    same class, no longer `UnicodeDecodeError` and `RecursionError`. A JSON syntax error is still
+    a `json.JSONDecodeError`.
   - Schema errors name the exact field: `$.assemblySoftware[0].uri`, not the whole
     `$.assemblySoftware`. An error about `schema` or `schemaVersion` comes first.
   - A blank value and one with a line break are described in words, not by a pattern, and a
@@ -15,9 +18,11 @@
   - For a `ValidationError`, `validator` and `validator_value` no longer name the schema keyword;
     use the message and `json_path`.
 - Standard input, pipes, `.gz` and `.bgz` output and JSON-LD or HTML input now go through the
-  engine in `combine`, `convert`, `strip`, `verify-links` and `metadata --stats-from`. Input
-  that is not a regular file is first copied to the temporary directory (`TMPDIR`).
+  engine in `combine`, `convert`, `strip`, `verify-links` and `metadata --stats-from`. The
+  sequence of `combine` and the input of `verify-links` are first copied to the temporary
+  directory (`TMPDIR`) when they are standard input or a pipe; `strip -` still streams.
   `BIOHEADERS_ENGINE_CONVERT_LIMIT` no longer has an effect.
+- The experimental FHGM model checks may word a reason as the engine does.
 - A missing or incompatible engine raises `bioheaders.EngineRequiredError`, an `ImportError`.
 
 - **New command `bioheaders migrate`**: moves an FHR 2.x, FHP 1.x or FHGFF3 1.x file, or YAML

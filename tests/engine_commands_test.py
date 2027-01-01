@@ -237,8 +237,8 @@ def test_strip_stdin_runs_on_the_engine(metadata, monkeypatch, capsys, trace):
             bioheaders.set_engine(previous)
         sys.stdout.flush()
         assert out.getvalue() == FASTA
-        # To stdout: a first pass for errors, then the output.
-        assert spy.strips == (2 if mode == "rust" else 0)
+        # Standard input is streamed: one pass, as it cannot be read again.
+        assert spy.strips == (1 if mode == "rust" else 0)
     assert fallbacks(trace) == []
 
 
@@ -948,7 +948,7 @@ def test_strip_unreadable_input_keeps_the_python_message(
 
 def test_trace_check_fails_only_on_divergences(tmp_path):
     """CI's trace check: fallback events are counted, not failures;
-    any other event (``python-accepted``) fails."""
+    any other event (``unchecked``) fails."""
     script = ROOT / "scripts" / "check_engine_trace.py"
     path = tmp_path / "trace.jsonl"
 
@@ -964,7 +964,7 @@ def test_trace_check_fails_only_on_divergences(tmp_path):
     result = check()
     assert result.returncode == 0, result.stdout
     assert "  strip stdin: 2" in result.stdout
-    divergence = {"event": "python-accepted", "code": "X", "rule": None, "message": "m"}
+    divergence = {"event": "unchecked", "command": "c", "code": "X", "message": "m"}
     with path.open("a") as stream:
         stream.write(json.dumps(divergence) + "\n")
     result = check()

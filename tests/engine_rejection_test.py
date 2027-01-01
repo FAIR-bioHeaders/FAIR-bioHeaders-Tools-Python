@@ -4,8 +4,11 @@ and the Python reader does not run."""
 import gzip
 import json
 import os
+import pickle
 import subprocess
 import sys
+import threading
+from pathlib import Path
 
 import pytest
 import yaml
@@ -16,6 +19,7 @@ from migrate_test import RECORD, write_file
 import bioheaders
 from bioheaders import _engine, cli
 
+ROOT = Path(__file__).resolve().parents[1]
 V1 = {
     **RECORD,
     "schema": "https://w3id.org/fair-bioheaders/fhr/v1.0.0",
@@ -205,3 +209,85 @@ def test_damaged_gzip_is_named_before_the_errors_it_causes(
     code, _, err = run_cli(monkeypatch, capsys, "rust", command, path)
     assert code == 1
     assert err.startswith(f"FHR: Invalid gzip input {path}: ")
+
+
+@pytest.mark.parametrize("genome", [r'"a\ud800"', r'"a\ud83d\ude00"'])
+def test_combine_reads_surrogates_from_a_pipe_as_from_a_file(
+    monkeypatch, tmp_path, genome
+):
+    """A lone surrogate does not fit the JSON that a piped record is sent as."""
+    monkeypatch.chdir(tmp_path)
+    record = "\n".join(
+        f"genome: {genome}" if line.startswith("genome:") else line
+        for line in (ROOT / "examples/example.fhr.yaml").read_text().splitlines()
+    )
+    (tmp_path / "x.fhr.yaml").write_text(record)
+    (tmp_path / "s.fa").write_text(">a\nACGT\n")
+    cli_path = [sys.executable, "-c", "from bioheaders.cli import main; main()"]
+    os.mkfifo("pipe.fhr.yaml")
+    outputs = []
+    for source in ("x.fhr.yaml", "pipe.fhr.yaml"):
+        run = [*cli_path, "combine", source, "s.fa", "-o", "-"]
+        process = subprocess.Popen(run, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if source.startswith("pipe"):
+            (tmp_path / source).write_text(record)
+        out, err = process.communicate(timeout=60)
+        assert process.returncode == 0, err
+        outputs.append(out)
+    assert outputs[0] == outputs[1] and b";~genome: " in outputs[0]
+
+
+def test_library_error_classes(monkeypatch):
+    monkeypatch.setattr(_engine, "_backend", "rust")
+    with pytest.raises(json.JSONDecodeError) as error:
+        bioheaders.fhr().input_json('{"a": 1,\n "b": }')
+    assert (error.value.lineno, error.value.colno) == (2, 7)
+    assert str(pickle.loads(pickle.dumps(error.value))) == str(error.value)
+    with pytest.raises(yaml.YAMLError) as error:
+        bioheaders.fhr().input_yaml("a: [")
+    copy = pickle.loads(pickle.dumps(error.value))
+    assert isinstance(copy, type(error.value)) and str(copy) == str(error.value)
+
+
+@pytest.mark.parametrize("source", ["file", "-"])
+def test_verify_links_names_a_damaged_gzip_input(tmp_path, source):
+    path = tmp_path / "x.fa.gz"
+    path.write_bytes(gzip.compress(b";~a: 1\n>x\nACGT\n")[:20])
+    name = "-" if source == "-" else str(path)
+    with path.open("rb") as stdin:
+        result = subprocess.run(
+            [sys.executable, "-c", "from bioheaders.cli import main; main()"]
+            + ["verify-links", "--type", "fasta", name],
+            stdin=stdin,
+            capture_output=True,
+            text=True,
+        )
+    shown = "<stdin>" if source == "-" else name
+    assert result.stderr.startswith(f"FHR: Invalid gzip input {shown}: ")
+
+
+def test_strip_streams_standard_input():
+    """The output starts before the input ends."""
+    process = subprocess.Popen(
+        [sys.executable, "-c", "from bioheaders.cli import main; main()"]
+        + ["strip", "--type", "fasta", "-"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    started = threading.Event()
+
+    def feed():
+        process.stdin.write(b";~a: 1\n>x\n" + b"ACGT\n" * 2**20)
+        process.stdin.flush()
+        streamed.append(started.wait(20))  # the input is still open
+        process.stdin.close()
+
+    streamed = []
+    feeder = threading.Thread(target=feed)
+    feeder.start()
+    assert process.stdout.read(3) == b">x\n"
+    started.set()
+    rest = process.stdout.read()
+    feeder.join()
+    assert process.wait(timeout=60) == 0 and len(rest) == 5 * 2**20
+    assert streamed == [True]
