@@ -9,11 +9,9 @@
 CI (pytest.yaml) runs it after the suite. It prints how many runs took
 the Python path, by reason (``fallback`` events: not divergences, since the
 result is the Python path's), then every other event, and fails if there is
-any: a ``python-accepted`` event is a real divergence (the engine rejected
-what the Python reader accepts), and an ``unchecked`` event an engine
-verdict the Python reader could not be run on (a stream over
-``REPLAY_LIMIT`` whose header block was not kept). A missing or empty trace
-passes.
+any: an ``unchecked`` event is an engine verdict the Python reader could not
+be run on (a stream over ``REPLAY_LIMIT`` whose header block was not kept).
+A missing or empty trace passes.
 """
 
 import json

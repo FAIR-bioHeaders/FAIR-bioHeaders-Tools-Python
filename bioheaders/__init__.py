@@ -56,7 +56,7 @@ from . import _integers  # noqa: E402
 from . import extensions  # noqa: E402
 from . import schema_validator  # noqa: E402
 from . import selection  # noqa: E402  (needs the copies above for its cache)
-from ._engine import engine, set_engine  # noqa: E402,F401
+from ._engine import EngineRequiredError, engine, set_engine  # noqa: E402,F401
 from ._integers import (  # noqa: E402,F401
     MAX_INTEGER_DIGITS,
     ExactInt,
@@ -1631,18 +1631,35 @@ def _unknown_field_message(keys):
     )
 
 
+def old_extension_message(key):
+    """The message for ``key`` in a record of a version without extension fields."""
+    if not extensions.is_extension_key(key):
+        return _unknown_field_message([key])  # Invalid in every version.
+    return (
+        f"{key!r}: extension fields (x- keys) are not allowed in a record "
+        "that states the older schemaVersion; state the version that adds them "
+        f"(FHR '2.1', FHP and FHGFF3 '1.1') ({EXTENSION_RULE})"
+    )
+
+
+def quoted_number_message(message):
+    """``message`` about a number where a string belongs, with the fix. YAML reads
+    an unquoted 6.67 as a number, which may differ from the text (1.10 becomes
+    1.1), so the hint does not repeat it."""
+    return f"{message}; quote the value exactly as written to keep it a string"
+
+
+def line_feed_message(key):
+    """The message for an extension field whose name holds a line feed (R15)."""
+    return f"the key {key!r} contains a line feed ({EXTENSION_RULE})"
+
+
 def _extension_message(error):
     """Messages for the extension-field rules of FHR 2.1 and FHP/FHGFF3 1.1 (R15)."""
     if error.validator == "not" and error.validator_value == {"pattern": "^x-"}:
-        if not extensions.is_extension_key(error.instance):
-            return _unknown_field_message([error.instance])  # Invalid in every version.
-        return (
-            f"{error.instance!r}: extension fields (x- keys) are not allowed in a record "
-            "that states the older schemaVersion; state the version that adds them "
-            f"(FHR '2.1', FHP and FHGFF3 '1.1') ({EXTENSION_RULE})"
-        )
+        return old_extension_message(error.instance)
     if error.validator == "not" and error.validator_value == {"pattern": "\n"}:
-        return f"the key {error.instance!r} contains a line feed ({EXTENSION_RULE})"
+        return line_feed_message(error.instance)
     if error.validator != "additionalProperties" or not isinstance(
         error.instance, dict
     ):
@@ -1706,14 +1723,11 @@ def validation_message(error):
         and isinstance(error.instance, str)
     ):
         # From v1.0.0 the schemas require an accepted link scheme (R14).
-        from .jsonld import LINK_SCHEMES, link_problem
+        from .jsonld import link_problem_message
 
-        problem = link_problem(error.instance)
-        if problem is not None:
-            return (
-                f"the value {problem}; links must use an accepted scheme "
-                f"({', '.join(LINK_SCHEMES)}; docs/FORMAT.md R14)"
-            )
+        message = link_problem_message(error.instance)
+        if message is not None:
+            return message
     if (
         error.validator == "type"
         and error.validator_value == "string"
@@ -1723,11 +1737,7 @@ def validation_message(error):
         and isinstance(path[-1], str)
         and path[-1] != "schemaVersion"  # The fix there is the version, not quotes.
     ):
-        # YAML reads an unquoted 6.67 as a number. The parsed number may differ from
-        # the text (1.10 becomes 1.1), so the hint does not repeat it.
-        return (
-            f"{error.message}; quote the value exactly as written to keep it a string"
-        )
+        return quoted_number_message(error.message)
     return error.message
 
 

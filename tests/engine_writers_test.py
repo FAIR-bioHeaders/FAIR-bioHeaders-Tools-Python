@@ -248,15 +248,15 @@ def test_combine_replaces_an_existing_output_keeping_its_mode(tmp_path, record):
 
 
 @pytest.mark.parametrize(
-    "argv,reason",
+    "argv",
     [
-        (["meta.yaml", "seq.fa", "-o", "out.fa.gz"], "bgzf-output"),
-        (["meta.yaml", "seq.fa", "-o", "out.fa.bgz"], "bgzf-output"),
-        (["meta.jsonld", "seq.fa", "-o", "out.fa"], "form"),
-        (["meta.yaml", "-", "-o", "out.fa"], "stdin"),
+        ["meta.yaml", "seq.fa", "-o", "out.fa.gz"],
+        ["meta.yaml", "seq.fa", "-o", "out.fa.bgz"],
+        ["meta.jsonld", "seq.fa", "-o", "out.fa"],
+        ["meta.yaml", "-", "-o", "out.fa"],
     ],
 )
-def test_combine_fallbacks(tmp_path, record, argv, reason):
+def test_combine_runs_on_the_engine_for_every_form(tmp_path, record, argv):
     from bioheaders import jsonld
 
     setup = files(
@@ -266,8 +266,7 @@ def test_combine_fallbacks(tmp_path, record, argv, reason):
     )
     result = both(tmp_path, setup, ["combine", "--type", "fasta", *argv], stdin=FASTA)
     assert result.status == 0, result.stderr
-    assert result.calls == []
-    assert fallbacks(result) == [("combine", reason)]
+    assert result.calls == ["combine"] and result.trace == []
 
 
 @pytest.mark.parametrize(
@@ -380,34 +379,33 @@ def test_convert_gff3_and_stdout(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "argv,reason,env",
+    "argv,calls",
     [
-        (["meta.yaml", "out.jsonld"], "form", None),
-        (["meta.yaml", "out.yaml.gz"], "bgzf-output", None),
-        (["-", "out.json", "--from", "yaml"], "stdin", None),
-        (
-            ["meta.yaml", "out.json"],
-            "size-limit",
-            {"BIOHEADERS_ENGINE_CONVERT_LIMIT": "10"},
-        ),
+        (["meta.yaml", "out.jsonld"], []),  # the toolkit writes JSON-LD
+        (["meta.jsonld", "out.yaml"], ["convert"]),
+        (["meta.yaml", "out.yaml.gz"], ["convert"]),
+        (["-", "out.json", "--from", "yaml"], ["convert"]),
     ],
 )
-def test_convert_fallbacks(tmp_path, record, argv, reason, env):
+def test_convert_runs_on_the_engine_for_every_form(tmp_path, record, argv, calls):
+    from bioheaders import jsonld
+
     result = both(
         tmp_path,
-        files(meta__yaml=yaml_of(record)),
+        files(
+            meta__yaml=yaml_of(record),
+            meta__jsonld=json.dumps(jsonld.to_jsonld(record)).encode(),
+        ),
         ["convert", *argv],
         stdin=yaml_of(record),
-        env=env,
     )
     assert result.status == 0, result.stderr
-    assert result.calls == [] and fallbacks(result) == [("convert", reason)]
+    assert result.calls == calls and result.trace == []
 
 
 @pytest.mark.parametrize(
     "data,target,expected",
     [
-        (b"a: [\n", "out.json", b"YAML"),
         (None, "out.gff3", b"incompatible with GFF3"),
     ],
 )
@@ -476,59 +474,20 @@ def test_stats_from_errors_match(tmp_path, data):
     assert result.calls == ["vital_stats"] and divergences(result) == []
 
 
-def test_stats_from_stdin_falls_back(tmp_path):
+def test_stats_from_stdin_runs_on_the_engine(tmp_path):
     result = both(
         tmp_path, files(), [*METADATA, "--stats-from", "-", "-o", "m.yaml"], stdin=FASTA
     )
-    assert result.status == 0 and result.calls == []
-    assert fallbacks(result) == [("metadata", "stdin")]
+    assert result.status == 0 and result.calls == ["vital_stats"]
+    assert result.trace == []
 
 
 # ------------------------------------------------------------------ hooks
 
 
-def test_engine_limit_falls_back_to_the_python_writer(tmp_path, record, monkeypatch):
-    """An engine limit the Python path does not have (here a lowered
-    in-memory decompression bound) takes the Python writer, traced."""
+def test_stats_rejection_is_the_engines(tmp_path, monkeypatch):
+    """A FASTA without statistics raises the engine's message."""
     require_engine()
-    path = tmp_path / "meta.yaml.gz"
-    path.write_bytes(gzip.compress(yaml_of(record) * 1))
-    trace = tmp_path / "trace.jsonl"
-    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
-
-    class Limited:
-        def convert(self, data, **kwargs):
-            from types import SimpleNamespace
-
-            return SimpleNamespace(
-                written=False,
-                diagnostic=SimpleNamespace(
-                    code="LIMIT.in-memory-decompressed-bytes",
-                    rule=None,
-                    message="limit",
-                    layer="framing",
-                ),
-            )
-
-    monkeypatch.setattr(_engine, "_native_engine", lambda: Limited())
-    text = _engine.convert(path, "yaml", "json", lambda: "python text")
-    assert text == "python text"
-    assert [json.loads(line) for line in trace.read_text().splitlines()] == [
-        {"event": "fallback", "command": "convert", "reason": "engine-limit"}
-    ]
-
-
-def test_divergence_raises_the_engine_message(tmp_path, monkeypatch):
-    """Where the Python path accepts what the engine rejects, the engine's
-    message stands and a ``python-accepted`` event is traced. The natural
-    cases known (scalars the engine reads otherwise: an integer over
-    Python's limit, an exponent beyond 64 bits, a surrogate escape) take
-    the Python path instead, as traced fallbacks (engine_commands_test's
-    ``test_scalars_python_reads_keep_the_python_verdict``), so the
-    rejection is stubbed here."""
-    require_engine()
-    trace = tmp_path / "trace.jsonl"
-    monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
     path = tmp_path / "g.fa"
     path.write_bytes(FASTA)
 
@@ -542,9 +501,7 @@ def test_divergence_raises_the_engine_message(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_engine, "_native_engine", lambda: Rejecting())
     with pytest.raises(ValueError, match="--stats-from: engine says no"):
-        _engine.vital_stats(path, lambda: ({}, []))
-    (event,) = [json.loads(line) for line in trace.read_text().splitlines()]
-    assert event["event"] == "python-accepted"
+        _engine.vital_stats(path)
 
 
 # ------------------------------------------------------------ review round 1
@@ -603,8 +560,8 @@ ARGS = " ".join(shlex.quote(a) for a in METADATA)
 @pytest.mark.parametrize("data", [b"ACGT\\n>a\\nAC\\n", b">a\\nACGT\\n"])
 @pytest.mark.parametrize("source", ["fifo", "substitution"])
 def test_stats_from_fifo_and_process_substitution(tmp_path, data, source):
-    """A non-regular --stats-from input stays on the Python path (it cannot
-    be replayed), so errors keep their text and nothing hangs."""
+    """A non-regular --stats-from input is copied for the engine, so errors
+    keep their text and nothing hangs."""
     text = data.decode()
     if source == "fifo":
         script = (
@@ -614,10 +571,7 @@ def test_stats_from_fifo_and_process_substitution(tmp_path, data, source):
     else:
         script = f"$BH {ARGS} --stats-from <(printf '{text}') -o m.yaml; echo rc=$?"
     status, out, err, events, called = shell_both(tmp_path, script)
-    assert called == []
-    assert [(e["command"], e["reason"]) for e in events] == [
-        ("metadata", "non-regular")
-    ]
+    assert called == ["vital_stats"] and events == []
     if data.startswith(b"ACGT"):
         assert b"sequence data before the first" in err
 
@@ -661,37 +615,6 @@ def test_combine_warnings_precede_output_errors(tmp_path, record, problem):
     assert len(lines) >= 2 and b"warning" not in lines[-1]
 
 
-def test_convert_reads_only_the_header_block(tmp_path, record):
-    """A header-sourced convert hands the engine only the bytes before the
-    first record, so a large body (plain or gzip) does not count against
-    the in-memory limit."""
-    stamped = combine_bytes(
-        bioheaders.fhr(**record), b">s\n" + b"ACGT" * 250_000 + b"\n", "fasta"
-    )
-    header_size = stamped.index(b">s")
-    env = {"BIOHEADERS_ENGINE_CONVERT_LIMIT": str(header_size + 16)}
-    for name, data in (
-        ("in.fhr.fa", stamped),
-        ("in.fhr.fa.gz", gzip.compress(stamped)),
-    ):
-        result = both(
-            tmp_path,
-            files(**{name.replace(".", "__"): data}),
-            ["convert", name, "out.json"],
-            env=env,
-        )
-        assert result.status == 0 and result.calls == ["convert"]
-        assert fallbacks(result) == []
-    # A header block over the limit falls back.
-    result = both(
-        tmp_path,
-        files(in__fhr__fa=stamped),
-        ["convert", "in.fhr.fa", "out.json"],
-        env={"BIOHEADERS_ENGINE_CONVERT_LIMIT": "100"},
-    )
-    assert result.calls == [] and fallbacks(result) == [("convert", "size-limit")]
-
-
 def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
     """A real engine with a lowered limit refuses what the Python path
     accepts: the Python result is used and the fallback traced."""
@@ -700,10 +623,11 @@ def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
 
     trace = tmp_path / "trace.jsonl"
     monkeypatch.setenv("BIOHEADERS_ENGINE_TRACE", str(trace))
-    limited = fht.Engine(_engine.PROFILE, limits={"in_memory_decompressed_bytes": 16})
+    limited = fht.Engine(_engine.PROFILE, limits={"metadata_bytes": 16})
     monkeypatch.setattr(_engine, "_native_engine", lambda: limited)
-    data = gzip.compress(yaml_of(record))
-    text = _engine.convert(data, "yaml", "json", lambda: "python text")
+    data = bioheaders.fhr()
+    data.__dict__.update(record)
+    text = _engine.convert(data, "json", lambda: "python text")
     assert text == "python text"
     tight = fht.Engine(_engine.PROFILE, limits={"header_bytes": 64})
     monkeypatch.setattr(_engine, "_native_engine", lambda: tight)
@@ -712,7 +636,14 @@ def test_engine_limit_with_a_real_engine(tmp_path, record, monkeypatch):
     seq = tmp_path / "seq.fa"
     seq.write_bytes(FASTA)
     header = _engine.combine(
-        meta, "yaml", seq, "fasta", io.BytesIO(), lambda: None, lambda: (b"", b"H")
+        meta,
+        "yaml",
+        seq,
+        "fasta",
+        io.BytesIO(),
+        lambda: None,
+        lambda: (b"", b"H"),
+        {},
     )
     assert header == (b"", b"H")
     assert [json.loads(line)["reason"] for line in trace.read_text().splitlines()] == [
