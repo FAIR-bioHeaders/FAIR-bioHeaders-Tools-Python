@@ -16,7 +16,7 @@ import re
 
 import yaml
 
-from .. import fhr, read_chunks
+from .. import read_chunks
 from ..cli import SequenceScan, open_input
 from .sniff import read_head
 
@@ -98,14 +98,12 @@ def _computed_checksum(scan):
 
 
 def _stated(scan):
-    if not scan.header:
+    if not scan.has_header:
         return {}
-    data = fhr()
     try:
-        data._input_header_lines(scan.header, scan.prefix)
+        metadata = scan.metadata()
     except (ValueError, TypeError, yaml.YAMLError):
         return {}
-    metadata = data.__dict__
     accession = metadata.get("accessionID")
     identifiers = metadata.get("identifier")
     names = [metadata.get(key) for key in ("genome", "version")]

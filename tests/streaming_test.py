@@ -68,7 +68,7 @@ def reference_strip(content, prefix):
     return b"".join(line for line in lines if not line.startswith(prefix))
 
 
-# FORMAT.md R4/R5, written independently of bioheaders.cli.CHECKSUM_LINE.
+# FORMAT.md R4/R5, written independently of the engine.
 CHECKSUM_LINE = re.compile(
     rb" *checksum *: +(['\"]?)[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=\1 *"
 )
@@ -260,8 +260,6 @@ def test_crlf_split_between_chunks_is_one_terminator(metadata, kind):
     assert len(pieces) == crlf.count(b"\r\n") + 1
     scan = SequenceScan(pieces, kind)
     assert scan.checksum() == reference_checksum(crlf, prefix)
-    assert scan.checksum_line.startswith(prefix + b"checksum: ")
-    assert scan.checksum_line.endswith(b"\r\n")
     assert b"".join(strip_parts(pieces, kind)) == record + b"\r\nACGT\r\n"
     with pytest.raises(ValueError, match="at line 2$"):
         list(sequence_parts([record + b"\r", b"\n" + prefix + b"x: 1\n"], prefix))

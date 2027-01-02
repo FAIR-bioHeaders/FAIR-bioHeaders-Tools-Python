@@ -66,7 +66,7 @@ def compressions(content):
 def scan(path, kind):
     with open_input(path) as stream:
         result = SequenceScan(read_chunks(stream), kind)
-    return result.checksum(), result.header
+    return result.checksum(), result.metadata()
 
 
 def crlf_file(content, kind):

@@ -21,6 +21,14 @@
   - In the library, text given to `bioheaders.load_yaml` that is not a mapping, such as a list or
     an empty text. It returned the value or `None`.
 
+  The library's `checksum` and `combine`, `npp`, `assess` and the FHGM model checks use the
+  engine's checksum too, so Python's SHA-512/256 support is no longer needed.
+  `bioheaders.metadata.FastaStats`, `fasta_stats` and `nx_lx` and the internals of
+  `bioheaders.cli.SequenceScan` are gone.
+
+  For a header that cannot be read, the `npp` report gives the reason and no header type. It said
+  `'schema' is a required property` and the type `FHR`, whatever the header held.
+
   `verify-links` no longer reads its files again when one changes during the run; it stops with
   an error.
 - **The engine's error messages are now the toolkit's** (FAIR-bioHeaders/FAIR-bioHeaders-Tools#215).

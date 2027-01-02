@@ -125,7 +125,11 @@ own all-or-nothing and BGZF writers. What the toolkit adds to the engine's readi
   once, in `open_input`, and the engine would do it again;
 - `verify-links` compares `derivedFrom` and `genomeReference` itself (`cli._links_report`), on the
   engine's reading of each parent (`ParentRow.reference`), and does not apply R17 to the target. A parent that is
-  a pipe is read in Python (`cli._parent`), without a copy.
+  a pipe is read in Python (`cli._parent`), without a copy;
+- `cli.SequenceScan` (`_engine.Scan`) is the engine's `verify` report on a stream, with the record
+  and the checksum apart: the library's `checksum` and `combine`, `npp`, `assess` and the Python
+  header report use it. `sequence_parts` only splits lines, for `strip_header`, `faidx` and the
+  readers that need the header lines themselves.
 
 Two reports also have a Python version, which runs where the engine's would differ. Each such run
 is a `fallback` event, with a reason from `FALLBACK_REASONS`, in the file that

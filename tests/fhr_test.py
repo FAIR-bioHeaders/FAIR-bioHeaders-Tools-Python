@@ -387,15 +387,6 @@ def test_sequence_headers_preserve_unicode_line_separators(metadata, kind):
     assert loaded.documentation == metadata["documentation"]
 
 
-def test_unsupported_hash_reports_runtime_requirement(monkeypatch):
-    def unavailable(name):
-        raise ValueError("unsupported hash")
-
-    monkeypatch.setattr(hashlib, "new", unavailable)
-    with pytest.raises(ValueError, match="Python distribution with OpenSSL"):
-        checksum(b";~checksum: " + PLACEHOLDER + b"\n>ctg\nACGT\n", "fasta")
-
-
 def test_nested_checksum_names_stay_covered(metadata):
     # A "checksum:" line that is not the root key stays covered. Since v0.4
     # closes every nested object, multi-line free text is where it can occur.
