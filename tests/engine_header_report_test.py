@@ -13,6 +13,8 @@ import gzip
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -237,6 +239,61 @@ def test_pathlike_genome_with_a_seqcol_id(trace, tmp_path):
             "matched",
             str(genome),
         )
+
+
+UNREADABLE_HEADERS = {
+    "line-separator": ";~genome: a\u2028b\n".encode(),
+    "invalid-utf8": b";~genome: \xff\n",
+    "not-a-mapping": b";~- a\n",
+    "integer-key": b";~1: a\n",
+    "duplicate-key": b";~genome: a\n;~genome: b\n",
+    "tag": b";~genome: !!str a\n",
+}
+
+
+@pytest.mark.parametrize("name", UNREADABLE_HEADERS)
+def test_unreadable_headers_read_the_same_in_python(trace, tmp_path, name):
+    lines = UNREADABLE_HEADERS[name]
+    genome = tmp_path / "genome.fa"
+    genome.write_bytes(lines + b">s\nACGT\n")
+    both(ROOT / "examples/fhgff3/annotation.fhgff3.gff3", genome, trace)
+    target = tmp_path / "target.gff3"
+    target.write_bytes(b"##gff-version 3\n" + lines.replace(b";~", b"#~"))
+    both(target, None, trace)
+    assert _header_report_python(target)["yaml"]["ok"] is False
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+@pytest.mark.parametrize("name", [*UNREADABLE_HEADERS, "two-gzip-layers"])
+def test_piped_parent_has_the_outcome_of_a_file(tmp_path, name):
+    lines = UNREADABLE_HEADERS.get(name, b";~genome: a\n")
+    content, suffix = lines + b">s\nACGT\n", ".fa"
+    if name == "two-gzip-layers":
+        content, suffix = gzip.compress(gzip.compress(content)), ".fa.gz"
+    path, fifo = tmp_path / f"file{suffix}", tmp_path / f"pipe{suffix}"
+    path.write_bytes(content)
+    os.mkfifo(fifo)
+    threading.Thread(target=fifo.write_bytes, args=(content,), daemon=True).start()
+    results = [
+        subprocess.run(
+            [sys.executable, "-m", "bioheaders", "verify-links"]
+            + [str(ROOT / "examples/fhgff3/annotation.fhgff3.gff3"), str(parent)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        for parent in (path, fifo)
+    ]
+    stops = name in ("duplicate-key", "tag")
+    assert [r.returncode for r in results] == [int(stops)] * 2
+    if stops:
+        assert results[0].stderr == results[1].stderr != ""
+    elif name == "two-gzip-layers":
+        assert "still gzip-compressed" in results[1].stdout
+    else:
+        assert results[0].stdout == results[1].stdout.replace(str(fifo), str(path))
+        assert "not checked" in results[0].stdout
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")

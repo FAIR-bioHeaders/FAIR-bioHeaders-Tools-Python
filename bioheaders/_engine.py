@@ -186,7 +186,7 @@ def _run(stream, operation, container):
         if len(head) >= len(GZIP_MAGIC):
             break
     if head.startswith(GZIP_MAGIC):
-        raise ValueError("the data is still gzip-compressed; decompress it first")
+        raise StillCompressed("the data is still gzip-compressed; decompress it first")
     if not readable and not pieces:
         return fht._run(operation, b"".join([head, *chunks]), container)
     with fht.stream(operation, container=container) as feed:
@@ -199,6 +199,10 @@ def _errors(report, layers):
     return [
         d for d in report.diagnostics if d.severity == "error" and d.layer in layers
     ]
+
+
+class StillCompressed(ValueError):
+    """Data that still starts with the gzip signature after decompression."""
 
 
 class MetadataYAMLError(yaml.YAMLError, ValueError):
@@ -243,12 +247,13 @@ def _raise_engine(diagnostic, record=None, text=None, numbered=True):
         raise NonFiniteValueError(diagnostic.message)
     if diagnostic.layer == "schema":
         raise _validation_error(diagnostic, record)
-    message = diagnostic.message.replace(
+    plain = message = diagnostic.message.replace(
         "PyYAML refuses this flow collection",
         "a YAML [...] or {...} collection is nested too deeply or not written correctly",
     )
     if message.endswith("found invalid Unicode character escape code"):
         message += " (write the character itself, not as \\ud800-style escapes)"
+        plain = message
     if diagnostic.layer == "yaml" and diagnostic.header_line is not None:
         if numbered and " line " not in message:
             message += f" (line {diagnostic.header_line})"
@@ -258,7 +263,8 @@ def _raise_engine(diagnostic, record=None, text=None, numbered=True):
         error = (MetadataYAMLError if diagnostic.layer == "yaml" else ValueError)(
             message
         )
-    error.layer = diagnostic.layer
+    error.layer, error.code = diagnostic.layer, diagnostic.code
+    error.plain = plain  # the message without a line number, as in the engine's reports
     raise error
 
 

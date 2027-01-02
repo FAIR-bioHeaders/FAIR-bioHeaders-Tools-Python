@@ -1587,6 +1587,15 @@ def _links_arguments(args_parser):
     )
 
 
+# The engine reports a parent with one of these as "not checked"; any other YAML error
+# in a parent's header stops the command.
+UNCHECKED_PARENT = (
+    "INPUT.not-an-object",
+    "R6.invalid-utf8",
+    "R6.yaml-only-line-break",
+)
+
+
 def _parent(path):
     """Return (computed checksum, header type, reason, metadata) for a candidate.
 
@@ -1599,15 +1608,20 @@ def _parent(path):
     kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
     if kind not in SEQUENCE_KINDS:
         return None, None, "unsupported file type", None
-    with open_input(path) as stream:
-        scan = SequenceScan(read_chunks(stream), kind)
+    try:
+        with open_input(path) as stream:
+            scan = SequenceScan(read_chunks(stream), kind)
+    except _engine.StillCompressed as error:
+        return None, None, str(error), None
     try:
         data = scan.record()
         computed = scan.checksum()
     except IntegerLimitError:
         raise  # R13's limit outcome: exit status 4, not "not checked"
-    except _engine.MetadataYAMLError:
-        raise  # not a header that can be read at all
+    except _engine.MetadataYAMLError as error:
+        if error.code not in UNCHECKED_PARENT:
+            raise
+        return None, None, error.plain, None
     except ValueError as error:
         return None, None, str(error), None
     schema = data.__dict__.get("schema")

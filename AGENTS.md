@@ -129,7 +129,8 @@ own all-or-nothing and BGZF writers. What the toolkit adds to the engine's readi
 - `cli.SequenceScan` (`_engine.Scan`) is the engine's `verify` report on a stream, with the record
   and the checksum apart: the library's `checksum` and `combine`, `npp`, `assess` and the Python
   header report use it. `sequence_parts` only splits lines, for `strip_header`, `faidx` and the
-  readers that need the header lines themselves.
+  readers that need the header lines themselves. `cross_check`, `gff3_directive` and
+  `v1_taxon_forms` are public library functions; the toolkit itself uses the engine's comparison.
 
 Two reports also have a Python version, which runs where the engine's would differ. Each such run
 is a `fallback` event, with a reason from `FALLBACK_REASONS`, in the file that

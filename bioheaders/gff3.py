@@ -129,7 +129,8 @@ def _header_report_python(path, genome=None):
     try:
         data = scan.record()
     except (ValueError, TypeError, yaml.YAMLError) as error:
-        report["yaml"] = _result(False, " ".join(str(error).split()))
+        message = getattr(error, "plain", str(error))  # the engine's report has no line
+        report["yaml"] = _result(False, " ".join(message.split()))
         for key in ("checksum", "schema", "genome_link"):
             report[key] = _skipped("the header cannot be read")
         return report
