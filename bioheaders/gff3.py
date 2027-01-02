@@ -16,19 +16,11 @@ from . import (
     _derived_from_items,
     _engine,
     _extension_message,
-    fhr,
     schema_for,
     schema_validator,
     validation_message,
 )
-from .cli import (
-    SequenceScan,
-    _parent,
-    directive_warnings,
-    genome_reference_result,
-    open_input,
-    read_chunks,
-)
+from .cli import SequenceScan, _parent, genome_reference_result, open_input, read_chunks
 
 LINK_VALIDATORS = {"anyOf", "not"}
 
@@ -130,15 +122,15 @@ def _header_report_python(path, genome=None):
         for key in ("yaml", "checksum", "schema", "genome_link"):
             report[key] = _skipped("the header block is not well placed")
         return report
-    if not scan.header:
+    if not scan.has_header:
         return report
     report["present"] = True
     report["placement"] = _result(True)
-    data = fhr()
     try:
-        data._input_header_lines(scan.header, scan.prefix)
+        data = scan.record()
     except (ValueError, TypeError, yaml.YAMLError) as error:
-        report["yaml"] = _result(False, " ".join(str(error).split()))
+        message = getattr(error, "plain", str(error))  # the engine's report has no line
+        report["yaml"] = _result(False, " ".join(message.split()))
         for key in ("checksum", "schema", "genome_link"):
             report[key] = _skipped("the header cannot be read")
         return report
@@ -162,7 +154,7 @@ def _header_report_python(path, genome=None):
         # FHR-Specification rule V4: no other schema is substituted.
         report["schema"] = _result(False, str(error))
         report["genome_link"] = _skipped("the schema version is unsupported")
-        report["warnings"] = directive_warnings(data, scan, "gff3")
+        report["warnings"] = scan.warnings
         return report
     validator = schema_validator.validator(schema)
     errors = [
@@ -211,7 +203,7 @@ def _header_report_python(path, genome=None):
             report["genome_link"] = _skipped("no genome link form recorded")
         else:
             report["genome_link"] = _result(True, f"genome link by {form}")
-    report["warnings"] = directive_warnings(data, scan, "gff3")
+    report["warnings"] = scan.warnings
     if genome is not None and report["genome_link"]["ok"]:
         status, detail = _genome_match(metadata, genome)
         report["genome_match"], report["genome_detail"] = status, detail

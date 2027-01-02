@@ -25,13 +25,7 @@ from bioheaders import (
     read_chunks,
     schema_for,
 )
-from bioheaders.cli import (
-    MAX_DIRECTIVE_BYTES,
-    SequenceScan,
-    checksum,
-    combine,
-    strip_header,
-)
+from bioheaders.cli import SequenceScan, checksum, combine, strip_header
 from bioheaders.gff3 import _genome_match, header_report
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -771,64 +765,6 @@ def test_genome_match_uses_the_first_annotates_item_with_a_checksum(record):
     assert status == "matched"
 
 
-DIRECTIVES = (
-    b"##gff-version 3\n"
-    b"##species https://identifiers.org/taxonomy:9606\n"
-    b"##genome-build NCBI GRCh38.p14\n"
-    b"#!genome-build-accession NCBI_Assembly:GCF_000001405.40\n"
-    b"#!genome-build GRCh38.p14\n"
-    b"ctg1\tsynthetic\tgene\t1\t20\t.\t+\t.\tID=gene1\n"
-)
-EXPECTED_DIRECTIVES = {
-    "##species": "https://identifiers.org/taxonomy:9606",
-    "##genome-build": "NCBI GRCh38.p14",
-    "#!genome-build-accession": "NCBI_Assembly:GCF_000001405.40",
-    "#!genome-build": "GRCh38.p14",
-}
-
-
-@pytest.mark.parametrize("size", [1, 2, 3, 4, 7, 13, 24, 25, 1000])
-def test_directives_survive_chunk_boundaries(size):
-    for content in (
-        DIRECTIVES,
-        DIRECTIVES.replace(b"\n", b"\r\n"),
-        DIRECTIVES.rstrip(b"\n"),
-    ):
-        assert (
-            SequenceScan(read_chunks(content, size), "gff3").directives
-            == EXPECTED_DIRECTIVES
-        )
-
-
-GENOME_DIRECTIVES = (
-    b"##gff-version 3\n"
-    b"#!genome-build GRCh38.p14\n"
-    b"#!genome-build-accession NCBI_Assembly:GCF_000001405.40\n"
-    b"ctg1\tsynthetic\tgene\t1\t20\t.\t+\t.\tID=gene1\n"
-)
-EXPECTED_GENOME_DIRECTIVES = {
-    "#!genome-build": "GRCh38.p14",
-    "#!genome-build-accession": "NCBI_Assembly:GCF_000001405.40",
-}
-
-
-@pytest.mark.parametrize("size", list(range(1, 401)) + [1000, 4096, 65536])
-def test_genome_build_name_at_a_chunk_boundary_keeps_the_next_directive(size):
-    """An exact-name piece is a repeat only when it ends its line (Tools#75)."""
-    for content in (
-        GENOME_DIRECTIVES,
-        GENOME_DIRECTIVES.replace(b"\n", b"\r\n"),
-        GENOME_DIRECTIVES.replace(b"\n", b"\r"),
-        GENOME_DIRECTIVES.rstrip(b"\n"),
-        GENOME_DIRECTIVES.replace(b"\n", b"\r\n").rstrip(b"\r\n"),
-        GENOME_DIRECTIVES.replace(b"\n", b"\r").rstrip(b"\r"),
-    ):
-        assert (
-            SequenceScan(read_chunks(content, size), "gff3").directives
-            == EXPECTED_GENOME_DIRECTIVES
-        )
-
-
 @pytest.mark.parametrize(
     "prefix",
     [b"\n", b"#\n", b"##\n", b"# ordinary comment\n", b"\n\n"],
@@ -840,66 +776,31 @@ def test_header_free_gff3_starting_with_a_comment_prefix_is_preserved(prefix):
     assert strip_header(content, "gff3") == content
 
 
-@pytest.mark.parametrize("size", list(range(1, 40)) + [60, 1000])
-def test_directive_like_comment_text_is_not_a_directive(size):
-    """A split ordinary comment cannot become a directive (Tools#75 review)."""
-    content = (
-        b"##gff-version 3\n"
-        b"# note: ##species https://identifiers.org/taxonomy:10090\n"
-        b"ctg1\tsynthetic\tgene\t1\t20\t.\t+\t.\tID=gene1\n"
+MOUSE_LINE = b"##species https://identifiers.org/taxonomy:10090"
+
+
+@pytest.mark.parametrize("size", [1, 2, 7, 64, 1000, 65536])
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize(
+    "lines, warned",
+    [
+        ([MOUSE_LINE], 1),
+        ([MOUSE_LINE, b"##genome-build NCBI GRCh38.p14"], 1),
+        ([MOUSE_LINE + b"0", MOUSE_LINE], 1),  # the first value is compared
+        ([b"# note: " + MOUSE_LINE], 0),
+        ([b"##species " + b"x" * (64 * 2**10 + 10)], 0),  # too long to compare
+    ],
+    ids=["one", "two", "repeated", "in-a-comment", "over-long"],
+)
+def test_directive_warnings_at_any_chunk_size(record, lines, warned, newline, size):
+    body = BODY.replace(
+        b"##gff-version 3\n",
+        b"##gff-version 3\n" + b"".join(line + b"\n" for line in lines),
     )
-    assert SequenceScan(read_chunks(content, size), "gff3").directives == {}
-
-
-def test_over_long_directive_is_dropped_and_does_not_block_later_ones():
-    """The buffer is bounded; a dropped line does not hide the next directive."""
-    content = (
-        b"##gff-version 3\n"
-        b"##species " + b"x" * (MAX_DIRECTIVE_BYTES + 10) + b"\n"
-        b"##genome-build NCBI GRCh38.p14\n"
-        b"ctg1\tsynthetic\tgene\t1\t20\t.\t+\t.\tID=gene1\n"
-    )
-    directives = SequenceScan(read_chunks(content, 7), "gff3").directives
-    assert directives == {"##genome-build": "NCBI GRCh38.p14"}
-
-
-def test_one_byte_chunks_buffer_a_long_directive_within_the_cap():
-    """A long directive is reassembled from 1-byte chunks without exceeding the cap."""
-    value = "x" * (MAX_DIRECTIVE_BYTES // 2)
-    content = (
-        b"##gff-version 3\n"
-        b"##species " + value.encode("ascii") + b"\n"
-        b"##genome-build NCBI GRCh38.p14\n"
-        b"ctg1\tsynthetic\tgene\t1\t20\t.\t+\t.\tID=gene1\n"
-    )
-    assert SequenceScan(read_chunks(content, 1), "gff3").directives == {
-        "##species": value,
-        "##genome-build": "NCBI GRCh38.p14",
-    }
-    # Feed one line a byte at a time and check the buffer never exceeds the cap.
-    scan = SequenceScan([], "gff3")
-    line = b"##species " + b"y" * (MAX_DIRECTIVE_BYTES - 30)
-    for index in range(len(line)):
-        scan._directive_part(line[index : index + 1])
-        assert (
-            scan._directive_line is None
-            or len(scan._directive_line) <= MAX_DIRECTIVE_BYTES
-        )
-    scan._directive_part(b"\n")
-    assert scan.directives == {"##species": "y" * (MAX_DIRECTIVE_BYTES - 30)}
-
-
-def test_first_directive_value_wins_without_buffering_repeats():
-    content = (
-        b"##gff-version 3\n"
-        b"##species https://identifiers.org/taxonomy:9606\n"
-        b"##species https://identifiers.org/taxonomy:10090\n"
-        b"ctg1\tsynthetic\tgene\t1\t20\t.\t+\t.\tID=gene1\n"
-    )
-    for size in (1, 3, 7, 1000):
-        assert SequenceScan(read_chunks(content, size), "gff3").directives == {
-            "##species": "https://identifiers.org/taxonomy:9606"
-        }
+    content = combine(fhr(**record), body, "gff3").replace(b"\n", newline)
+    scan = SequenceScan(read_chunks(content, size), "gff3")
+    assert sum("##species" in warning for warning in scan.warnings) == warned
+    assert len(scan.warnings) == warned
 
 
 def test_verify_warns_and_keeps_its_exit_status(record, tmp_path):

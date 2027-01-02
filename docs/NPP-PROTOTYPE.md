@@ -22,7 +22,7 @@ Layers are decided independently and reported separately:
 | layer | source of truth | outcomes |
 | --- | --- | --- |
 | `schema` | version-aware bundled selection; contracts outside the bundle raise `UnsupportedSchemaVersion` | `valid` / `invalid` / `refused-unsupported-schema` / `limit-outcome` (an integer literal over the toolkit's 100,000-digit R13 limit: neither valid nor invalid; overall `fail`, exit 4) |
-| `integrity` | header SHA-512/256 vs recomputed over the exact bytes | `pass` / `fail` / `absent` |
+| `integrity` | header SHA-512/256 vs recomputed over the exact bytes | `pass` / `fail` / `absent` / `error` (the header or the bytes could not be read) |
 | `parent_links` | in-process link classification cross-checked with `verify-links` exit codes (0/1/2/3); messages are data, never verdicts | `pass` / `pass-with-unchecked` / `mismatch` / `mismatch-or-unchecked` / `input-error` / `usage-error` / `classifier-disagreement` / `launch-error` / `verifier-timeout` / `not-classifiable` (incl. `candidate-error` rows) / `error-exit-N` / `not-run` |
 | `not_run` | biology, live services, JATS projection | always explicit; absence never reads as success |
 

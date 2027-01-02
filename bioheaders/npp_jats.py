@@ -496,7 +496,6 @@ def project_file(
     """
     # function-level imports: keep the package import graph acyclic (see
     # npp_report.build_report for the same convention)
-    from . import fhr as fhr_factory
     from . import read_chunks
     from .cli import SequenceScan, file_format, open_input
 
@@ -533,8 +532,7 @@ def project_file(
                     "CHECKSUM_MISMATCH: projection input recomputes to "
                     f"{actual}, verification report bound {source_digest}"
                 ]
-            data = fhr_factory()
-            data._input_header_lines(scan.header, scan.prefix)
+            data = scan.record()
     except (OSError, ValueError) as error:
         return None, [f"INPUT_UNREADABLE: {type(error).__name__}: {error}"]
     declared = data.__dict__.get("checksum")

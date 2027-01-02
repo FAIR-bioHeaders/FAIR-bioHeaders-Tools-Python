@@ -883,7 +883,7 @@ and refuses a body without a valid version line.
 `##species`, `##genome-build`, `#!genome-build` and `#!genome-build-accession`
 lines and print a `FHGFF3: warning:` line for each disagreement; warnings never change
 the result and nothing is rewritten. The first value of each compared directive
-wins. A compared directive line longer than 64 KiB (`MAX_DIRECTIVE_BYTES`) is
+wins. A compared directive line longer than 64 KiB is
 ignored, though it is still hashed, so a later shorter line with the same name is
 compared instead. `verify-links` checks the `annotates` checksum
 against a supplied genome. A `genomeReference` is matched only against a supplied
@@ -1049,10 +1049,6 @@ types. Nothing that worked with 0.3 stops working:
   `python -m pip install -U fhr`); otherwise the old `fhr` package files shadow
   the new compatibility module.
 - Citations and Zenodo DOIs are unchanged.
-
-Checksum helpers require SHA-512/256 support in the Python build. Some Apple
-system Python builds omit it; use an OpenSSL-enabled Python distribution.
-Metadata conversion and validation do not require that hash implementation.
 
 ## v0.3 compatibility and identity
 

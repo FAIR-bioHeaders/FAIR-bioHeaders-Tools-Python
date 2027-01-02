@@ -198,6 +198,26 @@ def test_compressed_carrier_scans_and_binds_physical_bytes(tmp_path):
     assert report["input"]["sha256_physical"] != _sha(plain)
 
 
+def test_unreadable_header_reports_its_reason(tmp_path):
+    path = write_fhr(tmp_path)
+    content = path.read_bytes().replace(b";~genome:", b";~genome: a\n;~genome:", 1)
+    path.write_bytes(content)
+    report = npp_report.build_report(path)
+    assert report["input"]["header_type"] is None
+    schema = report["layers"]["schema"]
+    assert schema["outcome"] == "invalid"
+    assert "duplicate key 'genome'" in schema["detail"]
+    integrity = report["layers"]["integrity"]
+    assert integrity["outcome"] == "error"
+    assert "duplicate key 'genome'" in integrity["detail"]
+    assert report["outcome"] == "fail"
+    report = npp_report.build_report(path, parents=[str(path)])
+    assert report["layers"]["parent_links"]["outcome"] == "not-classifiable"
+    path.write_bytes(b">s\nACGT\n")  # no header: no checksum, and nothing unreadable
+    report = npp_report.build_report(path)
+    assert report["layers"]["integrity"]["outcome"] == "absent"
+
+
 def test_missing_checksum_is_an_absent_outcome_not_a_crash(tmp_path):
     # review #5: no checksum line => integrity reports absent; schema layer
     # still renders its own independent verdict; no AttributeError anywhere.

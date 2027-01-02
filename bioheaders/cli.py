@@ -1,7 +1,6 @@
 """Shared command implementations for FHR metadata and sequence files."""
 
 import argparse
-import base64
 import errno
 import hashlib
 import os
@@ -34,12 +33,9 @@ from . import (
     _engine,
     _integers,
     check_record_markers,
-    cross_check,
     extensions,
     fhgm,
     fhr,
-    gff3_directive,
-    header_text,
     is_gff3_version_line,
     jsonld,
     link_scheme_warnings,
@@ -57,10 +53,6 @@ from . import (
 )
 from .faidx import GZIP_MAGIC, build_index
 from .fhgff3_microdata import ExperimentalMicrodataWarning
-
-# A compared GFF3 directive line is short (a taxon URL, an assembly name); this
-# bounds the buffer so a hostile or broken file cannot grow it without limit.
-MAX_DIRECTIVE_BYTES = 64 * 2**10
 
 FORMATS = {
     ".json": "json",
@@ -491,222 +483,14 @@ def strip_header(content, kind):
     return b"".join(strip_parts(read_chunks(content), kind))
 
 
-# The root checksum line after its prefix (FORMAT.md R5): indentation, the key,
-# spaces, a colon, spaces, the canonical base64 value (R4), plain or quoted, spaces.
-_CHECKSUM_VALUE = rb"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]="
-CHECKSUM_LINE = re.compile(
-    rb" *checksum *: +(?:"
-    + _CHECKSUM_VALUE
-    + rb"|'"
-    + _CHECKSUM_VALUE
-    + rb"'|\""
-    + _CHECKSUM_VALUE
-    + rb"\") *"
-)
+class SequenceScan(_engine.Scan):
+    """The engine's reading of FASTA/GFA/GFF3 chunks: the header and its checksum."""
 
-
-class SequenceScan:
-    """FHR header lines and checksum state of FASTA/GFA bytes read in one pass.
-
-    Every byte is hashed as it streams except the scalar checksum line: the root
-    indentation of header lines can only decrease as lines arrive, so at most one
-    candidate checksum line stays valid, and a digest copied before it excludes it.
-
-    ``observer``, when given, is fed every chunk in that same pass. The draft FHGM
-    lane uses it to keep the carrier's exact bytes for its feature-row inventory
-    without reading a pipe or stdin twice; nothing else passes one, and the
-    released scan is byte-for-byte unchanged."""
-
-    def __init__(self, chunks, kind, observer=None):
-        self.observer = observer
-        self.prefix = _prefix(kind)
-        # GFF3: the first value of each compared native directive in the
-        # leading block (docs/FHGFF3.md, "Native directives").
-        self.directives = {}
-        # A possibly compared directive line so far, and whether the next DATA
-        # piece continues the current physical line (so it cannot start one).
-        self._directive_line = None
-        self._continued_line = False
-        in_block = True
-        self.pattern = re.compile(
-            b"^" + re.escape(self.prefix) + rb"[ \t]*checksum[ \t]*:"
-        )
-        self.header = []
-        self.root_indent = None
-        self.matches = 0
-        self.checksum_line = None
-        self.excluded = None
-        try:
-            self.digest = hashlib.new("sha512_256")
-        except ValueError:
-            self.digest = None
-        self.hash_available = self.digest is not None
-        for part, data in _parts(self._observed(chunks), kind):
-            if part is HEADER:
-                self._header_line(data)
-            elif part is END:
-                in_block = False
-                # No more header lines: keep only the digest that can be used.
-                self.digest = None
-                if self.matches != 1:
-                    self.excluded = None
-            else:
-                if in_block and kind == "gff3":
-                    # Comment lines can end at a chunk boundary; hold a possible
-                    # directive until its line ends so its value is not cut short.
-                    self._directive_part(data)
-                self._update(data)
-        if in_block and kind == "gff3":
-            self._finish_directive()
-
-    def _observed(self, chunks):
-        """Yield every chunk, handing each to the observer as it passes.
-
-        The observer sees the raw stream, before ``sequence_parts`` splits it into
-        header and data pieces, so the bytes it keeps are the file's exact bytes.
-        With no observer this returns ``chunks`` untouched: the released path runs
-        the same generator it always did."""
-        if self.observer is None:
-            return chunks
-
-        def feed():
-            for chunk in chunks:
-                self.observer(chunk)
-                yield chunk
-
-        return feed()
-
-    def _directive_part(self, data):
-        """Buffer one DATA piece, which is a line fragment from ``sequence_parts``.
-
-        A piece can continue the previous physical line, so a leading ``#`` is
-        only a line start when the previous piece ended with a terminator. Only
-        a line that starts with ``#`` is held, and at most
-        ``MAX_DIRECTIVE_BYTES`` of it: values longer than that are not recorded
-        (they are still hashed), so a hostile file cannot grow the buffer.
-        """
-        if self._continued_line:
-            if self._directive_line is not None:
-                if len(self._directive_line) + len(data) > MAX_DIRECTIVE_BYTES:
-                    self._directive_line = None
-                else:
-                    self._directive_line.extend(data)
-        elif data.startswith(b"#") and not self._recorded_directive_prefix(data):
-            self._directive_line = (
-                bytearray(data) if len(data) <= MAX_DIRECTIVE_BYTES else None
-            )
-        else:
-            # A fresh non-comment line, or a repeat of a directive already kept:
-            # drop it without buffering its continuations.
-            self._directive_line = None
-        self._continued_line = not data.endswith((b"\n", b"\r"))
-        if not self._continued_line:
-            self._finish_directive()
-
-    def _recorded_directive_prefix(self, data):
-        """Whether ``data`` repeats a native directive already recorded.
-
-        The name must match whole: ``#!genome-build`` is a different directive
-        from the recorded ``#!genome-build-accession``, not a prefix of it. An
-        exact-name piece counts only when it ends the line, since otherwise the
-        next chunk continues the same line (for example into ``-accession``).
-        """
-        text = data.rstrip(b"\r\n")
-        for name in self.directives:
-            encoded = name.encode("ascii")
-            if text.startswith(encoded) and (
-                (len(text) == len(encoded) and len(text) < len(data))
-                or text[len(encoded) : len(encoded) + 1] in (b" ", b"\t")
-            ):
-                return True
-        return False
-
-    def _finish_directive(self):
-        """Record the complete compared directive line in ``directives``, if any."""
-        line = self._directive_line
-        self._directive_line = None
-        if line is None:
-            return
-        found = gff3_directive(line)
-        if found is not None and found[0] not in self.directives:
-            self.directives[found[0]] = found[1]
-
-    def _update(self, data):
-        if self.digest is not None:
-            self.digest.update(data)
-        if self.excluded is not None:
-            self.excluded.update(data)
-
-    def _header_line(self, line):
-        self.header.append(line)
-        metadata = line[len(self.prefix) :]
-        if (
-            metadata.strip()
-            and not metadata.lstrip().startswith(b"#")
-            and not re.match(
-                rb"^(?:%|---(?:[ \t]|$)|\.\.\.(?:[ \t]|$))",
-                metadata.lstrip(b" \t"),
-            )
-        ):
-            indent = len(metadata) - len(metadata.lstrip(b" \t"))
-            if self.root_indent is None or indent < self.root_indent:
-                self.root_indent = indent
-                self.matches = 0
-                self.excluded = None
-            if indent == self.root_indent and self.pattern.match(line):
-                self.matches += 1
-                self.checksum_line = line
-                self.excluded = None
-                if self.matches == 1 and self.digest is not None:
-                    self.excluded = self.digest.copy()
-                if self.digest is not None:
-                    self.digest.update(line)
-                return
-        self._update(line)
-
-    def checksum(self):
-        """Return the FHR checksum after checking the checksum header line."""
-        if self.matches != 1:
-            raise ValueError("Expected exactly one scalar checksum header line")
-        prefix = self.prefix
-        # Decode and parse exactly as input_fasta/input_gfa would.
-        # Without line numbers, as these would count the header's lines only.
-        header = load_yaml(
-            "\n".join(header_text(line, prefix) for line in self.header), numbered=False
-        )
-        # The excluded line must hold the whole value; continuation lines are hashed.
-        try:
-            value = load_yaml(header_text(self.checksum_line, prefix))
-        except yaml.YAMLError:
-            value = None
-        if not (
-            isinstance(value, dict)
-            and list(value) == ["checksum"]
-            and isinstance(value["checksum"], str)
-            and value["checksum"]
-            and isinstance(header, dict)
-            and header.get("checksum") == value["checksum"]
-        ):
-            raise ValueError(
-                "The checksum header line must contain the complete checksum value "
-                "as a single-line scalar"
-            )
-        # The excluded line may hold nothing but the value (FORMAT.md R4, R5).
-        if not CHECKSUM_LINE.fullmatch(
-            self.checksum_line[len(prefix) :].rstrip(b"\r\n")
-        ):
-            raise ValueError(
-                "The checksum header line must hold only the checksum value: 44 "
-                "canonical base64 characters, optionally quoted, with no comment, "
-                "tag, tab or other text (FAIR-bioHeaders-Specification "
-                "docs/FORMAT.md R4 and R5)"
-            )
-        if not self.hash_available:
-            raise ValueError(
-                "SHA-512/256 is unavailable in this Python build; "
-                "use a Python distribution with OpenSSL support"
-            )
-        return base64.b64encode(self.excluded.digest()).decode("ascii")
+    def record(self):
+        """The header's record. It is not validated."""
+        data = fhr()
+        data.__dict__.update(self.metadata())
+        return data
 
 
 def checksum(content, kind):
@@ -1367,13 +1151,6 @@ def _verify_arguments(args_parser):
     )
 
 
-def directive_warnings(data, scan, kind):
-    """Cross-check warnings for a GFF3 file's FHGFF3 header (never errors)."""
-    if kind != "gff3" or data.header_type() != "FHGFF3":
-        return []
-    return cross_check(data.__dict__, scan.directives)
-
-
 def _verify(args, kind):
     # The FHGM model checker needs the carrier's exact bytes as well as the scan,
     # because K4 resolves a record against the whole feature-row inventory. The
@@ -1385,7 +1162,8 @@ def _verify(args, kind):
     lane = fhgm.draft_support_enabled() and kind == "gff3"
     if lane:
         return _verify_fhgm(args, kind)
-    return _verify_engine(args, kind)
+    _verify_engine(args, kind)
+    return None
 
 
 def _announce(metadata):
@@ -1397,11 +1175,12 @@ def _announce(metadata):
     _warn_schema(data)
 
 
-def _verify_engine(args, kind):
-    """``verify``: the engine scans, parses, validates and checks the checksum."""
+def _verify_engine(args, kind, observe=None):
+    """``verify``: the engine scans, parses, validates and checks the checksum.
+    ``observe`` is called with every chunk of the file. Returns the record."""
     with _engine.gzip_errors(args.input):
         metadata, engine_warnings = _engine.verify(
-            args.input, kind, open_input, _announce
+            args.input, kind, open_input, _announce, observe
         )
     data = fhr()
     data.__dict__.update(metadata)
@@ -1412,16 +1191,14 @@ def _verify_engine(args, kind):
     for warning in engine_warnings:
         print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
     print("Checksum verified.")
+    return data
 
 
 def _verify_fhgm(args, kind):
     """``verify`` of a GFF3 file with the experimental FHGM model checks, which need
     the file's exact bytes."""
     sink = fhgm.ByteSink(fhgm.MAX_LANE_BYTES)
-    with open_input(args.input) as stream:
-        scan = SequenceScan(read_chunks(stream), kind, observer=sink.feed)
-    data = _verify_checks(scan, kind)
-    _verify_output(data, scan, kind)
+    data = _verify_engine(args, kind, sink.feed)
     if not fhgm.carries_models(data.__dict__):
         return None
     if sink.dropped:
@@ -1432,27 +1209,6 @@ def _verify_fhgm(args, kind):
         )
         return None
     return _fhgm_report(args, sink.bytes())
-
-
-def _verify_checks(scan, kind):
-    """Read and check the scanned header as ``verify`` does; the record."""
-    data = fhr()
-    data._input_header_lines(scan.header, scan.prefix)
-    note_header_type(data.header_type())
-    _warn_schema(data)
-    data.fhr_validate()
-    validate_header_family(data, kind)
-    if data.checksum != scan.checksum():
-        raise ValueError("Checksum verification failed")
-    return data
-
-
-def _verify_output(data, scan, kind):
-    """``verify``'s warnings and verdict line for a record that passed."""
-    _warn_required_values(data)
-    for warning in directive_warnings(data, scan, kind):
-        print(f"{data.header_type()}: warning: {warning}", file=sys.stderr)
-    print("Checksum verified.")
 
 
 def _fhgm_gate(args, kind):
@@ -1831,6 +1587,15 @@ def _links_arguments(args_parser):
     )
 
 
+# The engine reports a parent with one of these as "not checked"; any other YAML error
+# in a parent's header stops the command.
+UNCHECKED_PARENT = (
+    "INPUT.not-an-object",
+    "R6.invalid-utf8",
+    "R6.yaml-only-line-break",
+)
+
+
 def _parent(path):
     """Return (computed checksum, header type, reason, metadata) for a candidate.
 
@@ -1843,16 +1608,20 @@ def _parent(path):
     kind = FORMATS.get(_uncompressed_path(Path(path)).suffix.lower())
     if kind not in SEQUENCE_KINDS:
         return None, None, "unsupported file type", None
-    with open_input(path) as stream:
-        scan = SequenceScan(read_chunks(stream), kind)
-    data = fhr()
     try:
-        data._input_header_lines(scan.header, scan.prefix)
+        with open_input(path) as stream:
+            scan = SequenceScan(read_chunks(stream), kind)
+    except _engine.StillCompressed as error:
+        return None, None, str(error), None
+    try:
+        data = scan.record()
         computed = scan.checksum()
     except IntegerLimitError:
         raise  # R13's limit outcome: exit status 4, not "not checked"
-    except _engine.MetadataYAMLError:
-        raise  # not a header that can be read at all
+    except _engine.MetadataYAMLError as error:
+        if error.code not in UNCHECKED_PARENT:
+            raise
+        return None, None, error.plain, None
     except ValueError as error:
         return None, None, str(error), None
     schema = data.__dict__.get("schema")
@@ -2513,7 +2282,6 @@ def _npp_projection(args, report):
     BLOCK the projection; blocked states are explicit outcomes. The artifact is
     an offline deliverable: no registration, no deposit, no publication.
     """
-    import hashlib
 
     from . import npp_jats
 
@@ -2601,7 +2369,6 @@ def _npp_html_preview(args, report):
     experimental/refused per the matrix - this layer targets FHR, the accepted
     slice's source type.
     """
-    import hashlib
     import subprocess
 
     schema = report["layers"]["schema"]

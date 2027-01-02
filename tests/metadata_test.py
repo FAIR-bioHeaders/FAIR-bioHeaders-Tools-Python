@@ -10,17 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from bioheaders import fhr, load_yaml
+from bioheaders import _engine, fhr, load_yaml
 from bioheaders.cli import BgzfWriter
-from bioheaders.metadata import (
-    MASKING,
-    FastaStats,
-    build_record,
-    current_fhr,
-    fasta_stats,
-    nx_lx,
-    orcid_check_digit,
-)
+from bioheaders.metadata import MASKING, build_record, current_fhr, orcid_check_digit
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(sys.executable).parent
@@ -84,10 +76,19 @@ def bioheaders(*args, stdin=b""):
     )
 
 
+class Trickle(io.BytesIO):
+    def __init__(self, data, size):
+        super().__init__(data)
+        self.size = size
+
+    def read(self, size=-1):
+        return super().read(self.size if size < 0 else min(size, self.size))
+
+
 def stats_of(data, size=None):
-    if size is None:
-        return fasta_stats([data])
-    return fasta_stats(data[i : i + size] for i in range(0, len(data), size))
+    """The engine's statistics of ``data``, read ``size`` bytes at a time."""
+    stream = io.BytesIO(data) if size is None else Trickle(data, size)
+    return _engine.vital_stats(stream)
 
 
 def bgzf(data):
@@ -186,22 +187,6 @@ def test_records_without_bases_are_not_scaffolds():
 def test_stat_errors(data, message):
     with pytest.raises(ValueError, match=message):
         stats_of(data)
-
-
-def test_nx_lx_exact_thresholds():
-    assert nx_lx([10, 10]) == (10, 1, 10, 2)  # 50% reached exactly by the first
-    assert nx_lx([1]) == (1, 1, 1, 1)
-    assert nx_lx([5, 3, 2]) == (5, 1, 2, 3)
-
-
-def test_memory_holds_lengths_not_sequence():
-    stats = FastaStats()
-    line = b"ACGT" * 1024 + b"\n"
-    stats.feed(b">big\n")
-    for _ in range(256):
-        stats.feed(line * 16)
-    assert stats.length == 4096 * 256 * 16
-    assert len(stats.contigs) == 0 and stats.contig == stats.length
 
 
 # ---------------------------------------------------------------- the record

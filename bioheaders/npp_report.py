@@ -51,14 +51,7 @@ import tempfile
 from importlib.resources import files
 from pathlib import Path
 
-from . import (
-    IntegerLimitError,
-    __version__,
-    check_record_markers,
-    fhr,
-    read_chunks,
-    selection,
-)
+from . import IntegerLimitError, __version__, read_chunks, selection
 from .selection import UnsupportedSchemaVersion
 
 PROFILE_NAME = "npp-fhr-publication"
@@ -355,8 +348,7 @@ def build_report(path, parents=(), require_all=True, kind=None):
                     raw_stream.seek(0)
                     stream = raw_stream
                 scan = SequenceScan(read_chunks(stream), kind)
-            data = fhr()
-            data._input_header_lines(scan.header, scan.prefix)
+            data = scan.record()
         except Exception as error:
             scan_error = f"{type(error).__name__}: {error}"
             scan_limit = isinstance(error, IntegerLimitError)
@@ -430,7 +422,7 @@ def build_report(path, parents=(), require_all=True, kind=None):
                 data.fhr_validate()
                 validate_header_family(data, kind)
                 if kind == "fasta":
-                    check_record_markers(data, scan.header, scan.prefix)
+                    scan.check_record_markers()
                 schema["outcome"] = "valid"
             except UnsupportedSchemaVersion as error:
                 schema["outcome"] = "refused-unsupported-schema"
@@ -451,6 +443,11 @@ def build_report(path, parents=(), require_all=True, kind=None):
         integrity = {"recorded_checksum": recorded}
         if scan is None:
             integrity.update(outcome="error", detail="no scan available")
+        elif data is None and scan.has_header:
+            integrity.update(
+                outcome="error",
+                detail=f"header could not be read: {scan_error}",
+            )
         elif not recorded:
             integrity["outcome"] = "absent"
         else:

@@ -21,6 +21,7 @@ import stat
 import sys
 import warnings
 from collections import deque
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 import yaml
@@ -167,7 +168,7 @@ def start():
 
 
 def _run(stream, operation, container):
-    """The engine's report on bytes, text or a readable stream.
+    """The engine's report on bytes, text, a readable stream or an iterator of bytes.
 
     The engine decompresses what starts with the gzip magic. The toolkit has
     already decompressed a file by then (``cli.open_input``), and its library
@@ -176,15 +177,17 @@ def _run(stream, operation, container):
     from .faidx import GZIP_MAGIC
 
     fht = _native_engine()
-    chunks = read_chunks(stream)
+    readable = hasattr(stream, "read")  # a file is an iterator too, of its lines
+    pieces = not readable and isinstance(stream, Iterator)
+    chunks = stream if pieces else read_chunks(stream)
     head = b""
     for chunk in chunks:
         head += chunk
         if len(head) >= len(GZIP_MAGIC):
             break
     if head.startswith(GZIP_MAGIC):
-        raise ValueError("the data is still gzip-compressed; decompress it first")
-    if not hasattr(stream, "read"):
+        raise StillCompressed("the data is still gzip-compressed; decompress it first")
+    if not readable and not pieces:
         return fht._run(operation, b"".join([head, *chunks]), container)
     with fht.stream(operation, container=container) as feed:
         for chunk in itertools.chain((head,) if head else (), chunks):
@@ -196,6 +199,10 @@ def _errors(report, layers):
     return [
         d for d in report.diagnostics if d.severity == "error" and d.layer in layers
     ]
+
+
+class StillCompressed(ValueError):
+    """Data that still starts with the gzip signature after decompression."""
 
 
 class MetadataYAMLError(yaml.YAMLError, ValueError):
@@ -240,12 +247,13 @@ def _raise_engine(diagnostic, record=None, text=None, numbered=True):
         raise NonFiniteValueError(diagnostic.message)
     if diagnostic.layer == "schema":
         raise _validation_error(diagnostic, record)
-    message = diagnostic.message.replace(
+    plain = message = diagnostic.message.replace(
         "PyYAML refuses this flow collection",
         "a YAML [...] or {...} collection is nested too deeply or not written correctly",
     )
     if message.endswith("found invalid Unicode character escape code"):
         message += " (write the character itself, not as \\ud800-style escapes)"
+        plain = message
     if diagnostic.layer == "yaml" and diagnostic.header_line is not None:
         if numbered and " line " not in message:
             message += f" (line {diagnostic.header_line})"
@@ -255,7 +263,8 @@ def _raise_engine(diagnostic, record=None, text=None, numbered=True):
         error = (MetadataYAMLError if diagnostic.layer == "yaml" else ValueError)(
             message
         )
-    error.layer = diagnostic.layer
+    error.layer, error.code = diagnostic.layer, diagnostic.code
+    error.plain = plain  # the message without a line number, as in the engine's reports
     raise error
 
 
@@ -565,17 +574,73 @@ def validate(record):
     _raise_engine(error, data)
 
 
-def verify(path, kind, open_input, announce):
+class Scan:
+    """What the engine reads in sequence bytes, in one pass: the FHR header and its
+    checksum. ``chunks`` is an iterable of bytes. A misplaced header line (R10, G1) is
+    an error at once; the rest is checked by ``record`` and ``checksum``, apart."""
+
+    def __init__(self, chunks, kind):
+        self._report = report = _run(iter(chunks), "verify", kind)
+        errors = [d for d in report.diagnostics if d.severity == "error"]
+        self._framing = [d for d in errors if d.layer == "framing"]
+        self._yaml = [d for d in errors if d.layer == "yaml"]
+        self._checksum = [d for d in errors if d.layer == "checksum"]
+        self.has_header = not any(d.code == "INPUT.no-header" for d in self._framing)
+        if self._framing and self.has_header:
+            _raise_engine(self._framing[0])
+        #: FHGFF3: native directives that disagree with the header (docs/FHGFF3.md).
+        self.warnings = [
+            d.message
+            for d in report.warnings()
+            if d.code == "FHGFF3.directive-mismatch"
+        ]
+
+    def metadata(self):
+        """The header's metadata. It is not validated."""
+        for diagnostic in self._framing + self._yaml:
+            _raise_engine(diagnostic)
+        check_values(self._report.metadata)
+        return _integers.settle(self._report.metadata)
+
+    def checksum(self):
+        """The FHR checksum of the bytes, after checking the checksum header line."""
+        count = [d for d in self._checksum if d.code == "R2.checksum-line-count"]
+        if count or not self.has_header:
+            raise ValueError("Expected exactly one scalar checksum header line")
+        self.metadata()
+        for diagnostic in self._checksum:
+            if diagnostic.code != "R3.checksum-mismatch":
+                _raise_engine(diagnostic)
+        return self._report.checksum.computed
+
+    def check_record_markers(self):
+        """Raise for a raw ``>`` or ``@`` on a header line, where that is an error
+        (R11)."""
+        for diagnostic in self._report.diagnostics:
+            if diagnostic.code == "R11.raw-record-marker":
+                _raise_engine(diagnostic)
+
+
+def verify(path, kind, open_input, announce, observe=None):
     """The ``verify`` command's scan, parse, validation and checksum through the
     engine. Returns ``(metadata, warnings)`` for the CLI's output, where
     ``warnings`` are the engine's R11 and FHGFF3 directive warnings in order. A
-    rejection raises the engine's error, after ``announce(metadata)``."""
-    if path != "-" and os.path.isfile(path):
+    rejection raises the engine's error, after ``announce(metadata)``. ``observe``,
+    when given, is called with every chunk of the (decompressed) file."""
+    if observe is None and path != "-" and os.path.isfile(path):
         # The engine reads (and decompresses) the file itself: no Python loop.
         report = _native_engine().verify(path, container=kind)
     else:
+        from . import read_chunks
+
+        def chunks():
+            for chunk in read_chunks(stream):
+                if observe is not None:
+                    observe(chunk)
+                yield chunk
+
         with open_input(path) as stream:
-            report = _run(stream, "verify", kind)
+            report = _run(chunks(), "verify", kind)
     _check_report(report, announce)
     warnings = [
         d.message
@@ -831,8 +896,7 @@ def convert(record, output_format):
 
 def vital_stats(source):
     """``metadata --stats-from`` statistics through the engine (ABI 0.3):
-    ``(vitalStats, warnings)`` as ``metadata.fasta_stats`` returns them, the
-    FASTA (a path or a binary stream) read streaming."""
+    ``(vitalStats, warnings)``, the FASTA (a path or a binary stream) read streaming."""
     result = _native_engine().vital_stats(source)
     if result.status == "computed":
         warnings = [f"--stats-from: {w}" for w in result.warnings]
