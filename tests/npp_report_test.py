@@ -207,8 +207,15 @@ def test_unreadable_header_reports_its_reason(tmp_path):
     schema = report["layers"]["schema"]
     assert schema["outcome"] == "invalid"
     assert "duplicate key 'genome'" in schema["detail"]
+    integrity = report["layers"]["integrity"]
+    assert integrity["outcome"] == "error"
+    assert "duplicate key 'genome'" in integrity["detail"]
+    assert report["outcome"] == "fail"
     report = npp_report.build_report(path, parents=[str(path)])
     assert report["layers"]["parent_links"]["outcome"] == "not-classifiable"
+    path.write_bytes(b">s\nACGT\n")  # no header: no checksum, and nothing unreadable
+    report = npp_report.build_report(path)
+    assert report["layers"]["integrity"]["outcome"] == "absent"
 
 
 def test_missing_checksum_is_an_absent_outcome_not_a_crash(tmp_path):

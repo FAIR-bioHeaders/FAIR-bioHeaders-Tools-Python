@@ -443,6 +443,11 @@ def build_report(path, parents=(), require_all=True, kind=None):
         integrity = {"recorded_checksum": recorded}
         if scan is None:
             integrity.update(outcome="error", detail="no scan available")
+        elif data is None and scan.has_header:
+            integrity.update(
+                outcome="error",
+                detail=f"header could not be read: {scan_error}",
+            )
         elif not recorded:
             integrity["outcome"] = "absent"
         else:

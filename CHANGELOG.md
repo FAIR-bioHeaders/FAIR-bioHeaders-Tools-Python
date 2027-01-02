@@ -28,6 +28,7 @@
 
   For a header that cannot be read, the `npp` report gives the reason and no header type. It said
   `'schema' is a required property` and the type `FHR`, whatever the header held.
+  The `integrity` outcome of such a file is `error`, no longer `absent`.
   With `--parent`, such a file's parent links are `not-classifiable`, no longer `input-error`.
 
   `verify-links` reports a piped parent whose header is not a mapping as `not checked`, as it does

@@ -290,6 +290,10 @@ def test_piped_parent_has_the_outcome_of_a_file(tmp_path, name):
     if stops:
         assert results[0].stderr == results[1].stderr != ""
     elif name == "two-gzip-layers":
+        # Each says why in its own words: the engine reads the file itself.
+        assert "not checked" in results[0].stdout
+        assert "No ;~ FHR metadata header found" in results[0].stdout
+        assert "not checked" in results[1].stdout
         assert "still gzip-compressed" in results[1].stdout
     else:
         assert results[0].stdout == results[1].stdout.replace(str(fifo), str(path))
